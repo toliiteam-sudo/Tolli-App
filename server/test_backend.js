@@ -80,7 +80,11 @@ async function runBackendTests() {
   });
 
   try {
-    const today = new Date().toISOString().split('T')[0];
+    const engine = app._bookingEngine;
+    const futureDt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
+    const futureDate = futureDt.toISOString().split('T')[0];
+    const futureDate2 = new Date(Date.now() + 8 * 24 * 60 * 60 * 1000).toISOString().split('T')[0];
+    const couponFutureDate = new Date(Date.now() + 10 * 24 * 60 * 60 * 1000).toISOString().split('T')[0];
 
     // Test 1: Health Check
     const health = await makeRequest('GET', '/');
@@ -92,7 +96,7 @@ async function runBackendTests() {
       venueId: 'venue_sidsar_arena',
       courtId: 'court_sidsar_pickleball_1', // Rate: 60000 paise/hr (₹600)
       sportId: 'Pickleball',
-      bookingDate: today,
+      bookingDate: futureDate,
       startTime: '10:30 AM',
       endTime: '11:00 AM',
       durationMinutes: 30,
@@ -110,7 +114,7 @@ async function runBackendTests() {
       venueId: 'venue_sidsar_arena',
       courtId: 'court_sidsar_pickleball_1',
       sportId: 'Pickleball',
-      bookingDate: today,
+      bookingDate: futureDate,
       startTime: '02:00 PM',
       endTime: '03:00 PM',
       durationMinutes: 60,
@@ -128,7 +132,7 @@ async function runBackendTests() {
       venueId: 'venue_sidsar_arena',
       courtId: 'court_sidsar_cricket_1', // Rate: 80000 paise/hr (₹800)
       sportId: 'Box Cricket',
-      bookingDate: today,
+      bookingDate: futureDate,
       startTime: '10:30 AM',
       endTime: '12:30 PM',
       durationMinutes: 120,
@@ -148,7 +152,7 @@ async function runBackendTests() {
       venueId: 'venue_sidsar_arena',
       courtId: 'court_sidsar_cricket_1',
       sportId: 'Box Cricket',
-      bookingDate: today,
+      bookingDate: futureDate,
       startTime: '10:00 PM',
       endTime: '11:00 PM',
       durationMinutes: 60,
@@ -164,7 +168,7 @@ async function runBackendTests() {
       venueId: 'venue_sidsar_arena',
       courtId: 'court_sidsar_cricket_1',
       sportId: 'Box Cricket',
-      bookingDate: today,
+      bookingDate: futureDate,
       startTime: '10:30 PM',
       endTime: '11:30 PM',
       durationMinutes: 60,
@@ -180,7 +184,7 @@ async function runBackendTests() {
       venueId: 'venue_sidsar_arena',
       courtId: 'court_sidsar_cricket_1',
       sportId: 'Box Cricket',
-      bookingDate: today,
+      bookingDate: futureDate,
       startTime: '11:00 AM',
       endTime: '12:00 PM',
       durationMinutes: 60,
@@ -262,7 +266,7 @@ async function runBackendTests() {
       venueId: 'venue_sidsar_arena',
       courtId: 'court_sidsar_cricket_1',
       sportId: 'Box Cricket',
-      bookingDate: today,
+      bookingDate: futureDate,
       startTime: '12:00 PM',
       endTime: '01:00 PM',
       durationMinutes: 60,
@@ -278,7 +282,7 @@ async function runBackendTests() {
       venueId: 'venue_sidsar_arena',
       courtId: 'court_sidsar_pickleball_1',
       sportId: 'Pickleball',
-      bookingDate: today,
+      bookingDate: futureDate,
       startTime: '04:00 PM',
       endTime: '06:00 PM',
       durationMinutes: 120,
@@ -288,7 +292,7 @@ async function runBackendTests() {
       venueId: 'venue_sidsar_arena',
       courtId: 'court_sidsar_pickleball_1',
       sportId: 'Pickleball',
-      bookingDate: today,
+      bookingDate: futureDate,
       startTime: '05:00 PM',
       endTime: '07:00 PM',
       durationMinutes: 120,
@@ -316,7 +320,7 @@ async function runBackendTests() {
       venueId: 'venue_sidsar_arena',
       courtId: 'court_sidsar_pickleball_1',
       sportId: 'Pickleball',
-      bookingDate: today,
+      bookingDate: futureDate,
       startTime: '04:00 PM',
       endTime: '05:30 PM',
       durationMinutes: 90,
@@ -459,7 +463,7 @@ async function runBackendTests() {
       userId: 'user_coupon_tester',
       venueId: 'venue_sidsar_arena',
       courtId: 'court_sidsar_cricket_1',
-      bookingDate: '2026-10-30',
+      bookingDate: couponFutureDate,
       startTime: '04:00 PM',
       endTime: '05:00 PM',
       durationMinutes: 60,
@@ -509,11 +513,12 @@ async function runBackendTests() {
     // Test 30: Permanent Slot Blocking - Availability query reflects confirmed slot as booked
     const availabilityRes = await makeRequest(
       'GET',
-      '/api/bookings/availability?courtId=court_sidsar_cricket_1&date=2026-10-30'
+      `/api/bookings/availability?courtId=court_sidsar_cricket_1&date=${couponFutureDate}`
     );
     assert(
       availabilityRes.statusCode === 200 &&
-      availabilityRes.body.bookings.some(b => b.bookingId === couponBookingId && b.bookingStatus === 'CONFIRMED'),
+      availabilityRes.body.bookings.some(b => b.bookingId === couponBookingId && b.bookingStatus === 'CONFIRMED') &&
+      availabilityRes.body.slots.some(s => s.startTime === '04:00 PM' && s.status === 'BOOKED'),
       '30. Permanent Slot Blocking: GET /api/bookings/availability returns confirmed slot as permanently booked'
     );
 
@@ -522,7 +527,7 @@ async function runBackendTests() {
       userId: 'user_other_competitor',
       venueId: 'venue_sidsar_arena',
       courtId: 'court_sidsar_cricket_1',
-      bookingDate: '2026-10-30',
+      bookingDate: couponFutureDate,
       startTime: '04:30 PM', // Partial overlap with 04:00 PM - 05:00 PM
       durationMinutes: 60,
       pricePaise: 80000,
@@ -537,7 +542,7 @@ async function runBackendTests() {
       userId: 'user_other_competitor',
       venueId: 'venue_sidsar_arena',
       courtId: 'court_sidsar_pickleball_1', // Different court!
-      bookingDate: '2026-10-30',
+      bookingDate: couponFutureDate,
       startTime: '04:00 PM',
       durationMinutes: 60,
       pricePaise: 60000,
@@ -553,7 +558,7 @@ async function runBackendTests() {
       userId: 'user_other_competitor',
       venueId: 'venue_sidsar_arena',
       courtId: 'court_sidsar_cricket_1',
-      bookingDate: '2026-10-31', // Different date!
+      bookingDate: futureDate2, // Different date!
       startTime: '04:00 PM',
       durationMinutes: 60,
       pricePaise: 80000,
@@ -562,6 +567,140 @@ async function runBackendTests() {
     assert(
       diffDateBooking.statusCode === 200 && diffDateBooking.body.success,
       '33. Isolation: Different date on the same court and time interval is available and allowed'
+    );
+
+    // ==========================================
+    // TIMEZONE, PAST/IN-PROGRESS SLOTS, HOLIDAYS, BLOCKS & CONCURRENCY STRESS TESTS
+    // ==========================================
+
+    // Test 34: Past Date & In-Progress / Morning Slot Enforcement at 7:00 PM IST
+    const ist7PmMs = engine.zonedWallTimeToEpochMs(futureDate, 19 * 60, 'Asia/Kolkata', 330);
+    const availAt7Pm = await engine.computeAvailabilityForCourtDate({
+      venueId: 'venue_sidsar_arena',
+      courtId: 'court_sidsar_cricket_1',
+      dateStr: futureDate,
+      nowMsOverride: ist7PmMs,
+    });
+    const morningSlot7Pm = availAt7Pm.slots.find(s => s.startTime === '09:00 AM');
+    const started7PmSlot = availAt7Pm.slots.find(s => s.startTime === '07:00 PM');
+    const upcoming730PmSlot = availAt7Pm.slots.find(s => s.startTime === '07:30 PM');
+    assert(
+      morningSlot7Pm.status === 'PAST' &&
+      started7PmSlot.status === 'PAST' &&
+      upcoming730PmSlot.status === 'AVAILABLE',
+      '34. Time Enforcement at 7:00 PM IST: Morning and already-started 7:00 PM slots are PAST; 7:30 PM+ is AVAILABLE'
+    );
+
+    // Test 35: Backend rejects booking past / already-started slot (HTTP 400)
+    const pastSlotReject = await makeRequest('POST', '/api/bookings/prepare-payment', {
+      userId: 'user_past_tester',
+      venueId: 'venue_sidsar_arena',
+      courtId: 'court_sidsar_cricket_1',
+      bookingDate: futureDate,
+      startTime: '09:00 AM',
+      durationMinutes: 60,
+      _testNowMs: ist7PmMs,
+    });
+    assert(
+      pastSlotReject.statusCode === 400 && !pastSlotReject.body.success,
+      '35. Backend rejects morning/past slot booking when current venue time is 7:00 PM (HTTP 400)'
+    );
+
+    // Test 36: Backend rejects in-progress slot (e.g. 7:15 PM tries to book 7:00 PM)
+    const ist715PmMs = ist7PmMs + 15 * 60 * 1000;
+    const inProgressReject = await makeRequest('POST', '/api/bookings/prepare-payment', {
+      userId: 'user_inprog_tester',
+      venueId: 'venue_sidsar_arena',
+      courtId: 'court_sidsar_cricket_1',
+      bookingDate: futureDate,
+      startTime: '07:00 PM',
+      durationMinutes: 60,
+      _testNowMs: ist715PmMs,
+    });
+    assert(
+      inProgressReject.statusCode === 400 && !inProgressReject.body.success,
+      '36. Backend rejects in-progress slot (07:00 PM at 07:15 PM) (HTTP 400)'
+    );
+
+    // Test 37: 6 AM, 12 PM, 10 PM & Midnight IST checks
+    const ist6AmMs = engine.zonedWallTimeToEpochMs(futureDate, 6 * 60, 'Asia/Kolkata', 330);
+    const ist12PmMs = engine.zonedWallTimeToEpochMs(futureDate, 12 * 60, 'Asia/Kolkata', 330);
+    const ist10PmMs = engine.zonedWallTimeToEpochMs(futureDate, 22 * 60, 'Asia/Kolkata', 330);
+    const istMidnightMs = engine.zonedWallTimeToEpochMs(futureDate, 0, 'Asia/Kolkata', 330);
+    const a6am = await engine.computeAvailabilityForCourtDate({ venueId: 'venue_sidsar_arena', courtId: 'court_sidsar_pickleball_1', dateStr: futureDate, nowMsOverride: ist6AmMs });
+    const a12pm = await engine.computeAvailabilityForCourtDate({ venueId: 'venue_sidsar_arena', courtId: 'court_sidsar_pickleball_1', dateStr: futureDate, nowMsOverride: ist12PmMs });
+    const a10pm = await engine.computeAvailabilityForCourtDate({ venueId: 'venue_sidsar_arena', courtId: 'court_sidsar_pickleball_1', dateStr: futureDate, nowMsOverride: ist10PmMs });
+    const aMidnight = await engine.computeAvailabilityForCourtDate({ venueId: 'venue_sidsar_arena', courtId: 'court_sidsar_pickleball_1', dateStr: futureDate, nowMsOverride: istMidnightMs });
+    assert(
+      a6am.slots.find(s => s.startTime === '06:00 AM').status === 'PAST' &&
+      a6am.slots.find(s => s.startTime === '06:30 AM').status === 'AVAILABLE' &&
+      a12pm.slots.find(s => s.startTime === '11:30 AM').status === 'PAST' &&
+      a12pm.slots.find(s => s.startTime === '12:30 PM').status === 'AVAILABLE' &&
+      a10pm.slots.find(s => s.startTime === '10:00 PM').status === 'PAST' &&
+      a10pm.slots.find(s => s.startTime === '10:30 PM').status === 'AVAILABLE' &&
+      aMidnight.slots.every(s => s.status !== 'PAST'),
+      '37. Boundary Check: 6 AM, 12 PM, 10 PM & Midnight IST evaluate remaining slots accurately'
+    );
+
+    // Test 38: Holidays & Blocked Slots Enforcement
+    engine.inMemoryHolidays.set(`venue_sidsar_arena::${futureDate2}`, 'Republic Day Holiday');
+    const holidayAvail = await engine.computeAvailabilityForCourtDate({ venueId: 'venue_sidsar_arena', courtId: 'court_sidsar_cricket_1', dateStr: futureDate2, nowMsOverride: istMidnightMs });
+    const holidayReject = await makeRequest('POST', '/api/bookings/prepare-payment', {
+      userId: 'user_holiday',
+      venueId: 'venue_sidsar_arena',
+      courtId: 'court_sidsar_cricket_1',
+      bookingDate: futureDate2,
+      startTime: '08:00 AM',
+      durationMinutes: 60,
+    });
+    engine.inMemoryHolidays.delete(`venue_sidsar_arena::${futureDate2}`);
+    assert(
+      holidayAvail.isHoliday === true &&
+      holidayAvail.slots.every(s => s.status === 'BLOCKED') &&
+      holidayReject.statusCode === 400,
+      '38. Holiday Enforcement: Holiday date blocks all slots and rejects prepare-payment (HTTP 400)'
+    );
+
+    // Test 39: 5-User Simultaneous Race Condition Stress Test
+    const raceRequests = ['u1', 'u2', 'u3', 'u4', 'u5'].map(uid =>
+      makeRequest('POST', '/api/bookings/prepare-payment', {
+        userId: uid,
+        venueId: 'venue_sidsar_arena',
+        courtId: 'court_sidsar_pickleball_1',
+        bookingDate: futureDate2,
+        startTime: '08:00 PM',
+        durationMinutes: 60,
+      })
+    );
+    const raceResponses = await Promise.all(raceRequests);
+    const raceWins = raceResponses.filter(r => r.statusCode === 200).length;
+    const raceConflicts = raceResponses.filter(r => r.statusCode === 409).length;
+    assert(
+      raceWins === 1 && raceConflicts === 4,
+      '39. High-Concurrency Stress: Out of 5 simultaneous users, exactly 1 wins (200) and 4 rejected (409)'
+    );
+
+    // Test 40: payment.failed webhook safely releases hold for next user
+    const winner = raceResponses.find(r => r.statusCode === 200);
+    const failEventId = 'evt_fail_' + crypto.randomBytes(6).toString('hex');
+    const failPayload = JSON.stringify({
+      id: failEventId,
+      event: 'payment.failed',
+      payload: { payment: { entity: { id: 'pay_fail_123', order_id: winner.body.razorpayOrderId } } }
+    });
+    const failSig = crypto.createHmac('sha256', WEBHOOK_SECRET).update(failPayload).digest('hex');
+    await makeRequest('POST', '/api/webhooks/razorpay', failPayload, { 'X-Razorpay-Signature': failSig });
+    const rebookAfterFail = await makeRequest('POST', '/api/bookings/prepare-payment', {
+      userId: 'u_recovery',
+      venueId: 'venue_sidsar_arena',
+      courtId: 'court_sidsar_pickleball_1',
+      bookingDate: futureDate2,
+      startTime: '08:00 PM',
+      durationMinutes: 60,
+    });
+    assert(
+      rebookAfterFail.statusCode === 200 && rebookAfterFail.body.success,
+      '40. payment.failed webhook safely releases held slot for subsequent bookings'
     );
 
   } catch (err) {

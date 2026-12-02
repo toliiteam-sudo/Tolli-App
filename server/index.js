@@ -272,20 +272,31 @@ const RESEND_API_KEY = process.env.RESEND_API_KEY;
 const resend = RESEND_API_KEY ? new Resend(RESEND_API_KEY) : null;
 
 
-// 3. Initialize Firebase Admin safely (require service account or emulator env)
+// 3. Initialize Firebase Admin safely (supports FIREBASE_SERVICE_ACCOUNT env, local serviceAccountKey.json, or Emulator)
 let isFirebaseAdminInitialized = false;
 try {
+  const fs = require('fs');
+  const path = require('path');
+  const localKeyPath = path.join(__dirname, 'serviceAccountKey.json');
+
   if (process.env.FIREBASE_SERVICE_ACCOUNT) {
     const serviceAccount = JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT);
     admin.initializeApp({
       credential: admin.credential.cert(serviceAccount)
     });
     isFirebaseAdminInitialized = true;
-    console.log('[FIREBASE] Admin initialized successfully with Service Account');
+    console.log('[FIREBASE] Admin initialized successfully with FIREBASE_SERVICE_ACCOUNT');
   } else if (process.env.FIRESTORE_EMULATOR_HOST) {
     admin.initializeApp();
     isFirebaseAdminInitialized = true;
     console.log('[FIREBASE] Admin initialized with Firestore Emulator');
+  } else if (process.env.NODE_ENV !== 'test' && fs.existsSync(localKeyPath)) {
+    const serviceAccount = JSON.parse(fs.readFileSync(localKeyPath, 'utf8'));
+    admin.initializeApp({
+      credential: admin.credential.cert(serviceAccount)
+    });
+    isFirebaseAdminInitialized = true;
+    console.log('[FIREBASE] Admin initialized successfully with local serviceAccountKey.json');
   } else {
     console.log('[FIREBASE] Admin initialization deferred (no SERVICE_ACCOUNT or EMULATOR provided)');
   }
@@ -306,8 +317,46 @@ function hashOtp(email, otp) {
   return crypto.createHmac('sha256', OTP_SECRET).update(`${email.toLowerCase()}:${otp}`).digest('hex');
 }
 
-// Clean expired OTPs periodically (every 10 minutes)
-setInterval(() => {
+function getOtpSessionDocId(email) {
+  return crypto.createHash('sha256').update(email.toLowerCase()).digest('hex');
+}
+
+async function getOtpRecord(email) {
+  if (isFirebaseAdminInitialized) {
+    try {
+      const snap = await admin.firestore().collection('otp_sessions').doc(getOtpSessionDocId(email)).get();
+      if (snap.exists) return snap.data();
+    } catch (e) {
+      console.warn('[OTP STORE WARN] Firestore read fallback:', e.message);
+    }
+  }
+  return otpStore.get(email) || null;
+}
+
+async function saveOtpRecord(email, record) {
+  otpStore.set(email, record);
+  if (isFirebaseAdminInitialized) {
+    try {
+      await admin.firestore().collection('otp_sessions').doc(getOtpSessionDocId(email)).set(record);
+    } catch (e) {
+      console.warn('[OTP STORE WARN] Firestore write fallback:', e.message);
+    }
+  }
+}
+
+async function deleteOtpRecord(email) {
+  otpStore.delete(email);
+  if (isFirebaseAdminInitialized) {
+    try {
+      await admin.firestore().collection('otp_sessions').doc(getOtpSessionDocId(email)).delete();
+    } catch (e) {
+      console.warn('[OTP STORE WARN] Firestore delete fallback:', e.message);
+    }
+  }
+}
+
+// Clean expired OTPs periodically (every 10 minutes; unref so tests exit cleanly)
+const otpCleanupTimer = setInterval(() => {
   const now = Date.now();
   for (const [email, record] of otpStore.entries()) {
     if (now > record.expiresAt) {
@@ -315,6 +364,7 @@ setInterval(() => {
     }
   }
 }, 10 * 60 * 1000);
+if (otpCleanupTimer.unref) otpCleanupTimer.unref();
 
 // Helper to generate aesthetic sports email HTML
 function generateOtpHtml(otp) {
@@ -499,15 +549,15 @@ app.post('/api/request-otp', async (req, res) => {
     }
 
     const cleanEmail = email.trim().toLowerCase();
-    const emailRegex = /^[\w-\.]+@([\w-]+\.)+[\w-]{2,4}$/;
+    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
     if (!emailRegex.test(cleanEmail)) {
       return res.status(400).json({ success: false, message: 'Invalid email address format' });
     }
 
     const now = Date.now();
 
-    // Check resend cooldown
-    const existing = otpStore.get(cleanEmail);
+    // Check resend cooldown across Firestore & memory
+    const existing = await getOtpRecord(cleanEmail);
     if (existing && (now - existing.lastRequestedAt < RESEND_COOLDOWN_MS)) {
       const waitSeconds = Math.ceil((RESEND_COOLDOWN_MS - (now - existing.lastRequestedAt)) / 1000);
       return res.status(429).json({
@@ -520,8 +570,9 @@ app.post('/api/request-otp', async (req, res) => {
     const otp = crypto.randomInt(100000, 999999).toString();
     const otpHash = hashOtp(cleanEmail, otp);
 
-    // Save record
-    otpStore.set(cleanEmail, {
+    // Save record in Firestore (if active) + memory
+    await saveOtpRecord(cleanEmail, {
+      email: cleanEmail,
       hash: otpHash,
       expiresAt: now + OTP_EXPIRY_MS,
       attempts: 0,
@@ -672,7 +723,7 @@ app.post('/api/verify-otp', async (req, res) => {
     const cleanEmail = email.trim().toLowerCase();
     const cleanOtp = otp.toString().trim();
 
-    const record = otpStore.get(cleanEmail);
+    const record = await getOtpRecord(cleanEmail);
     if (!record) {
       return res.status(400).json({
         success: false,
@@ -681,7 +732,7 @@ app.post('/api/verify-otp', async (req, res) => {
     }
 
     if (Date.now() > record.expiresAt) {
-      otpStore.delete(cleanEmail);
+      await deleteOtpRecord(cleanEmail);
       return res.status(400).json({
         success: false,
         message: 'OTP has expired. Please request a new code.'
@@ -696,26 +747,27 @@ app.post('/api/verify-otp', async (req, res) => {
     }
 
     if (record.attempts >= MAX_ATTEMPTS) {
-      otpStore.delete(cleanEmail);
+      await deleteOtpRecord(cleanEmail);
       return res.status(429).json({
         success: false,
         message: 'Too many incorrect attempts. Please request a new code.'
       });
     }
 
-    // Verify hash
+    // Verify hash (constant-time comparison)
     const expectedHash = hashOtp(cleanEmail, cleanOtp);
-    if (record.hash !== expectedHash) {
+    if (!constantTimeCompare(record.hash, expectedHash)) {
       record.attempts += 1;
+      await saveOtpRecord(cleanEmail, record);
       return res.status(400).json({
         success: false,
         message: `Incorrect OTP code. ${MAX_ATTEMPTS - record.attempts} attempts remaining.`
       });
     }
 
-    // OTP Verified! Mark used
+    // OTP Verified! Consume & delete record
     record.used = true;
-    otpStore.delete(cleanEmail);
+    await deleteOtpRecord(cleanEmail);
 
     // Create or retrieve Firebase User & Mint Firebase Custom Token
     let customToken = null;
@@ -741,6 +793,13 @@ app.post('/api/verify-otp', async (req, res) => {
       }
     }
 
+    if (!customToken && process.env.NODE_ENV !== 'test') {
+      return res.status(503).json({
+        success: false,
+        message: 'Authentication token service unavailable on server. Please contact support or use Google Sign-In.'
+      });
+    }
+
     return res.json({
       success: true,
       message: 'OTP verified successfully.',
@@ -762,23 +821,79 @@ app.post('/api/verify-otp', async (req, res) => {
 // VENUE BOOKING & RAZORPAY INTEGRATION ENDPOINTS
 // ─────────────────────────────────────────────────────────
 
-// Trusted Venue & Court configuration for server-side authoritative pricing & operating hours
-const TRUSTED_COURT_CONFIGS = {
-  'court_sidsar_cricket_1': { venueId: 'venue_sidsar_arena', hourlyRatePaise: 80000, operatingHours: '06:00 AM - 11:00 PM', minMinutes: 30 },
-  'court_sidsar_pickleball_1': { venueId: 'venue_sidsar_arena', hourlyRatePaise: 60000, operatingHours: '06:00 AM - 11:00 PM', minMinutes: 30 },
-  'court_bsc_badminton_1': { venueId: 'venue_bhavnagar_club', hourlyRatePaise: 50000, operatingHours: '05:30 AM - 10:30 PM', minMinutes: 30 },
-  'court_bsc_tennis_1': { venueId: 'venue_bhavnagar_club', hourlyRatePaise: 90000, operatingHours: '05:30 AM - 10:30 PM', minMinutes: 30 },
-  'court_vpt_football_1': { venueId: 'venue_victoria_turf', hourlyRatePaise: 120000, operatingHours: '06:00 AM - 11:30 PM', minMinutes: 30 },
-  'court_vpt_cricket_1': { venueId: 'venue_victoria_turf', hourlyRatePaise: 100000, operatingHours: '06:00 AM - 11:30 PM', minMinutes: 30 },
-  'court_bsa_pickleball_1': { venueId: 'venue_bodakdev_academy', hourlyRatePaise: 70000, operatingHours: '06:00 AM - 11:00 PM', minMinutes: 30 },
+// Trusted Venue & Court configuration for server-side authoritative pricing, timezone & operating hours
+const TRUSTED_VENUE_CONFIGS = {
+  'venue_sidsar_arena': {
+    venueId: 'venue_sidsar_arena',
+    name: 'Sports Arena Sidsar',
+    timezone: 'Asia/Kolkata',
+    utcOffsetMinutes: 330,
+    operatingHours: '06:00 AM - 11:00 PM',
+    closedDates: [],
+    blockedSlots: [],
+  },
+  'venue_bhavnagar_club': {
+    venueId: 'venue_bhavnagar_club',
+    name: 'Bhavnagar Sports Club',
+    timezone: 'Asia/Kolkata',
+    utcOffsetMinutes: 330,
+    operatingHours: '05:30 AM - 10:30 PM',
+    closedDates: [],
+    blockedSlots: [],
+  },
+  'venue_victoria_turf': {
+    venueId: 'venue_victoria_turf',
+    name: 'Victoria Park Turf',
+    timezone: 'Asia/Kolkata',
+    utcOffsetMinutes: 330,
+    operatingHours: '06:00 AM - 11:30 PM',
+    closedDates: [],
+    blockedSlots: [],
+  },
+  'venue_bodakdev_academy': {
+    venueId: 'venue_bodakdev_academy',
+    name: 'Bodakdev Sports Academy',
+    timezone: 'Asia/Kolkata',
+    utcOffsetMinutes: 330,
+    operatingHours: '06:00 AM - 11:00 PM',
+    closedDates: [],
+    blockedSlots: [],
+  },
 };
 
-// In-Memory store for bookings and active holds (supports test/local standalone execution)
+const TRUSTED_COURT_CONFIGS = {
+  'court_sidsar_cricket_1': { venueId: 'venue_sidsar_arena', hourlyRatePaise: 80000, operatingHours: '06:00 AM - 11:00 PM', minMinutes: 30, timezone: 'Asia/Kolkata' },
+  'court_sidsar_pickleball_1': { venueId: 'venue_sidsar_arena', hourlyRatePaise: 60000, operatingHours: '06:00 AM - 11:00 PM', minMinutes: 30, timezone: 'Asia/Kolkata' },
+  'court_bsc_badminton_1': { venueId: 'venue_bhavnagar_club', hourlyRatePaise: 50000, operatingHours: '05:30 AM - 10:30 PM', minMinutes: 30, timezone: 'Asia/Kolkata' },
+  'court_bsc_tennis_1': { venueId: 'venue_bhavnagar_club', hourlyRatePaise: 90000, operatingHours: '05:30 AM - 10:30 PM', minMinutes: 30, timezone: 'Asia/Kolkata' },
+  'court_vpt_football_1': { venueId: 'venue_victoria_turf', hourlyRatePaise: 120000, operatingHours: '06:00 AM - 11:30 PM', minMinutes: 30, timezone: 'Asia/Kolkata' },
+  'court_vpt_cricket_1': { venueId: 'venue_victoria_turf', hourlyRatePaise: 100000, operatingHours: '06:00 AM - 11:30 PM', minMinutes: 30, timezone: 'Asia/Kolkata' },
+  'court_bsa_pickleball_1': { venueId: 'venue_bodakdev_academy', hourlyRatePaise: 70000, operatingHours: '06:00 AM - 11:00 PM', minMinutes: 30, timezone: 'Asia/Kolkata' },
+};
+
+// In-Memory store for bookings, active holds & blocked/holiday overrides (supports test/local standalone execution)
 const inMemoryBookingsStore = new Map();
+const inMemoryBlockedSlots = new Map(); // key: `${venueId}::${courtId}::${dateStr}` -> Array<{ startTime, endTime, reason }>
+const inMemoryHolidays = new Map(); // key: `${venueId}::${dateStr}` -> reason string
+
+// Per-(courtId, date) mutex queue to serialize overlapping reserve/lock checks cleanly
+const courtDateLockQueues = new Map();
+function withCourtDateLock(courtId, dateStr, taskFn) {
+  const key = `${courtId}::${dateStr}`;
+  const prev = courtDateLockQueues.get(key) || Promise.resolve();
+  const run = prev.then(() => taskFn(), () => taskFn());
+  const cleanup = run.finally(() => {
+    if (courtDateLockQueues.get(key) === cleanup) {
+      courtDateLockQueues.delete(key);
+    }
+  });
+  courtDateLockQueues.set(key, cleanup);
+  return run;
+}
 
 function parseTimeToMinutes(timeStr) {
   if (!timeStr) return 0;
-  const cleaned = timeStr.trim().toUpperCase();
+  const cleaned = String(timeStr).trim().toUpperCase();
   const parts = cleaned.split(' ');
   const timeParts = parts[0].split(':');
   let hour = parseInt(timeParts[0], 10) || 0;
@@ -791,14 +906,27 @@ function parseTimeToMinutes(timeStr) {
   return hour * 60 + minute;
 }
 
+function formatMinutesToTime(minutes) {
+  let totalMinutes = ((minutes % 1440) + 1440) % 1440;
+  const hour24 = Math.floor(totalMinutes / 60);
+  const minute = totalMinutes % 60;
+  const period = hour24 >= 12 ? 'PM' : 'AM';
+  let hour12 = hour24 % 12;
+  if (hour12 === 0) hour12 = 12;
+  return `${String(hour12).padStart(2, '0')}:${String(minute).padStart(2, '0')} ${period}`;
+}
+
 function parseOperatingHours(opHoursStr) {
   try {
-    const parts = opHoursStr.split('-');
+    const parts = String(opHoursStr).split('-');
     if (parts.length === 2) {
-      return {
-        openMinutes: parseTimeToMinutes(parts[0]),
-        closeMinutes: parseTimeToMinutes(parts[1]),
-      };
+      const openMinutes = parseTimeToMinutes(parts[0]);
+      let closeMinutes = parseTimeToMinutes(parts[1]);
+      const closeTrimmed = parts[1].trim().toUpperCase();
+      if (closeMinutes === 0 && (closeTrimmed.startsWith('12:00 AM') || closeTrimmed === '24:00' || openMinutes > 0)) {
+        closeMinutes = 1440;
+      }
+      return { openMinutes, closeMinutes };
     }
   } catch (_) {}
   return { openMinutes: 360, closeMinutes: 1380 };
@@ -806,6 +934,401 @@ function parseOperatingHours(opHoursStr) {
 
 function doIntervalsOverlap(startA, endA, startB, endB) {
   return startA < endB && startB < endA;
+}
+
+// Get wall-clock date/time components in an IANA timezone (handles DST & UTC servers reliably)
+function getZonedParts(epochMs, timeZone = 'Asia/Kolkata', fallbackOffsetMinutes = 330) {
+  try {
+    const dtf = new Intl.DateTimeFormat('en-US', {
+      timeZone,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hour12: false,
+      hourCycle: 'h23',
+    });
+    const parts = dtf.formatToParts(new Date(epochMs));
+    const map = {};
+    for (const p of parts) {
+      if (p.type !== 'literal') map[p.type] = parseInt(p.value, 10);
+    }
+    const year = map.year;
+    const month = map.month;
+    const day = map.day;
+    const hour = map.hour === 24 ? 0 : map.hour;
+    const minute = map.minute;
+    const dateStr = `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+    const minutesFromMidnight = hour * 60 + minute;
+    // Compute effective UTC offset at this epoch instant
+    const wallAsUtcMs = Date.UTC(year, month - 1, day, hour, minute, map.second || 0);
+    const utcSecMs = Math.floor(epochMs / 1000) * 1000;
+    const offsetMinutes = Math.round((wallAsUtcMs - utcSecMs) / 60000);
+    return { year, month, day, hour, minute, dateStr, minutesFromMidnight, offsetMinutes };
+  } catch (_) {
+    const shifted = new Date(epochMs + fallbackOffsetMinutes * 60000);
+    const year = shifted.getUTCFullYear();
+    const month = shifted.getUTCMonth() + 1;
+    const day = shifted.getUTCDate();
+    const hour = shifted.getUTCHours();
+    const minute = shifted.getUTCMinutes();
+    const dateStr = `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+    return {
+      year,
+      month,
+      day,
+      hour,
+      minute,
+      dateStr,
+      minutesFromMidnight: hour * 60 + minute,
+      offsetMinutes: fallbackOffsetMinutes,
+    };
+  }
+}
+
+// Convert wall-clock (YYYY-MM-DD, minutesFromMidnight) in venue's IANA timezone to UTC epoch ms
+function zonedWallTimeToEpochMs(dateStr, minutesFromMidnight, timeZone = 'Asia/Kolkata', fallbackOffsetMinutes = 330) {
+  const [y, m, d] = String(dateStr).split('-').map(Number);
+  const dayOffset = Math.floor(minutesFromMidnight / 1440);
+  const normMins = ((minutesFromMidnight % 1440) + 1440) % 1440;
+  const targetHours = Math.floor(normMins / 60);
+  const targetMins = normMins % 60;
+  const targetWallUtcMs = Date.UTC(y, m - 1, d + dayOffset, targetHours, targetMins, 0);
+
+  // Two-step fixed-point convergence handles DST transitions cleanly
+  let guessMs = targetWallUtcMs - fallbackOffsetMinutes * 60000;
+  for (let i = 0; i < 3; i++) {
+    const zoned = getZonedParts(guessMs, timeZone, fallbackOffsetMinutes);
+    const zonedWallMs = Date.UTC(zoned.year, zoned.month - 1, zoned.day, zoned.hour, zoned.minute, 0);
+    const diffMs = targetWallUtcMs - zonedWallMs;
+    if (diffMs === 0) break;
+    guessMs += diffMs;
+  }
+  return guessMs;
+}
+
+async function resolveVenueAndCourtConfig(venueId, courtId) {
+  let venueCfg = TRUSTED_VENUE_CONFIGS[venueId] ? { ...TRUSTED_VENUE_CONFIGS[venueId] } : null;
+  let courtCfg = TRUSTED_COURT_CONFIGS[courtId] ? { ...TRUSTED_COURT_CONFIGS[courtId] } : null;
+
+  if (!venueCfg && courtCfg && TRUSTED_VENUE_CONFIGS[courtCfg.venueId]) {
+    venueCfg = { ...TRUSTED_VENUE_CONFIGS[courtCfg.venueId] };
+  }
+
+  // Pull dynamic venue / court / holiday / pricing metadata from Firestore when initialized
+  if (isFirebaseAdminInitialized && venueId) {
+    try {
+      const venueDoc = await admin.firestore().collection('venues').doc(venueId).get();
+      if (venueDoc.exists) {
+        const vData = venueDoc.data() || {};
+        venueCfg = {
+          ...(venueCfg || {}),
+          venueId,
+          name: vData.name || (venueCfg && venueCfg.name) || 'Tolii Partner Venue',
+          operatingHours: vData.operatingHours || (venueCfg && venueCfg.operatingHours) || '06:00 AM - 11:00 PM',
+          timezone: vData.timezone || (venueCfg && venueCfg.timezone) || 'Asia/Kolkata',
+          utcOffsetMinutes: typeof vData.utcOffsetMinutes === 'number'
+            ? vData.utcOffsetMinutes
+            : ((venueCfg && venueCfg.utcOffsetMinutes) || 330),
+          closedDates: Array.isArray(vData.closedDates) ? vData.closedDates : ((venueCfg && venueCfg.closedDates) || []),
+          blockedSlots: Array.isArray(vData.blockedIntervals)
+            ? vData.blockedIntervals
+            : (Array.isArray(vData.blockedSlots) ? vData.blockedSlots : ((venueCfg && venueCfg.blockedSlots) || [])),
+        };
+        if (Array.isArray(vData.courts)) {
+          const foundCourt = vData.courts.find(c => c && c.id === courtId);
+          if (foundCourt) {
+            courtCfg = {
+              ...(courtCfg || {}),
+              ...foundCourt,
+              venueId,
+              operatingHours: foundCourt.operatingHours || venueCfg.operatingHours,
+              timezone: venueCfg.timezone,
+            };
+          }
+        }
+      }
+    } catch (err) {
+      console.warn('[VENUE CONFIG WARN] Could not load Firestore venue config:', err.message);
+    }
+  }
+
+  const effectiveTimezone = (venueCfg && venueCfg.timezone) || (courtCfg && courtCfg.timezone) || 'Asia/Kolkata';
+  const effectiveOffset = (venueCfg && typeof venueCfg.utcOffsetMinutes === 'number') ? venueCfg.utcOffsetMinutes : 330;
+  const operatingHours = (courtCfg && courtCfg.operatingHours) || (venueCfg && venueCfg.operatingHours) || '06:00 AM - 11:00 PM';
+  const closedDates = (venueCfg && venueCfg.closedDates) || [];
+  const blockedSlots = (venueCfg && venueCfg.blockedSlots) || [];
+
+  return {
+    venueId: venueId || (courtCfg && courtCfg.venueId) || 'unknown_venue',
+    courtId,
+    venueCfg,
+    courtCfg,
+    timezone: effectiveTimezone,
+    utcOffsetMinutes: effectiveOffset,
+    operatingHours,
+    closedDates,
+    blockedSlots,
+  };
+}
+
+// Compute trusted interval price in paise, supporting optional per-slot pricing periods (e.g. peakHours)
+function calculateIntervalPricePaise({ courtCfg, fallbackHourlyRatePaise, startMinutes, durationMinutes }) {
+  const baseHourly = (courtCfg && courtCfg.hourlyRatePaise) || fallbackHourlyRatePaise || 60000;
+  const pricingPeriods = (courtCfg && Array.isArray(courtCfg.pricingPeriods)) ? courtCfg.pricingPeriods : null;
+  if (!pricingPeriods || pricingPeriods.length === 0) {
+    return Math.round((baseHourly * durationMinutes) / 60);
+  }
+
+  let totalPaise = 0;
+  for (let m = startMinutes; m < startMinutes + durationMinutes; m += 30) {
+    let slotRate = baseHourly;
+    for (const p of pricingPeriods) {
+      const pStart = parseTimeToMinutes(p.startTime);
+      let pEnd = parseTimeToMinutes(p.endTime);
+      if (pEnd === 0 && pStart > 0) pEnd = 1440;
+      if (doIntervalsOverlap(m, m + 30, pStart, pEnd) && typeof p.hourlyRatePaise === 'number') {
+        slotRate = p.hourlyRatePaise;
+        break;
+      }
+    }
+    totalPaise += Math.round((slotRate * 30) / 60);
+  }
+  return totalPaise;
+}
+
+// Helper to gather active candidate bookings from both Firestore and In-Memory store
+async function collectCandidateBookingsForCourtDate(courtId, dateStr) {
+  const byId = new Map();
+  const extras = [];
+
+  if (isFirebaseAdminInitialized) {
+    const db = admin.firestore();
+    const snapshot = await db.collection('bookings')
+      .where('courtId', '==', courtId)
+      .where('bookingDate', '==', dateStr)
+      .get();
+    for (const doc of snapshot.docs) {
+      const b = doc.data();
+      if (b.bookingId) byId.set(b.bookingId, b);
+      else extras.push(b);
+    }
+  }
+
+  for (const b of inMemoryBookingsStore.values()) {
+    if (b.courtId === courtId && b.bookingDate === dateStr) {
+      if (b.bookingId) {
+        if (!byId.has(b.bookingId)) byId.set(b.bookingId, b);
+      } else {
+        extras.push(b);
+      }
+    }
+  }
+
+  return [...byId.values(), ...extras];
+}
+
+// Single Authoritative Source of Truth for Court/Date Slot Availability
+async function computeAvailabilityForCourtDate({ venueId, courtId, dateStr, nowMsOverride = null, timeZoneOverride = null }) {
+  const now = typeof nowMsOverride === 'number' ? nowMsOverride : Date.now();
+  const cfg = await resolveVenueAndCourtConfig(venueId, courtId);
+  const tz = timeZoneOverride || cfg.timezone;
+  const opHours = parseOperatingHours(cfg.operatingHours);
+  const venueNowParts = getZonedParts(now, tz, cfg.utcOffsetMinutes);
+
+  const memHolidayKey = `${cfg.venueId}::${dateStr}`;
+  const isHoliday = cfg.closedDates.includes(dateStr) || inMemoryHolidays.has(memHolidayKey);
+  const holidayReason = inMemoryHolidays.get(memHolidayKey) || (isHoliday ? 'Venue closed for holiday / maintenance.' : null);
+
+  const blockedIntervals = [...cfg.blockedSlots];
+  const memBlockedSpecific = inMemoryBlockedSlots.get(`${cfg.venueId}::${courtId}::${dateStr}`) || [];
+  const memBlockedVenueWide = inMemoryBlockedSlots.get(`${cfg.venueId}::ALL::${dateStr}`) || [];
+  blockedIntervals.push(...memBlockedSpecific, ...memBlockedVenueWide);
+
+  const candidateBookings = await collectCandidateBookingsForCourtDate(courtId, dateStr);
+  const activeBookings = [];
+  let hasExpiredHold = false;
+
+  for (const b of candidateBookings) {
+    const st = (b.bookingStatus || '').toUpperCase();
+    if (st === 'CANCELLED' || st === 'REFUNDED' || st === 'REFUND_PENDING' || st === 'CONFLICT_REFUND_PENDING' || st === 'PAYMENT_FAILED' || st === 'EXPIRED') {
+      continue;
+    }
+    if (st === 'HELD' || st === 'TEMPORARILY_LOCKED') {
+      if (!b.holdExpiresAt || now >= b.holdExpiresAt) {
+        hasExpiredHold = true;
+        continue;
+      }
+    }
+    activeBookings.push({
+      bookingId: b.bookingId,
+      courtId: b.courtId,
+      venueId: b.venueId,
+      bookingDate: b.bookingDate,
+      startTime: b.startTime,
+      endTime: b.endTime,
+      startTimestamp: b.startTimestamp,
+      endTimestamp: b.endTimestamp,
+      durationMinutes: b.durationMinutes,
+      bookingStatus: b.bookingStatus,
+      holdExpiresAt: b.holdExpiresAt,
+      userId: b.userId,
+    });
+  }
+
+  const slots = [];
+  for (let startMin = opHours.openMinutes; startMin < opHours.closeMinutes; startMin += 30) {
+    const endMin = startMin + 30;
+    const startTimeStr = formatMinutesToTime(startMin);
+    const endTimeStr = formatMinutesToTime(endMin);
+    const slotStartMs = zonedWallTimeToEpochMs(dateStr, startMin, tz, cfg.utcOffsetMinutes);
+    const slotEndMs = zonedWallTimeToEpochMs(dateStr, endMin, tz, cfg.utcOffsetMinutes);
+
+    let status = 'AVAILABLE';
+    let heldByUserId = null;
+    let holdExpiresAt = null;
+    let bookingId = null;
+
+    if (isHoliday) {
+      status = 'BLOCKED';
+    } else {
+      for (const blk of blockedIntervals) {
+        if ((!blk.courtId || blk.courtId === courtId) && (!blk.date || blk.date === dateStr)) {
+          const bStart = parseTimeToMinutes(blk.startTime);
+          let bEnd = parseTimeToMinutes(blk.endTime);
+          if (bEnd === 0 && bStart > 0) bEnd = 1440;
+          if (doIntervalsOverlap(startMin, endMin, bStart, bEnd)) {
+            status = 'BLOCKED';
+            break;
+          }
+        }
+      }
+    }
+
+    if (status !== 'BLOCKED') {
+      for (const b of activeBookings) {
+        let bStartMin = parseTimeToMinutes(b.startTime);
+        let bEndMin = b.endTime ? parseTimeToMinutes(b.endTime) : (bStartMin + (b.durationMinutes || 60));
+        if (bEndMin === 0 && bStartMin > 0 && !b.durationMinutes) bEndMin = 1440;
+        if (bEndMin <= bStartMin && b.durationMinutes) bEndMin = bStartMin + b.durationMinutes;
+
+        if (doIntervalsOverlap(startMin, endMin, bStartMin, bEndMin)) {
+          const st = (b.bookingStatus || '').toUpperCase();
+          if (st === 'CONFIRMED' || st === 'COMPLETED') {
+            status = 'BOOKED';
+            bookingId = b.bookingId;
+            break;
+          } else if (st === 'BLOCKED') {
+            status = 'BLOCKED';
+            bookingId = b.bookingId;
+            break;
+          } else if (st === 'HELD' || st === 'TEMPORARILY_LOCKED') {
+            status = 'TEMPORARILY_LOCKED';
+            heldByUserId = b.userId;
+            holdExpiresAt = b.holdExpiresAt;
+            bookingId = b.bookingId;
+          }
+        }
+      }
+    }
+
+    const isPastDate = dateStr < venueNowParts.dateStr;
+    const isPastOrStartedToday = dateStr === venueNowParts.dateStr && slotStartMs <= now;
+    if (status !== 'BOOKED' && status !== 'BLOCKED' && (isPastDate || isPastOrStartedToday)) {
+      status = isPastDate ? 'EXPIRED' : 'PAST';
+      heldByUserId = null;
+      holdExpiresAt = null;
+    }
+
+    slots.push({
+      id: `${courtId}_${dateStr}_slot_${startMin}`,
+      startTime: startTimeStr,
+      endTime: endTimeStr,
+      startMinutes: startMin,
+      endMinutes: endMin,
+      startTimestampMs: slotStartMs,
+      endTimestampMs: slotEndMs,
+      status,
+      isBookable: status === 'AVAILABLE',
+      bookingId,
+      heldByUserId,
+      holdExpiresAt,
+      pricePaise: calculateIntervalPricePaise({
+        courtCfg: cfg.courtCfg,
+        startMinutes: startMin,
+        durationMinutes: 30,
+      }),
+    });
+  }
+
+  return {
+    success: true,
+    venueId: cfg.venueId,
+    courtId,
+    bookingDate: dateStr,
+    serverNowMs: now,
+    venueTimezone: tz,
+    venueUtcOffsetMinutes: venueNowParts.offsetMinutes,
+    venueLocalDate: venueNowParts.dateStr,
+    venueCurrentMinutes: venueNowParts.minutesFromMidnight,
+    operatingHours: cfg.operatingHours,
+    isHoliday,
+    holidayReason,
+    hasExpiredHold,
+    bookings: activeBookings,
+    slots,
+  };
+}
+
+// Helper to synchronize slot_locks collection in Firestore
+async function releaseSlotLocksForBooking({ bookingId, courtId, bookingDate, startTime, durationMinutes }) {
+  if (!isFirebaseAdminInitialized || !courtId || !bookingDate) return;
+  try {
+    const db = admin.firestore();
+    const startMin = parseTimeToMinutes(startTime || '06:00 AM');
+    const dur = parseInt(durationMinutes, 10) || 60;
+    const batch = db.batch();
+    let ops = 0;
+    for (let m = startMin; m < startMin + dur; m += 30) {
+      const lockRef = db.collection('slot_locks').doc(`${courtId}_${bookingDate}_${m}`);
+      const snap = await lockRef.get();
+      if (snap.exists && snap.data().bookingId === bookingId) {
+        batch.delete(lockRef);
+        ops++;
+      }
+    }
+    if (ops > 0) await batch.commit();
+  } catch (err) {
+    console.warn('[LOCK RELEASE WARN]:', err.message);
+  }
+}
+
+async function markSlotLocksStatus({ bookingId, courtId, bookingDate, startTime, durationMinutes, status, userId, holdExpiresAt = null }) {
+  if (!isFirebaseAdminInitialized || !courtId || !bookingDate) return;
+  try {
+    const db = admin.firestore();
+    const startMin = parseTimeToMinutes(startTime || '06:00 AM');
+    const dur = parseInt(durationMinutes, 10) || 60;
+    const batch = db.batch();
+    for (let m = startMin; m < startMin + dur; m += 30) {
+      const lockRef = db.collection('slot_locks').doc(`${courtId}_${bookingDate}_${m}`);
+      batch.set(lockRef, {
+        bookingId,
+        courtId,
+        bookingDate,
+        slotStartMin: m,
+        userId: userId || null,
+        status,
+        holdExpiresAt,
+        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+      });
+    }
+    await batch.commit();
+  } catch (err) {
+    console.warn('[LOCK UPDATE WARN]:', err.message);
+  }
 }
 
 // ─────────────────────────────────────────────────────────
@@ -875,8 +1398,8 @@ const PROMO_COUPONS = [
   },
 ];
 
-// Server-authoritative coupon validation & discount calculation
-function validateAndCalculateCoupon({ couponCode, userId, venueId, sportId, courtPricePaise, bookingDate }) {
+// Server-authoritative coupon validation & discount calculation (checks Firestore + In-Memory usage)
+async function validateAndCalculateCoupon({ couponCode, userId, venueId, sportId, courtPricePaise, bookingDate }) {
   if (!couponCode || typeof couponCode !== 'string' || !couponCode.trim()) {
     return { valid: false, message: 'Coupon code is required.' };
   }
@@ -886,8 +1409,8 @@ function validateAndCalculateCoupon({ couponCode, userId, venueId, sportId, cour
     return { valid: false, message: `Coupon code '${code}' is invalid or does not exist.` };
   }
 
-  const now = new Date();
-  const todayStr = now.toISOString().split('T')[0];
+  const venueParts = getZonedParts(Date.now(), 'Asia/Kolkata', 330);
+  const todayStr = venueParts.dateStr;
   if (coupon.validFrom && todayStr < coupon.validFrom) {
     return { valid: false, message: `Coupon '${coupon.code}' is not yet active.` };
   }
@@ -927,17 +1450,39 @@ function validateAndCalculateCoupon({ couponCode, userId, venueId, sportId, cour
     }
   }
 
-  // Usage limit per user check against confirmed/completed bookings
+  // Usage limit per user check against confirmed/completed bookings (Firestore first + memory)
   if (userId && userId !== 'anonymous_user') {
+    const seenBookingIds = new Set();
     let usedCount = 0;
+
+    if (isFirebaseAdminInitialized) {
+      try {
+        const snapshot = await admin.firestore().collection('bookings')
+          .where('userId', '==', userId)
+          .where('appliedCouponCode', '==', coupon.code)
+          .get();
+        for (const doc of snapshot.docs) {
+          const b = doc.data();
+          seenBookingIds.add(b.bookingId || doc.id);
+          const st = (b.bookingStatus || '').toUpperCase();
+          if (st === 'CONFIRMED' || st === 'COMPLETED') {
+            usedCount++;
+          }
+        }
+      } catch (err) {
+        console.warn('[COUPON WARN] Could not query Firestore usage:', err.message);
+      }
+    }
+
     for (const b of inMemoryBookingsStore.values()) {
-      if (b.userId === userId && b.appliedCouponCode === coupon.code) {
+      if (b.userId === userId && b.appliedCouponCode === coupon.code && !seenBookingIds.has(b.bookingId)) {
         const st = (b.bookingStatus || '').toUpperCase();
         if (st === 'CONFIRMED' || st === 'COMPLETED') {
           usedCount++;
         }
       }
     }
+
     if (coupon.usageLimitPerUser && usedCount >= coupon.usageLimitPerUser) {
       return {
         valid: false,
@@ -982,13 +1527,13 @@ function validateAndCalculateCoupon({ couponCode, userId, venueId, sportId, cour
 }
 
 // Endpoint: GET /api/coupons - List all available promotion coupons with eligibility evaluated
-app.get('/api/coupons', (req, res) => {
+app.get('/api/coupons', async (req, res) => {
   try {
     const { userId, venueId, sportId, amountPaise } = req.query;
     const price = parseInt(amountPaise, 10) || 60000;
 
-    const evaluatedCoupons = PROMO_COUPONS.map(c => {
-      const evaluation = validateAndCalculateCoupon({
+    const evaluatedCoupons = await Promise.all(PROMO_COUPONS.map(async c => {
+      const evaluation = await validateAndCalculateCoupon({
         couponCode: c.code,
         userId: userId || 'anonymous_user',
         venueId,
@@ -1009,7 +1554,7 @@ app.get('/api/coupons', (req, res) => {
         discountRupees: evaluation.valid ? evaluation.discountRupees : 0,
         ineligibilityReason: evaluation.valid ? null : evaluation.message,
       };
-    });
+    }));
 
     return res.json({
       success: true,
@@ -1022,7 +1567,7 @@ app.get('/api/coupons', (req, res) => {
 });
 
 // Endpoint: POST /api/coupons/validate - Validate a single coupon code
-app.post('/api/coupons/validate', (req, res) => {
+app.post('/api/coupons/validate', async (req, res) => {
   try {
     const { code, userId, venueId, sportId, amountPaise, bookingDate } = req.body;
     if (!code) {
@@ -1030,7 +1575,7 @@ app.post('/api/coupons/validate', (req, res) => {
     }
 
     const price = parseInt(amountPaise, 10) || 60000;
-    const evaluation = validateAndCalculateCoupon({
+    const evaluation = await validateAndCalculateCoupon({
       couponCode: code,
       userId: userId || 'anonymous_user',
       venueId,
@@ -1065,7 +1610,7 @@ app.post('/api/coupons/validate', (req, res) => {
   }
 });
 
-// Endpoint: GET /api/bookings/availability - Query authoritative active & confirmed slots for court and date
+// Endpoint: GET /api/bookings/availability - Authoritative Single Source of Truth for court/date slot availability
 app.get('/api/bookings/availability', async (req, res) => {
   try {
     const { venueId, courtId, date } = req.query;
@@ -1073,63 +1618,17 @@ app.get('/api/bookings/availability', async (req, res) => {
       return res.status(400).json({ success: false, message: 'Missing required query parameters: courtId and date.' });
     }
 
-    const now = Date.now();
-    const candidateBookings = [];
-
-    // 1. In-memory store
-    for (const b of inMemoryBookingsStore.values()) {
-      if (b.courtId === courtId && b.bookingDate === date) {
-        candidateBookings.push(b);
-      }
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(String(date))) {
+      return res.status(400).json({ success: false, message: 'Invalid date format. Expected YYYY-MM-DD.' });
     }
 
-    // 2. Firestore collection if initialized
-    if (isFirebaseAdminInitialized) {
-      const db = admin.firestore();
-      const snapshot = await db.collection('bookings')
-        .where('courtId', '==', courtId)
-        .where('bookingDate', '==', date)
-        .get();
-
-      for (const doc of snapshot.docs) {
-        const b = doc.data();
-        if (!candidateBookings.some(item => item.bookingId === b.bookingId)) {
-          candidateBookings.push(b);
-        }
-      }
-    }
-
-    // Filter: Confirmed/Completed are permanent blocks. Holds must be currently unexpired.
-    const activeBookings = candidateBookings.filter(b => {
-      const st = (b.bookingStatus || '').toUpperCase();
-      if (st === 'CANCELLED' || st === 'REFUNDED' || st === 'REFUND_PENDING') {
-        return false;
-      }
-      if (st === 'HELD') {
-        return b.holdExpiresAt && now < b.holdExpiresAt;
-      }
-      return st === 'CONFIRMED' || st === 'COMPLETED';
-    }).map(b => ({
-      bookingId: b.bookingId,
-      courtId: b.courtId,
-      venueId: b.venueId,
-      bookingDate: b.bookingDate,
-      startTime: b.startTime,
-      endTime: b.endTime,
-      startTimestamp: b.startTimestamp,
-      endTimestamp: b.endTimestamp,
-      durationMinutes: b.durationMinutes,
-      bookingStatus: b.bookingStatus,
-      holdExpiresAt: b.holdExpiresAt,
-      userId: b.userId,
-    }));
-
-    return res.json({
-      success: true,
-      courtId,
-      bookingDate: date,
-      bookings: activeBookings,
+    const result = await computeAvailabilityForCourtDate({
+      venueId,
+      courtId: String(courtId),
+      dateStr: String(date),
     });
+
+    return res.json(result);
   } catch (err) {
     console.error('[AVAILABILITY ERROR]:', err);
     return res.status(500).json({ success: false, message: 'Server error retrieving slot availability.' });
@@ -1168,6 +1667,8 @@ app.post('/api/bookings/prepare-payment', authenticateOptionalUser, async (req, 
       venueName,
       venueAddress,
       venueImageAsset,
+      venueLatitude,
+      venueLongitude,
       courtId,
       courtName,
       slotId,
@@ -1189,15 +1690,37 @@ app.post('/api/bookings/prepare-payment', authenticateOptionalUser, async (req, 
       return res.status(400).json({ success: false, message: 'Missing required booking identifiers.' });
     }
 
-    const now = Date.now();
-    const datePart = bookingDate || new Date().toISOString().split('T')[0];
+    const now = (process.env.NODE_ENV === 'test' && typeof req.body._testNowMs === 'number')
+      ? req.body._testNowMs
+      : Date.now();
 
-    // 1. Calculate requested interval start and duration
+    const cfg = await resolveVenueAndCourtConfig(venueId, courtId);
+    const tz = (process.env.NODE_ENV === 'test' && req.body._testVenueTimezone)
+      ? req.body._testVenueTimezone
+      : cfg.timezone;
+    const venueNowParts = getZonedParts(now, tz, cfg.utcOffsetMinutes);
+    const datePart = bookingDate || venueNowParts.dateStr;
+
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(String(datePart))) {
+      return res.status(400).json({ success: false, message: 'Invalid bookingDate format. Expected YYYY-MM-DD.' });
+    }
+
+    // 1. Validate Holiday / Closed Date
+    const memHolidayKey = `${cfg.venueId}::${datePart}`;
+    if (cfg.closedDates.includes(datePart) || inMemoryHolidays.has(memHolidayKey)) {
+      return res.status(400).json({
+        success: false,
+        message: inMemoryHolidays.get(memHolidayKey) || 'Venue is closed on this date.'
+      });
+    }
+
+    // 2. Calculate requested interval start and duration
     const startMinutes = parseTimeToMinutes(startTime || '07:00 AM');
     let duration = parseInt(durationMinutes, 10);
     if (!duration || isNaN(duration) || duration <= 0) {
       if (endTime) {
-        const endMinutes = parseTimeToMinutes(endTime);
+        let endMinutes = parseTimeToMinutes(endTime);
+        if (endMinutes === 0 && startMinutes > 0) endMinutes = 1440;
         duration = endMinutes > startMinutes ? endMinutes - startMinutes : 60;
       } else if (endTimestampMs && startTimestampMs) {
         duration = Math.round((parseInt(endTimestampMs, 10) - parseInt(startTimestampMs, 10)) / 60000);
@@ -1206,129 +1729,77 @@ app.post('/api/bookings/prepare-payment', authenticateOptionalUser, async (req, 
       }
     }
 
-    if (duration < 30) {
-      return res.status(400).json({ success: false, message: 'Minimum booking duration is 30 minutes.' });
+    if (duration < 30 || duration % 30 !== 0) {
+      return res.status(400).json({ success: false, message: 'Booking duration must be in 30-minute increments (minimum 30 minutes).' });
     }
 
     const endMinutes = startMinutes + duration;
 
-    // 2. Validate Operating Hours & Closing Time
-    const courtConfig = TRUSTED_COURT_CONFIGS[courtId];
-    const venueOpHoursStr = (courtConfig && courtConfig.operatingHours) || '06:00 AM - 11:00 PM';
-    const opHours = parseOperatingHours(venueOpHoursStr);
-
+    // 3. Validate Operating Hours & Closing Time
+    const opHours = parseOperatingHours(cfg.operatingHours);
     if (startMinutes < opHours.openMinutes) {
       return res.status(400).json({
         success: false,
-        message: `Requested start time is before venue opening time (${venueOpHoursStr.split('-')[0].trim()}).`
+        message: `Requested start time is before venue opening time (${cfg.operatingHours.split('-')[0].trim()}).`
       });
     }
-
     if (endMinutes > opHours.closeMinutes) {
       return res.status(400).json({
         success: false,
-        message: `Requested booking extends beyond venue closing time (${venueOpHoursStr.split('-')[1].trim()}).`
+        message: `Requested booking extends beyond venue closing time (${cfg.operatingHours.split('-')[1].trim()}).`
       });
     }
 
-    // 3. Calculate Timestamps in ms
-    let actualStartMs = startTimestampMs ? parseInt(startTimestampMs, 10) : 0;
-    let actualEndMs = endTimestampMs ? parseInt(endTimestampMs, 10) : 0;
-    if (!actualStartMs || !actualEndMs) {
-      const [y, m, d] = datePart.split('-').map(Number);
-      actualStartMs = new Date(y, m - 1, d, Math.floor(startMinutes / 60), startMinutes % 60).getTime();
-      actualEndMs = actualStartMs + (duration * 60 * 1000);
+    // 4. Compute Authoritative Venue-Local Timestamps (NEVER trust tampered device timezones/clocks)
+    const actualStartMs = zonedWallTimeToEpochMs(datePart, startMinutes, tz, cfg.utcOffsetMinutes);
+    const actualEndMs = zonedWallTimeToEpochMs(datePart, endMinutes, tz, cfg.utcOffsetMinutes);
+
+    // 4b. Past & In-Progress Validation in Venue Local Timezone
+    if (datePart < venueNowParts.dateStr || actualStartMs <= now) {
+      return res.status(400).json({
+        success: false,
+        message: 'Cannot book a past or already-started time slot. Please choose an upcoming time.'
+      });
     }
 
-    // 4. Overlap Validation across the entire requested interval
-    const candidateBookings = [];
-
-    // Query Firestore bookings FIRST if initialized (authoritative source after server restarts)
-    if (isFirebaseAdminInitialized) {
-      const db = admin.firestore();
-      const snapshot = await db.collection('bookings')
-        .where('courtId', '==', courtId)
-        .where('bookingDate', '==', datePart)
-        .get();
-
-      for (const doc of snapshot.docs) {
-        candidateBookings.push(doc.data());
-      }
-    }
-
-    // Merge with in-memory bookings (newly created holds not yet synced to Firestore)
-    for (const b of inMemoryBookingsStore.values()) {
-      if (b.courtId === courtId && b.bookingDate === datePart) {
-        if (!candidateBookings.some(item => item.bookingId === b.bookingId)) {
-          candidateBookings.push(b);
-        }
-      }
-    }
-
-    // Check every candidate booking for interval collision
-    for (const b of candidateBookings) {
-      const bStatus = (b.bookingStatus || '').toUpperCase();
-      if (bStatus === 'CANCELLED' || bStatus === 'REFUNDED' || bStatus === 'REFUND_PENDING') {
-        continue;
-      }
-
-      // Check hold expiry: expired holds must NOT block availability
-      if (bStatus === 'HELD' && b.holdExpiresAt && now >= b.holdExpiresAt) {
-        continue;
-      }
-
-      // If user is refreshing their own unexpired hold on the exact same interval, allow
-      if (bStatus === 'HELD' && b.userId === userId && b.startTimestamp === actualStartMs && b.endTimestamp === actualEndMs) {
-        continue;
-      }
-
-      // Determine candidate interval
-      let bStartMs = b.startTimestamp;
-      let bEndMs = b.endTimestamp;
-      if (!bStartMs || !bEndMs) {
-        const bStartMin = parseTimeToMinutes(b.startTime);
-        const bDur = b.durationMinutes || 60;
-        const [y, m, d] = (b.bookingDate || datePart).split('-').map(Number);
-        bStartMs = new Date(y, m - 1, d, Math.floor(bStartMin / 60), bStartMin % 60).getTime();
-        bEndMs = bStartMs + (bDur * 60 * 1000);
-      }
-
-      // Check interval overlap: [A_start, A_end) and [B_start, B_end)
-      const hasOverlap = doIntervalsOverlap(actualStartMs, actualEndMs, bStartMs, bEndMs);
-      const isLegacySlotMatch = slotId && b.slotId === slotId;
-
-      if (hasOverlap || isLegacySlotMatch) {
-        if (bStatus === 'CONFIRMED' || bStatus === 'COMPLETED') {
+    // 5. Blocked Intervals Check
+    const blockedIntervals = [
+      ...cfg.blockedSlots,
+      ...(inMemoryBlockedSlots.get(`${cfg.venueId}::${courtId}::${datePart}`) || []),
+      ...(inMemoryBlockedSlots.get(`${cfg.venueId}::ALL::${datePart}`) || []),
+    ];
+    for (const blk of blockedIntervals) {
+      if ((!blk.courtId || blk.courtId === courtId) && (!blk.date || blk.date === datePart)) {
+        const bStart = parseTimeToMinutes(blk.startTime);
+        let bEnd = parseTimeToMinutes(blk.endTime);
+        if (bEnd === 0 && bStart > 0) bEnd = 1440;
+        if (doIntervalsOverlap(startMinutes, endMinutes, bStart, bEnd)) {
           return res.status(409).json({
             success: false,
-            message: 'The requested time interval overlaps with an existing confirmed booking.'
-          });
-        }
-        if (bStatus === 'HELD') {
-          return res.status(409).json({
-            success: false,
-            message: 'The requested time interval is currently held by another user. Please try again shortly.'
+            message: blk.reason || 'This time slot is blocked by the venue.'
           });
         }
       }
     }
 
-    // 5. Authoritative Server-side Price Calculation (Integer Paise)
-    const trustedHourlyRate = (courtConfig && courtConfig.hourlyRatePaise) ||
-                              parseInt(hourlyRatePaise, 10) ||
-                              parseInt(pricePaise, 10) ||
-                              60000;
-    const courtPricePaise = Math.round((trustedHourlyRate * duration) / 60);
+    // 6. Authoritative Server-side Price Calculation & Coupon Evaluation
+    const fallbackRate = parseInt(hourlyRatePaise, 10) || parseInt(pricePaise, 10) || 60000;
+    const courtPricePaise = calculateIntervalPricePaise({
+      courtCfg: cfg.courtCfg,
+      fallbackHourlyRatePaise: fallbackRate,
+      startMinutes,
+      durationMinutes: duration,
+    });
 
     let discountPaise = 0;
     let appliedCoupon = null;
 
     if (couponCode && typeof couponCode === 'string' && couponCode.trim()) {
-      const couponEval = validateAndCalculateCoupon({
+      const couponEval = await validateAndCalculateCoupon({
         couponCode,
         userId,
         venueId,
-        sportId: sportId || (courtConfig ? courtConfig.sportId : null),
+        sportId: sportId || (cfg.courtCfg ? cfg.courtCfg.sportId : null),
         courtPricePaise,
         bookingDate: datePart,
       });
@@ -1346,26 +1817,30 @@ app.post('/api/bookings/prepare-payment', authenticateOptionalUser, async (req, 
 
     const finalAmountPaise = Math.max(0, courtPricePaise - discountPaise);
 
+    // 7. Critical Section: Synchronized Mutex + Atomic Firestore Transaction Distributed Lock
+    const bookingId = 'bk_' + crypto.randomBytes(8).toString('hex');
     const holdDurationMs = 10 * 60 * 1000; // 10 Minutes Hold
     const holdExpiresAt = now + holdDurationMs;
-    const bookingId = 'bk_' + crypto.randomBytes(8).toString('hex');
     const computedSlotId = slotId || `${courtId}_${datePart}_${startMinutes}_${duration}m`;
 
     const bookingRecord = {
       bookingId,
       userId,
-      venueId,
-      venueName: venueName || 'Tolii Partner Venue',
+      venueId: cfg.venueId,
+      venueName: venueName || (cfg.venueCfg && cfg.venueCfg.name) || 'Tolii Partner Venue',
       venueAddress: venueAddress || 'Bhavnagar',
       venueImageAsset: venueImageAsset || '',
+      venueLatitude: typeof venueLatitude === 'number' ? venueLatitude : null,
+      venueLongitude: typeof venueLongitude === 'number' ? venueLongitude : null,
+      venueTimezone: tz,
       courtId,
-      courtName: courtName || (courtConfig ? 'Court' : 'Court 1'),
+      courtName: courtName || (cfg.courtCfg && cfg.courtCfg.name) || 'Court 1',
       slotId: computedSlotId,
       sportId: sportId || 'Sports',
       sportName: sportName || 'Sports',
       bookingDate: datePart,
-      startTime: startTime || '07:00 AM',
-      endTime: endTime || '08:00 AM',
+      startTime: formatMinutesToTime(startMinutes),
+      endTime: formatMinutesToTime(endMinutes),
       startTimestamp: actualStartMs,
       endTimestamp: actualEndMs,
       durationMinutes: duration,
@@ -1381,16 +1856,168 @@ app.post('/api/bookings/prepare-payment', authenticateOptionalUser, async (req, 
       razorpayOrderId: null,
       holdExpiresAt,
       cancellationPolicySnapshot: cancellationPolicySnapshot || 'Full refund 24h prior.',
-      createdAt: isFirebaseAdminInitialized ? admin.firestore.FieldValue.serverTimestamp() : new Date(),
-      updatedAt: isFirebaseAdminInitialized ? admin.firestore.FieldValue.serverTimestamp() : new Date(),
+      createdAt: isFirebaseAdminInitialized ? admin.firestore.FieldValue.serverTimestamp() : new Date(now),
+      updatedAt: isFirebaseAdminInitialized ? admin.firestore.FieldValue.serverTimestamp() : new Date(now),
     };
 
-    // Synchronously place provisional hold to lock against concurrent requests
-    inMemoryBookingsStore.set(bookingId, bookingRecord);
+    const lockResult = await withCourtDateLock(courtId, datePart, async () => {
+      // 7a. When Firebase Admin is initialized, execute distributed Firestore Transaction
+      if (isFirebaseAdminInitialized) {
+        const db = admin.firestore();
+        try {
+          const txResult = await db.runTransaction(async (tx) => {
+            // Read all granular 30-minute distributed lock documents
+            const lockRefs = [];
+            for (let m = startMinutes; m < endMinutes; m += 30) {
+              const ref = db.collection('slot_locks').doc(`${courtId}_${datePart}_${m}`);
+              lockRefs.push({ m, ref, snap: await tx.get(ref) });
+            }
 
-    // 6. Create Razorpay Order
+            // Also read existing bookings on this court & date inside transaction
+            const bookingsQuery = db.collection('bookings')
+              .where('courtId', '==', courtId)
+              .where('bookingDate', '==', datePart);
+            const bookingsSnap = await tx.get(bookingsQuery);
+
+            for (const item of lockRefs) {
+              if (item.snap.exists) {
+                const lData = item.snap.data();
+                const lst = (lData.status || '').toUpperCase();
+                const sameUserRefresh = (lst === 'HELD' || lst === 'TEMPORARILY_LOCKED') &&
+                  lData.userId === userId &&
+                  lData.holdExpiresAt && now < lData.holdExpiresAt &&
+                  lData.startTimestamp === actualStartMs && lData.endTimestamp === actualEndMs;
+                if (!sameUserRefresh) {
+                  if (lst === 'BOOKED' || lst === 'CONFIRMED' || lst === 'BLOCKED') {
+                    return { conflict: true, reason: 'The requested time interval overlaps with an existing confirmed booking.' };
+                  }
+                  if ((lst === 'HELD' || lst === 'TEMPORARILY_LOCKED') && lData.holdExpiresAt && now < lData.holdExpiresAt) {
+                    return { conflict: true, reason: 'The requested time interval is currently held by another user. Please try again shortly.' };
+                  }
+                }
+              }
+            }
+
+            for (const doc of bookingsSnap.docs) {
+              const b = doc.data();
+              const bStatus = (b.bookingStatus || '').toUpperCase();
+              if (bStatus === 'CANCELLED' || bStatus === 'REFUNDED' || bStatus === 'REFUND_PENDING' || bStatus === 'CONFLICT_REFUND_PENDING' || bStatus === 'PAYMENT_FAILED' || bStatus === 'EXPIRED') {
+                continue;
+              }
+              if ((bStatus === 'HELD' || bStatus === 'TEMPORARILY_LOCKED') && (!b.holdExpiresAt || now >= b.holdExpiresAt)) {
+                continue;
+              }
+              if ((bStatus === 'HELD' || bStatus === 'TEMPORARILY_LOCKED') && b.userId === userId && b.startTimestamp === actualStartMs && b.endTimestamp === actualEndMs) {
+                continue;
+              }
+              let bStartMs = b.startTimestamp;
+              let bEndMs = b.endTimestamp;
+              if (!bStartMs || !bEndMs) {
+                const bStartMin = parseTimeToMinutes(b.startTime);
+                const bDur = b.durationMinutes || 60;
+                bStartMs = zonedWallTimeToEpochMs(b.bookingDate || datePart, bStartMin, tz, cfg.utcOffsetMinutes);
+                bEndMs = bStartMs + (bDur * 60 * 1000);
+              }
+              if (doIntervalsOverlap(actualStartMs, actualEndMs, bStartMs, bEndMs) || (slotId && b.slotId === slotId)) {
+                if (bStatus === 'CONFIRMED' || bStatus === 'COMPLETED') {
+                  return { conflict: true, reason: 'The requested time interval overlaps with an existing confirmed booking.' };
+                }
+                if (bStatus === 'BLOCKED') {
+                  return { conflict: true, reason: 'The requested time slot is blocked by the venue.' };
+                }
+                if (bStatus === 'HELD' || bStatus === 'TEMPORARILY_LOCKED') {
+                  return { conflict: true, reason: 'The requested time interval is currently held by another user. Please try again shortly.' };
+                }
+              }
+            }
+
+            // Write all granular locks and booking atomically
+            for (const item of lockRefs) {
+              tx.set(item.ref, {
+                bookingId,
+                courtId,
+                bookingDate: datePart,
+                slotStartMin: item.m,
+                userId,
+                status: 'HELD',
+                holdExpiresAt,
+                startTimestamp: actualStartMs,
+                endTimestamp: actualEndMs,
+                updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+              });
+            }
+            tx.set(db.collection('bookings').doc(bookingId), bookingRecord);
+            return { conflict: false };
+          });
+
+          if (txResult.conflict) {
+            return { conflict: true, reason: txResult.reason };
+          }
+        } catch (txErr) {
+          console.error('[FIRESTORE TX ERROR /prepare-payment]:', txErr);
+          return { conflict: true, reason: 'Concurrent booking detected. Please refresh availability and try again.' };
+        }
+      }
+
+      // 7b. In-memory check (synchronized inside courtDateLockQueue)
+      for (const b of inMemoryBookingsStore.values()) {
+        if (b.courtId !== courtId || b.bookingDate !== datePart) continue;
+        const bStatus = (b.bookingStatus || '').toUpperCase();
+        if (bStatus === 'CANCELLED' || bStatus === 'REFUNDED' || bStatus === 'REFUND_PENDING' || bStatus === 'CONFLICT_REFUND_PENDING' || bStatus === 'PAYMENT_FAILED' || bStatus === 'EXPIRED') {
+          continue;
+        }
+        if ((bStatus === 'HELD' || bStatus === 'TEMPORARILY_LOCKED') && (!b.holdExpiresAt || now >= b.holdExpiresAt)) {
+          continue;
+        }
+        if ((bStatus === 'HELD' || bStatus === 'TEMPORARILY_LOCKED') && b.userId === userId && b.startTimestamp === actualStartMs && b.endTimestamp === actualEndMs) {
+          continue;
+        }
+
+        let bStartMs = b.startTimestamp;
+        let bEndMs = b.endTimestamp;
+        if (!bStartMs || !bEndMs) {
+          const bStartMin = parseTimeToMinutes(b.startTime);
+          const bDur = b.durationMinutes || 60;
+          bStartMs = zonedWallTimeToEpochMs(b.bookingDate || datePart, bStartMin, tz, cfg.utcOffsetMinutes);
+          bEndMs = bStartMs + (bDur * 60 * 1000);
+        }
+
+        if (doIntervalsOverlap(actualStartMs, actualEndMs, bStartMs, bEndMs) || (slotId && b.slotId === slotId)) {
+          if (bStatus === 'CONFIRMED' || bStatus === 'COMPLETED') {
+            return { conflict: true, reason: 'The requested time interval overlaps with an existing confirmed booking.' };
+          }
+          if (bStatus === 'BLOCKED') {
+            return { conflict: true, reason: 'The requested time slot is blocked by the venue.' };
+          }
+          if (bStatus === 'HELD' || bStatus === 'TEMPORARILY_LOCKED') {
+            return { conflict: true, reason: 'The requested time interval is currently held by another user. Please try again shortly.' };
+          }
+        }
+      }
+
+      // Place provisional in-memory hold synchronously before releasing courtDateLock
+      inMemoryBookingsStore.set(bookingId, bookingRecord);
+      return { conflict: false };
+    });
+
+    if (lockResult.conflict) {
+      return res.status(409).json({
+        success: false,
+        message: lockResult.reason,
+      });
+    }
+
+    // 8. Create Razorpay Order (rollback lock if unconfigured or fails)
     if (!razorpay) {
       inMemoryBookingsStore.delete(bookingId);
+      if (isFirebaseAdminInitialized) {
+        await admin.firestore().collection('bookings').doc(bookingId).update({
+          bookingStatus: 'CANCELLED',
+          paymentStatus: 'UNCONFIGURED',
+          updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+        }).catch(() => {});
+        await releaseSlotLocksForBooking({ bookingId, courtId, bookingDate: datePart, startTime: bookingRecord.startTime, durationMinutes: duration });
+      }
       return res.status(500).json({
         success: false,
         message: 'Payment gateway is not configured on the server (missing RAZORPAY_KEY_ID or RAZORPAY_KEY_SECRET).'
@@ -1405,7 +2032,7 @@ app.post('/api/bookings/prepare-payment', authenticateOptionalUser, async (req, 
         receipt: bookingId,
         notes: {
           bookingId,
-          venueId,
+          venueId: cfg.venueId,
           courtId,
           slotId: computedSlotId,
           userId,
@@ -1423,6 +2050,14 @@ app.post('/api/bookings/prepare-payment', authenticateOptionalUser, async (req, 
         razorpayOrderId = 'order_' + crypto.randomBytes(10).toString('hex');
       } else {
         inMemoryBookingsStore.delete(bookingId);
+        if (isFirebaseAdminInitialized) {
+          await admin.firestore().collection('bookings').doc(bookingId).update({
+            bookingStatus: 'PAYMENT_FAILED',
+            paymentStatus: 'FAILED',
+            updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+          }).catch(() => {});
+          await releaseSlotLocksForBooking({ bookingId, courtId, bookingDate: datePart, startTime: bookingRecord.startTime, durationMinutes: duration });
+        }
         return res.status(500).json({
           success: false,
           message: `Failed to create payment order with Razorpay: ${errorMsg}`
@@ -1431,10 +2066,13 @@ app.post('/api/bookings/prepare-payment', authenticateOptionalUser, async (req, 
     }
 
     bookingRecord.razorpayOrderId = razorpayOrderId;
+    inMemoryBookingsStore.set(bookingId, bookingRecord);
 
-    // Save in Firestore if Admin is initialized
     if (isFirebaseAdminInitialized) {
-      await admin.firestore().collection('bookings').doc(bookingId).set(bookingRecord);
+      await admin.firestore().collection('bookings').doc(bookingId).update({
+        razorpayOrderId,
+        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+      });
     }
 
     return res.json({
@@ -1457,12 +2095,11 @@ app.post('/api/bookings/prepare-payment', authenticateOptionalUser, async (req, 
   }
 });
 
-// 2. POST /api/payments/verify & /api/bookings/verify-payment: Backend HMAC Verification & Confirmation
+// 2. POST /api/payments/verify & /api/bookings/verify-payment: Backend HMAC Verification & Atomic Confirmation
 app.post(['/api/payments/verify', '/api/bookings/verify-payment'], authenticateOptionalUser, async (req, res) => {
   try {
     const { bookingId, razorpayOrderId, razorpayPaymentId, razorpaySignature, userId } = req.body;
 
-    // Strict validation: every payment token is mandatory
     if (!bookingId || !razorpayOrderId || !razorpayPaymentId || !razorpaySignature) {
       return res.status(400).json({
         success: false,
@@ -1476,7 +2113,6 @@ app.post(['/api/payments/verify', '/api/bookings/verify-payment'], authenticateO
       return res.status(500).json({ success: false, message: 'Server payment configuration missing secret.' });
     }
 
-    // Retrieve booking record from memory or Firestore
     let booking = inMemoryBookingsStore.get(bookingId);
     let bookingDocRef = null;
     if (isFirebaseAdminInitialized) {
@@ -1492,18 +2128,15 @@ app.post(['/api/payments/verify', '/api/bookings/verify-payment'], authenticateO
       return res.status(404).json({ success: false, message: 'Unknown booking ID.' });
     }
 
-    // Verify ownership if authenticated user provided
     if (userId && booking.userId && booking.userId !== userId) {
       return res.status(403).json({ success: false, message: 'Unauthorized: Booking does not belong to this user.' });
     }
 
-    // Reject mismatched order IDs
     const serverOrderId = booking.razorpayOrderId;
     if (serverOrderId && serverOrderId !== razorpayOrderId) {
       return res.status(400).json({ success: false, message: 'Mismatched Razorpay Order ID for this booking.' });
     }
 
-    // Idempotency check: Already confirmed under the same payment ID
     if (booking.bookingStatus === 'CONFIRMED') {
       if (booking.razorpayPaymentId === razorpayPaymentId) {
         return res.json({
@@ -1535,7 +2168,7 @@ app.post(['/api/payments/verify', '/api/bookings/verify-payment'], authenticateO
     }
 
     // Optional server API verification if live/test credentials are active
-    if (razorpay && RAZORPAY_KEY_ID && !RAZORPAY_KEY_ID.startsWith('rzp_test_TOLII_VENUE_KEY')) {
+    if (razorpay && RAZORPAY_KEY_ID && !RAZORPAY_KEY_ID.startsWith('rzp_test_TOLII_VENUE_KEY') && process.env.NODE_ENV !== 'test') {
       try {
         const paymentEntity = await razorpay.payments.fetch(razorpayPaymentId);
         if (paymentEntity.order_id && paymentEntity.order_id !== (serverOrderId || razorpayOrderId)) {
@@ -1549,13 +2182,19 @@ app.post(['/api/payments/verify', '/api/bookings/verify-payment'], authenticateO
       }
     }
 
-    // Requirement C.11: Safe reconciliation if payment succeeded after hold expired
-    const nowTime = Date.now();
-    const isHoldExpired = booking.holdExpiresAt && nowTime >= booking.holdExpiresAt;
-    if (isHoldExpired) {
-      let conflictFound = false;
-      for (const other of inMemoryBookingsStore.values()) {
-        if (other.bookingId !== bookingId && other.courtId === booking.courtId && other.bookingDate === booking.bookingDate) {
+    // Synchronized Atomic Confirmation & Conflict Reconciliation
+    const verifyResult = await withCourtDateLock(booking.courtId, booking.bookingDate, async () => {
+      const nowTime = (process.env.NODE_ENV === 'test' && typeof req.body._testNowMs === 'number')
+        ? req.body._testNowMs
+        : Date.now();
+      const isHoldExpired = booking.holdExpiresAt && nowTime >= booking.holdExpiresAt;
+
+      // Check Firestore + in-memory conflicts inside lock when hold expired
+      if (isHoldExpired) {
+        const allForDate = await collectCandidateBookingsForCourtDate(booking.courtId, booking.bookingDate);
+        let conflictFound = false;
+        for (const other of allForDate) {
+          if (other.bookingId === bookingId) continue;
           const ost = (other.bookingStatus || '').toUpperCase();
           if (ost === 'CONFIRMED' || ost === 'COMPLETED') {
             if (doIntervalsOverlap(booking.startTimestamp, booking.endTimestamp, other.startTimestamp, other.endTimestamp)) {
@@ -1564,49 +2203,84 @@ app.post(['/api/payments/verify', '/api/bookings/verify-payment'], authenticateO
             }
           }
         }
+
+        if (conflictFound) {
+          booking.bookingStatus = 'CONFLICT_REFUND_PENDING';
+          booking.paymentStatus = 'CAPTURED';
+          booking.razorpayPaymentId = razorpayPaymentId;
+          booking.conflictReason = 'Payment arrived after hold expired and slot was taken by another user.';
+          inMemoryBookingsStore.set(bookingId, booking);
+          if (isFirebaseAdminInitialized && bookingDocRef) {
+            await bookingDocRef.update({
+              bookingStatus: 'CONFLICT_REFUND_PENDING',
+              paymentStatus: 'CAPTURED',
+              razorpayPaymentId,
+              conflictReason: booking.conflictReason,
+              updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+            });
+          }
+          return { conflict: true, booking };
+        }
       }
 
-      if (conflictFound) {
-        booking.bookingStatus = 'CONFLICT_REFUND_PENDING';
-        booking.paymentStatus = 'CAPTURED';
-        booking.razorpayPaymentId = razorpayPaymentId;
-        booking.conflictReason = 'Payment arrived after hold expired and slot was taken by another user.';
-        inMemoryBookingsStore.set(bookingId, booking);
-        if (isFirebaseAdminInitialized && bookingDocRef) {
-          await bookingDocRef.update({
-            bookingStatus: 'CONFLICT_REFUND_PENDING',
+      if (isFirebaseAdminInitialized && bookingDocRef) {
+        const db = admin.firestore();
+        const txConfirm = await db.runTransaction(async (tx) => {
+          const freshSnap = await tx.get(bookingDocRef);
+          const fresh = freshSnap.exists ? freshSnap.data() : booking;
+          if (fresh.bookingStatus === 'CONFIRMED') {
+            return { alreadyConfirmed: true, samePayment: fresh.razorpayPaymentId === razorpayPaymentId, booking: fresh };
+          }
+          tx.update(bookingDocRef, {
+            bookingStatus: 'CONFIRMED',
             paymentStatus: 'CAPTURED',
             razorpayPaymentId,
-            conflictReason: booking.conflictReason,
             updatedAt: admin.firestore.FieldValue.serverTimestamp(),
           });
-        }
-        console.error(`[BOOKING CONFLICT] Booking ${bookingId} was paid after hold expired and interval was taken. Marked CONFLICT_REFUND_PENDING.`);
-        return res.status(409).json({
-          success: false,
-          message: 'The slot hold expired and this interval was confirmed by another player. A full refund has been scheduled.',
-          booking,
+          return { alreadyConfirmed: false };
         });
+
+        if (txConfirm.alreadyConfirmed) {
+          if (txConfirm.samePayment) return { alreadyConfirmed: true, booking: txConfirm.booking };
+          return { paymentConflict: true };
+        }
+
+        await markSlotLocksStatus({
+          bookingId,
+          courtId: booking.courtId,
+          bookingDate: booking.bookingDate,
+          startTime: booking.startTime,
+          durationMinutes: booking.durationMinutes,
+          status: 'BOOKED',
+          userId: booking.userId,
+          holdExpiresAt: null,
+        });
+        const updatedSnap = await bookingDocRef.get();
+        booking = updatedSnap.data();
+      } else {
+        booking.bookingStatus = 'CONFIRMED';
+        booking.paymentStatus = 'CAPTURED';
+        booking.razorpayPaymentId = razorpayPaymentId;
+        booking.updatedAt = new Date(nowTime);
       }
-    }
 
-    // Update In-Memory Store
-    booking.bookingStatus = 'CONFIRMED';
-    booking.paymentStatus = 'CAPTURED';
-    booking.razorpayPaymentId = razorpayPaymentId;
-    booking.updatedAt = new Date();
-    inMemoryBookingsStore.set(bookingId, booking);
+      inMemoryBookingsStore.set(bookingId, booking);
+      return { conflict: false, booking };
+    });
 
-    // Update Booking Record in Firestore
-    if (isFirebaseAdminInitialized && bookingDocRef) {
-      await bookingDocRef.update({
-        bookingStatus: 'CONFIRMED',
-        paymentStatus: 'CAPTURED',
-        razorpayPaymentId,
-        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+    if (verifyResult.conflict) {
+      console.error(`[BOOKING CONFLICT] Booking ${bookingId} paid after hold expired & slot taken. Marked CONFLICT_REFUND_PENDING.`);
+      return res.status(409).json({
+        success: false,
+        message: 'The slot hold expired and this interval was confirmed by another player. A full refund has been scheduled.',
+        booking: verifyResult.booking,
       });
-      const updatedSnap = await bookingDocRef.get();
-      booking = updatedSnap.data();
+    }
+    if (verifyResult.paymentConflict) {
+      return res.status(409).json({ success: false, message: 'Booking is already confirmed with a different payment ID.' });
+    }
+    if (verifyResult.alreadyConfirmed) {
+      return res.json({ success: true, message: 'Booking is already confirmed.', booking: verifyResult.booking });
     }
 
     console.log(`[BOOKING SUCCESS] Confirmed booking ${bookingId} with payment ${razorpayPaymentId}`);
@@ -1614,7 +2288,7 @@ app.post(['/api/payments/verify', '/api/bookings/verify-payment'], authenticateO
     return res.json({
       success: true,
       message: 'Payment verified successfully. Your booking is confirmed!',
-      booking,
+      booking: verifyResult.booking,
     });
   } catch (err) {
     console.error('[BOOKING ERROR /verify]:', err);
@@ -1630,12 +2304,14 @@ app.post('/api/bookings/:bookingId/release-hold', async (req, res) => {
       return res.status(400).json({ success: false, message: 'Missing booking ID.' });
     }
 
+    let releasedRecord = null;
     if (inMemoryBookingsStore.has(bookingId)) {
       const b = inMemoryBookingsStore.get(bookingId);
-      if (b.bookingStatus === 'HELD') {
+      if (b.bookingStatus === 'HELD' || b.bookingStatus === 'TEMPORARILY_LOCKED') {
         b.bookingStatus = 'CANCELLED';
         b.holdExpiresAt = 0;
         inMemoryBookingsStore.set(bookingId, b);
+        releasedRecord = b;
       }
     }
 
@@ -1643,12 +2319,19 @@ app.post('/api/bookings/:bookingId/release-hold', async (req, res) => {
       const db = admin.firestore();
       const docRef = db.collection('bookings').doc(bookingId);
       const snap = await docRef.get();
-      if (snap.exists && snap.data().bookingStatus === 'HELD') {
-        await docRef.update({
-          bookingStatus: 'CANCELLED',
-          holdExpiresAt: 0,
-          updatedAt: admin.firestore.FieldValue.serverTimestamp(),
-        });
+      if (snap.exists) {
+        const data = snap.data();
+        if (data.bookingStatus === 'HELD' || data.bookingStatus === 'TEMPORARILY_LOCKED') {
+          await docRef.update({
+            bookingStatus: 'CANCELLED',
+            holdExpiresAt: 0,
+            updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+          });
+          releasedRecord = data;
+        }
+      }
+      if (releasedRecord) {
+        await releaseSlotLocksForBooking(releasedRecord);
       }
     }
 
@@ -1677,7 +2360,6 @@ app.post(['/api/webhooks/razorpay', '/api/bookings/webhook'], async (req, res) =
       return res.status(500).json({ status: 'unconfigured_secret', message: 'Webhook secret is not configured on server' });
     }
 
-    // Verify signature against raw request body
     const payloadToSign = req.rawBody ? req.rawBody : (typeof req.body === 'string' ? req.body : JSON.stringify(req.body));
     const expectedSignature = crypto
       .createHmac('sha256', webhookSecret)
@@ -1691,12 +2373,10 @@ app.post(['/api/webhooks/razorpay', '/api/bookings/webhook'], async (req, res) =
 
     const eventId = req.body.event_id || req.body.id || (req.body.payload && req.body.payload.payment && req.body.payload.payment.entity ? req.body.payload.payment.entity.id + '_' + req.body.event : null);
 
-    // Atomic Firestore / In-Memory Lock to prevent concurrent duplicate processing
     if (eventId) {
       if (isFirebaseAdminInitialized) {
         const db = admin.firestore();
         try {
-          // Atomic creation: fails with ALREADY_EXISTS if a concurrent request already claimed this event
           await db.collection('processed_webhooks').doc(eventId).create({
             eventId,
             event: req.body.event || 'unknown',
@@ -1707,7 +2387,6 @@ app.post(['/api/webhooks/razorpay', '/api/bookings/webhook'], async (req, res) =
             console.log(`[WEBHOOK DUP] Atomic claim lock prevented concurrent processing for Event ${eventId}`);
             return res.json({ status: 'already_processed', eventId });
           }
-          // If check error wasn't ALREADY_EXISTS, proceed with fallback check
           const existingDoc = await db.collection('processed_webhooks').doc(eventId).get();
           if (existingDoc.exists) {
             return res.json({ status: 'already_processed', eventId });
@@ -1732,14 +2411,12 @@ app.post(['/api/webhooks/razorpay', '/api/bookings/webhook'], async (req, res) =
       const orderId = payment.order_id;
       const paymentId = payment.id;
 
-      // Update in-memory store
       for (const [bId, b] of inMemoryBookingsStore.entries()) {
         if (b.razorpayOrderId === orderId) {
           b.bookingStatus = 'CONFIRMED';
           b.paymentStatus = 'CAPTURED';
           b.razorpayPaymentId = paymentId;
           inMemoryBookingsStore.set(bId, b);
-          console.log(`[WEBHOOK SUCCESS] In-memory confirmed booking ${bId} via webhook event`);
         }
       }
 
@@ -1755,7 +2432,15 @@ app.post(['/api/webhooks/razorpay', '/api/bookings/webhook'], async (req, res) =
               razorpayPaymentId: paymentId,
               updatedAt: admin.firestore.FieldValue.serverTimestamp(),
             });
-            console.log(`[WEBHOOK SUCCESS] Confirmed booking ${doc.id} via webhook event`);
+            await markSlotLocksStatus({
+              bookingId: data.bookingId || doc.id,
+              courtId: data.courtId,
+              bookingDate: data.bookingDate,
+              startTime: data.startTime,
+              durationMinutes: data.durationMinutes,
+              status: 'BOOKED',
+              userId: data.userId,
+            });
           }
         }
       }
@@ -1763,11 +2448,11 @@ app.post(['/api/webhooks/razorpay', '/api/bookings/webhook'], async (req, res) =
       const payment = payload.payment.entity;
       const orderId = payment.order_id;
 
-      // Update in-memory store
       for (const [bId, b] of inMemoryBookingsStore.entries()) {
         if (b.razorpayOrderId === orderId && b.bookingStatus !== 'CONFIRMED') {
-          b.bookingStatus = 'CANCELLED';
+          b.bookingStatus = 'PAYMENT_FAILED';
           b.paymentStatus = 'FAILED';
+          b.holdExpiresAt = 0;
           inMemoryBookingsStore.set(bId, b);
         }
       }
@@ -1777,19 +2462,19 @@ app.post(['/api/webhooks/razorpay', '/api/bookings/webhook'], async (req, res) =
         const snapshot = await db.collection('bookings').where('razorpayOrderId', '==', orderId).get();
         for (const doc of snapshot.docs) {
           const data = doc.data();
-          if (data.bookingStatus !== 'CANCELLED') {
+          if (data.bookingStatus !== 'CONFIRMED' && data.bookingStatus !== 'CANCELLED') {
             await doc.ref.update({
-              bookingStatus: 'CANCELLED',
+              bookingStatus: 'PAYMENT_FAILED',
               paymentStatus: 'FAILED',
+              holdExpiresAt: 0,
               updatedAt: admin.firestore.FieldValue.serverTimestamp(),
             });
-            console.log(`[WEBHOOK FAILED] Cancelled booking ${doc.id} via payment.failed event`);
+            await releaseSlotLocksForBooking(data);
           }
         }
       }
     }
 
-    // Record processed webhook event in Firestore if not already written
     if (eventId && isFirebaseAdminInitialized) {
       await admin.firestore().collection('processed_webhooks').doc(eventId).set({
         eventId,
@@ -1812,17 +2497,37 @@ app.post('/api/bookings/:bookingId/cancel', async (req, res) => {
     const { userId } = req.body;
 
     if (!isFirebaseAdminInitialized) {
-      if (inMemoryBookingsStore.has(bookingId)) {
-        const b = inMemoryBookingsStore.get(bookingId);
-        b.bookingStatus = 'CANCELLED';
-        b.paymentStatus = 'REFUNDED';
-        inMemoryBookingsStore.set(bookingId, b);
+      const booking = inMemoryBookingsStore.get(bookingId);
+      if (!booking) {
+        return res.status(404).json({ success: false, message: 'Booking record not found.' });
       }
+      if (userId && booking.userId && booking.userId !== userId) {
+        return res.status(403).json({ success: false, message: 'Unauthorized to cancel this booking.' });
+      }
+      if (booking.bookingStatus === 'CANCELLED') {
+        return res.status(400).json({ success: false, message: 'Booking is already cancelled.' });
+      }
+      const now = Date.now();
+      const hoursRemaining = (booking.startTimestamp - now) / (1000 * 60 * 60);
+      let refundRatio = 0.0;
+      if (hoursRemaining >= 24) refundRatio = 1.0;
+      else if (hoursRemaining >= 12) refundRatio = 0.5;
+      const refundAmountPaise = Math.round((booking.finalAmountPaise || booking.amountPaise || 0) * refundRatio);
+      const refundStatus = refundAmountPaise > 0 ? 'REFUNDED' : 'NO_REFUND';
+
+      booking.bookingStatus = 'CANCELLED';
+      booking.paymentStatus = refundStatus;
+      booking.holdExpiresAt = 0;
+      booking.refundAmountPaise = refundAmountPaise;
+      inMemoryBookingsStore.set(bookingId, booking);
+
       return res.json({
         success: true,
-        message: 'Booking cancelled successfully.',
-        refundAmountPaise: 60000,
-        refundStatus: 'REFUNDED',
+        message: refundRatio > 0
+          ? `Booking cancelled. Refund of ₹${refundAmountPaise / 100} processed.`
+          : 'Booking cancelled according to cancellation policy.',
+        refundAmountPaise,
+        refundStatus,
       });
     }
 
@@ -1843,7 +2548,6 @@ app.post('/api/bookings/:bookingId/cancel', async (req, res) => {
       return res.status(400).json({ success: false, message: 'Booking is already cancelled.' });
     }
 
-    // Calculate Refund Eligibility Based on Start Timestamp & Trusted Server Time
     const now = Date.now();
     const hoursRemaining = (booking.startTimestamp - now) / (1000 * 60 * 60);
 
@@ -1852,14 +2556,12 @@ app.post('/api/bookings/:bookingId/cancel', async (req, res) => {
       refundRatio = 1.0;
     } else if (hoursRemaining >= 12) {
       refundRatio = 0.5;
-    } else {
-      refundRatio = 0.0;
     }
 
-    const refundAmountPaise = Math.round(booking.finalAmountPaise * refundRatio);
+    const refundAmountPaise = Math.round((booking.finalAmountPaise || 0) * refundRatio);
     let refundStatus = refundAmountPaise > 0 ? 'REFUND_PENDING' : 'NO_REFUND';
 
-    if (refundAmountPaise > 0 && booking.razorpayPaymentId) {
+    if (refundAmountPaise > 0 && booking.razorpayPaymentId && razorpay) {
       try {
         await razorpay.payments.refund(booking.razorpayPaymentId, {
           amount: refundAmountPaise,
@@ -1877,12 +2579,23 @@ app.post('/api/bookings/:bookingId/cancel', async (req, res) => {
       bookingStatus: 'CANCELLED',
       paymentStatus: refundStatus,
       refundAmountPaise,
+      holdExpiresAt: 0,
       updatedAt: admin.firestore.FieldValue.serverTimestamp(),
     });
 
+    if (inMemoryBookingsStore.has(bookingId)) {
+      const memB = inMemoryBookingsStore.get(bookingId);
+      memB.bookingStatus = 'CANCELLED';
+      memB.paymentStatus = refundStatus;
+      memB.holdExpiresAt = 0;
+      inMemoryBookingsStore.set(bookingId, memB);
+    }
+
+    await releaseSlotLocksForBooking(booking);
+
     return res.json({
       success: true,
-      message: refundRatio > 0 
+      message: refundRatio > 0
         ? `Booking cancelled. Refund of ₹${refundAmountPaise / 100} processed.`
         : 'Booking cancelled according to cancellation policy.',
       refundAmountPaise,
@@ -1893,6 +2606,23 @@ app.post('/api/bookings/:bookingId/cancel', async (req, res) => {
     return res.status(500).json({ success: false, message: 'Server error processing cancellation.' });
   }
 });
+
+// Internal booking engine exports for automated test suite
+app._bookingEngine = {
+  inMemoryBookingsStore,
+  inMemoryBlockedSlots,
+  inMemoryHolidays,
+  TRUSTED_VENUE_CONFIGS,
+  TRUSTED_COURT_CONFIGS,
+  parseTimeToMinutes,
+  formatMinutesToTime,
+  parseOperatingHours,
+  doIntervalsOverlap,
+  getZonedParts,
+  zonedWallTimeToEpochMs,
+  calculateIntervalPricePaise,
+  computeAvailabilityForCourtDate,
+};
 
 const PORT = process.env.PORT || 3000;
 let serverInstance = null;

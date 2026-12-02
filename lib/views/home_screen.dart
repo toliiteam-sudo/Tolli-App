@@ -111,8 +111,8 @@ class _HomeScreenState extends State<HomeScreen> {
             // Index 1: Explore Tab
             const NearbyActivitiesScreen(),
 
-            // Index 2: Create Action placeholder
-            _buildHomeContent(),
+            // Index 2: Create Action placeholder (modal pushed from "+" button)
+            const SizedBox.shrink(),
 
             // Index 3: Venues Tab
             const VenuesLandingScreen(),
@@ -171,12 +171,14 @@ class _HomeScreenState extends State<HomeScreen> {
 
                   // C. UPCOMING ACTIVITY CAROUSEL (Manual-swipe horizontal peeking carousel)
                   SliverToBoxAdapter(
-                    child: UpcomingActivityCarousel(
-                      onFindOutMore: () {
-                        setState(() {
-                          _currentIndex = 1;
-                        });
-                      },
+                    child: RepaintBoundary(
+                      child: UpcomingActivityCarousel(
+                        onFindOutMore: () {
+                          setState(() {
+                            _currentIndex = 1;
+                          });
+                        },
+                      ),
                     ),
                   ),
 
@@ -184,7 +186,9 @@ class _HomeScreenState extends State<HomeScreen> {
                   const SliverToBoxAdapter(
                     child: Padding(
                       padding: EdgeInsets.only(top: 14, bottom: 26),
-                      child: MarketingBannerCarousel(),
+                      child: RepaintBoundary(
+                        child: MarketingBannerCarousel(),
+                      ),
                     ),
                   ),
 
@@ -540,6 +544,7 @@ class _HomeScreenState extends State<HomeScreen> {
                           child: Image.asset(
                             item['image']!,
                             height: 98,
+                            cacheWidth: 280,
                             fit: BoxFit.contain,
                             alignment: Alignment.bottomCenter,
                             errorBuilder: (ctx, err, stack) => Container(
@@ -666,6 +671,7 @@ class _HomeScreenState extends State<HomeScreen> {
                         venue['image']!,
                         height: 110,
                         width: double.infinity,
+                        cacheWidth: 480,
                         fit: BoxFit.cover,
                         alignment: Alignment.topCenter,
                         errorBuilder: (ctx, err, stack) => Container(
@@ -1260,6 +1266,7 @@ class _MarketingBannerCarouselState extends State<MarketingBannerCarousel> {
             padding: const EdgeInsets.all(14),
             child: Image.asset(
               asset,
+              cacheWidth: 240,
               fit: BoxFit.contain,
               errorBuilder: (ctx, err, stack) => const Icon(
                 Icons.sports_rounded,

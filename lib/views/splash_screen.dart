@@ -129,32 +129,36 @@ class _SplashScreenState extends State<SplashScreen>
         children: [
           // Background ambient gradient glow
           Positioned.fill(
-            child: AnimatedBuilder(
-              animation: _pulseController,
-              builder: (context, child) {
-                final pulseValue = _pulseController.value;
-                return CustomPaint(
-                  painter: _SplashBackgroundPainter(
-                    pulseValue: pulseValue,
-                    primaryColor: AppColors.primary,
-                  ),
-                );
-              },
+            child: RepaintBoundary(
+              child: AnimatedBuilder(
+                animation: _pulseController,
+                builder: (context, child) {
+                  final pulseValue = _pulseController.value;
+                  return CustomPaint(
+                    painter: _SplashBackgroundPainter(
+                      pulseValue: pulseValue,
+                      primaryColor: AppColors.primary,
+                    ),
+                  );
+                },
+              ),
             ),
           ),
 
           // Floating decorative micro-particles
           Positioned.fill(
-            child: AnimatedBuilder(
-              animation: _particlesController,
-              builder: (context, child) {
-                return CustomPaint(
-                  painter: _ParticlesPainter(
-                    progress: _particlesController.value,
-                    color: AppColors.primary,
-                  ),
-                );
-              },
+            child: RepaintBoundary(
+              child: AnimatedBuilder(
+                animation: _particlesController,
+                builder: (context, child) {
+                  return CustomPaint(
+                    painter: _ParticlesPainter(
+                      progress: _particlesController.value,
+                      color: AppColors.primary,
+                    ),
+                  );
+                },
+              ),
             ),
           ),
 

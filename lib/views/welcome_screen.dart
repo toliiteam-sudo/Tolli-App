@@ -76,6 +76,7 @@ class WelcomeScreen extends StatelessWidget {
                       child: Image.asset(
                         AppAssets.greetLogoPng,
                         height: 180,
+                        cacheHeight: 420,
                         fit: BoxFit.contain,
                       ),
                     ),

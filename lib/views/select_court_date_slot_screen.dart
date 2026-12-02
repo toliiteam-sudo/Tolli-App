@@ -60,8 +60,11 @@ class _SelectCourtDateSlotScreenState extends State<SelectCourtDateSlotScreen> {
     final minMin = _selectedCourt.minBookingMinutes > 0 ? _selectedCourt.minBookingMinutes : 30;
     _selectedDurationMinutes = minMin > 30 ? minMin : 60;
 
-    final now = DateTime.now();
-    _selectedDate = DateTime(now.year, now.month, now.day);
+    final venueNow = BookingTimeUtils.getVenueLocalNow(
+      utcOffsetMinutes: widget.venue.utcOffsetMinutes,
+      serverClockSkewMs: _venueRepo.serverClockSkewMs,
+    );
+    _selectedDate = DateTime(venueNow.year, venueNow.month, venueNow.day);
     _availableDates = List.generate(14, (i) => _selectedDate.add(Duration(days: i)));
     _updateSlotsStream();
   }
@@ -72,10 +75,41 @@ class _SelectCourtDateSlotScreenState extends State<SelectCourtDateSlotScreen> {
       court: _selectedCourt,
       dateStr: _formatDateString(_selectedDate),
       operatingHours: widget.venue.operatingHours,
+      utcOffsetMinutes: widget.venue.utcOffsetMinutes,
+      closedDates: widget.venue.closedDates,
+      blockedIntervals: widget.venue.blockedIntervals,
     ).map((slots) {
       _latestSlots = slots;
       _revalidateSelectedStartTime();
       return slots;
+    });
+  }
+
+  Future<void> _manualRefresh() async {
+    HapticFeedback.selectionClick();
+    try {
+      await _venueRepo.getSlots(
+        venueId: widget.venue.id,
+        court: _selectedCourt,
+        dateStr: _formatDateString(_selectedDate),
+        operatingHours: widget.venue.operatingHours,
+        utcOffsetMinutes: widget.venue.utcOffsetMinutes,
+        closedDates: widget.venue.closedDates,
+        blockedIntervals: widget.venue.blockedIntervals,
+      );
+    } catch (_) {}
+    if (!mounted) return;
+    setState(() {
+      _updateSlotsStream();
+    });
+  }
+
+  void _onDurationSelected(int durationMinutes) {
+    if (_selectedDurationMinutes == durationMinutes) return;
+    HapticFeedback.lightImpact();
+    setState(() {
+      _selectedDurationMinutes = durationMinutes;
+      _revalidateSelectedStartTime();
     });
   }
 
@@ -187,6 +221,27 @@ class _SelectCourtDateSlotScreenState extends State<SelectCourtDateSlotScreen> {
       _selectedEndTime = null;
       return;
     }
+
+    final venueNow = BookingTimeUtils.getVenueLocalNow(
+      utcOffsetMinutes: widget.venue.utcOffsetMinutes,
+      serverClockSkewMs: _venueRepo.serverClockSkewMs,
+    );
+    final venueTodayStr = BookingTimeUtils.formatDateYmd(venueNow);
+    final selectedDateStr = _formatDateString(_selectedDate);
+    final venueCurrentMinutes = venueNow.hour * 60 + venueNow.minute;
+    final startMin = BookingTimeUtils.parseTimeToMinutes(_selectedStartTime!);
+    if (BookingTimeUtils.isSlotStartInPastOrInProgress(
+      dateStr: selectedDateStr,
+      slotStartMinutes: startMin,
+      venueTodayStr: venueTodayStr,
+      venueCurrentMinutes: venueCurrentMinutes,
+    )) {
+      _selectedStartTime = null;
+      _selectedEndTime = null;
+      _selectedSlot = null;
+      return;
+    }
+
     final opHours = BookingTimeUtils.parseOperatingHours(widget.venue.operatingHours);
     final status = VenueRepository.evaluateIntervalStatus(
       granularSlots: _latestSlots!,
@@ -199,9 +254,10 @@ class _SelectCourtDateSlotScreenState extends State<SelectCourtDateSlotScreen> {
       _selectedSlot = VenueRepository.createCompositeSlot(
         court: _selectedCourt,
         venueId: widget.venue.id,
-        dateStr: _formatDateString(_selectedDate),
+        dateStr: selectedDateStr,
         startTime: _selectedStartTime!,
         durationMinutes: _selectedDurationMinutes,
+        utcOffsetMinutes: widget.venue.utcOffsetMinutes,
       );
     } else {
       // Clear previously selected start time if it is no longer valid for the updated duration
@@ -226,7 +282,11 @@ class _SelectCourtDateSlotScreenState extends State<SelectCourtDateSlotScreen> {
       String message = 'This time slot is unavailable.';
       if (status == 'BOOKED') {
         message = 'This time is already booked.';
-      } else if (status == 'HELD') {
+      } else if (status == 'PAST' || status == 'EXPIRED') {
+        message = 'This time slot has already passed. Please select an upcoming slot.';
+      } else if (status == 'BLOCKED' || status == 'HOLIDAY') {
+        message = 'This time slot is blocked by the venue.';
+      } else if (status == 'HELD' || status == 'TEMPORARILY_LOCKED') {
         message = 'This time is currently on hold. Please choose another slot.';
       } else if (status == 'EXCEEDS_CLOSING') {
         final op = BookingTimeUtils.parseOperatingHours(widget.venue.operatingHours);
@@ -277,23 +337,30 @@ class _SelectCourtDateSlotScreenState extends State<SelectCourtDateSlotScreen> {
             dateStr: _formatDateString(_selectedDate),
             startTime: _selectedStartTime!,
             durationMinutes: diffMins,
+            utcOffsetMinutes: widget.venue.utcOffsetMinutes,
           );
         });
         return;
       }
     }
 
-    // Default: tap sets a new start time, with default duration
+    // Default: tap sets a new start time, with selected/default duration
+    final int targetDuration = _selectedDurationMinutes > 0 ? _selectedDurationMinutes : defaultMin;
+    final opHours = BookingTimeUtils.parseOperatingHours(widget.venue.operatingHours);
+    final int effectiveDuration =
+        (tappedMins + targetDuration <= opHours.closeMinutes) ? targetDuration : minMin;
+
     setState(() {
-      _selectedDurationMinutes = defaultMin;
+      _selectedDurationMinutes = effectiveDuration;
       _selectedStartTime = time;
-      _selectedEndTime = BookingTimeUtils.calculateEndTime(time, defaultMin);
+      _selectedEndTime = BookingTimeUtils.calculateEndTime(time, effectiveDuration);
       _selectedSlot = VenueRepository.createCompositeSlot(
         court: _selectedCourt,
         venueId: widget.venue.id,
         dateStr: _formatDateString(_selectedDate),
         startTime: time,
-        durationMinutes: defaultMin,
+        durationMinutes: effectiveDuration,
+        utcOffsetMinutes: widget.venue.utcOffsetMinutes,
       );
     });
   }
@@ -366,62 +433,83 @@ class _SelectCourtDateSlotScreenState extends State<SelectCourtDateSlotScreen> {
             ),
           ),
           centerTitle: true,
+          actions: [
+            IconButton(
+              icon: const Icon(
+                Icons.refresh_rounded,
+                size: 20,
+                color: Color(0xFF475569),
+              ),
+              tooltip: 'Refresh slot availability',
+              onPressed: _manualRefresh,
+            ),
+          ],
         ),
       ),
       body: Stack(
         children: [
           // Main Scrollable Booking Content
           Positioned.fill(
-            child: SingleChildScrollView(
-              physics: const BouncingScrollPhysics(),
-              padding: EdgeInsets.fromLTRB(16, 16, 16, 110 + bottomInset),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  // Section A: Compact Date Selector
-                  _buildDateSelectorSection(),
-                  const Divider(height: 28, thickness: 1, color: Color(0xFFF1F5F9)),
+            child: RefreshIndicator(
+              color: AppColors.primary,
+              onRefresh: _manualRefresh,
+              child: SingleChildScrollView(
+                physics: const AlwaysScrollableScrollPhysics(
+                  parent: BouncingScrollPhysics(),
+                ),
+                padding: EdgeInsets.fromLTRB(16, 16, 16, 110 + bottomInset),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    // Section A: Compact Date Selector
+                    _buildDateSelectorSection(),
+                    const Divider(height: 28, thickness: 1, color: Color(0xFFF1F5F9)),
 
-                  // Section B: Court Selection
-                  _buildCourtSelectionSection(),
-                  const Divider(height: 28, thickness: 1, color: Color(0xFFF1F5F9)),
+                    // Section B: Court Selection
+                    _buildCourtSelectionSection(),
+                    const Divider(height: 28, thickness: 1, color: Color(0xFFF1F5F9)),
 
-                  // Section C: Available Start Times (3-Column Grid, range-highlighted)
-                  StreamBuilder<List<VenueSlotModel>>(
-                    stream: _slotsStream,
-                    builder: (context, snapshot) {
-                      if (snapshot.hasError) {
-                        return ToliEmptyState(
-                          title: 'Unable to Load Slots',
-                          subtitle: 'Could not fetch slot availability. Please try again.',
-                          mainIcon: Icons.wifi_off_rounded,
-                          primaryCtaText: 'Retry',
-                          onPrimaryCtaPressed: () {
-                            setState(() {
-                              _updateSlotsStream();
-                            });
-                          },
-                        );
-                      }
+                    // Section B2: Duration Selector
+                    _buildDurationSelectionSection(),
+                    const Divider(height: 28, thickness: 1, color: Color(0xFFF1F5F9)),
 
-                      if (snapshot.connectionState == ConnectionState.waiting && !snapshot.hasData) {
-                        return const Center(
-                          child: Padding(
-                            padding: EdgeInsets.all(32),
-                            child: CircularProgressIndicator(
-                              color: AppColors.primary,
-                              strokeWidth: 2.5,
+                    // Section C: Available Start Times (3-Column Grid, range-highlighted)
+                    StreamBuilder<List<VenueSlotModel>>(
+                      stream: _slotsStream,
+                      builder: (context, snapshot) {
+                        if (snapshot.hasError) {
+                          return ToliEmptyState(
+                            title: 'Unable to Load Slots',
+                            subtitle: 'Could not fetch slot availability. Please try again.',
+                            mainIcon: Icons.wifi_off_rounded,
+                            primaryCtaText: 'Retry',
+                            onPrimaryCtaPressed: () {
+                              setState(() {
+                                _updateSlotsStream();
+                              });
+                            },
+                          );
+                        }
+
+                        if (snapshot.connectionState == ConnectionState.waiting && !snapshot.hasData) {
+                          return const Center(
+                            child: Padding(
+                              padding: EdgeInsets.all(32),
+                              child: CircularProgressIndicator(
+                                color: AppColors.primary,
+                                strokeWidth: 2.5,
+                              ),
                             ),
-                          ),
-                        );
-                      }
+                          );
+                        }
 
-                      final slots = snapshot.data ?? [];
-                      _latestSlots = slots;
-                      return _buildStartTimeGridSection(slots);
-                    },
-                  ),
-                ],
+                        final slots = snapshot.data ?? [];
+                        _latestSlots = slots;
+                        return _buildStartTimeGridSection(slots);
+                      },
+                    ),
+                  ],
+                ),
               ),
             ),
           ),
@@ -734,6 +822,70 @@ class _SelectCourtDateSlotScreenState extends State<SelectCourtDateSlotScreen> {
   }
 
   // ==========================================
+  // SECTION B2: DURATION SELECTOR
+  // ==========================================
+  Widget _buildDurationSelectionSection() {
+    final durations = _getSupportedDurations();
+    if (durations.isEmpty) return const SizedBox.shrink();
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _buildSectionHeader(
+          title: 'DURATION',
+          trailing: Text(
+            widget.venue.operatingHours,
+            style: const TextStyle(
+              fontSize: 11.5,
+              fontWeight: FontWeight.w500,
+              color: Color(0xFF94A3B8),
+            ),
+          ),
+        ),
+        const SizedBox(height: 10),
+        SizedBox(
+          height: 36,
+          child: ListView.separated(
+            scrollDirection: Axis.horizontal,
+            physics: const BouncingScrollPhysics(),
+            itemCount: durations.length,
+            separatorBuilder: (_, _) => const SizedBox(width: 8),
+            itemBuilder: (context, index) {
+              final d = durations[index];
+              final isSelected = d == _selectedDurationMinutes;
+              return GestureDetector(
+                onTap: () => _onDurationSelected(d),
+                behavior: HitTestBehavior.opaque,
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 140),
+                  padding: const EdgeInsets.symmetric(horizontal: 14),
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: isSelected ? AppColors.primary : Colors.white,
+                    borderRadius: BorderRadius.circular(18),
+                    border: Border.all(
+                      color: isSelected ? AppColors.primary : const Color(0xFFE2E8F0),
+                      width: 1.0,
+                    ),
+                  ),
+                  child: Text(
+                    _formatDurationLabel(d),
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: isSelected ? FontWeight.w700 : FontWeight.w600,
+                      color: isSelected ? Colors.white : const Color(0xFF334155),
+                    ),
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+      ],
+    );
+  }
+
+  // ==========================================
   // SECTION C: AVAILABLE START TIMES (3-COLUMN GRID)
   // ==========================================
   Widget _buildStartTimeGridSection(List<VenueSlotModel> slots) {
@@ -749,11 +901,28 @@ class _SelectCourtDateSlotScreenState extends State<SelectCourtDateSlotScreen> {
 
     final opHours = BookingTimeUtils.parseOperatingHours(widget.venue.operatingHours);
 
-    // Evaluate interval availability for each start time based on the active duration
+    // Evaluate interval availability using the venue's local date & clock
     final List<({VenueSlotModel slot, bool isAvailable, String status})> evaluatedSlots = [];
     int availableCount = 0;
 
+    final venueNow = BookingTimeUtils.getVenueLocalNow(
+      utcOffsetMinutes: widget.venue.utcOffsetMinutes,
+      serverClockSkewMs: _venueRepo.serverClockSkewMs,
+    );
+    final String venueTodayStr = BookingTimeUtils.formatDateYmd(venueNow);
+    final String selectedDateStr = _formatDateString(_selectedDate);
+    final bool isSelectedDateToday = selectedDateStr == venueTodayStr;
+    final bool isSelectedDatePast = selectedDateStr.compareTo(venueTodayStr) < 0;
+    final int venueCurrentMinutes = venueNow.hour * 60 + venueNow.minute;
+
     for (final s in slots) {
+      final slotStartMin = BookingTimeUtils.parseTimeToMinutes(s.startTime);
+      // Exclude past dates & past / already-started / in-progress slots for today
+      if (isSelectedDatePast ||
+          (isSelectedDateToday && slotStartMin <= venueCurrentMinutes)) {
+        continue;
+      }
+
       final status = VenueRepository.evaluateIntervalStatus(
         granularSlots: slots,
         startTime: s.startTime,
@@ -831,7 +1000,7 @@ class _SelectCourtDateSlotScreenState extends State<SelectCourtDateSlotScreen> {
         ),
         const SizedBox(height: 12),
 
-        if (availableCount == 0)
+        if (evaluatedSlots.isEmpty)
           Container(
             width: double.infinity,
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 22),
@@ -845,7 +1014,9 @@ class _SelectCourtDateSlotScreenState extends State<SelectCourtDateSlotScreen> {
                 const Icon(Icons.schedule_outlined, size: 28, color: Color(0xFF94A3B8)),
                 const SizedBox(height: 8),
                 Text(
-                  'No available slots for ${_formatDurationLabel(_selectedDurationMinutes)}',
+                  isSelectedDateToday
+                      ? 'No remaining slots for today'
+                      : 'No available slots for ${_formatDurationLabel(_selectedDurationMinutes)}',
                   style: const TextStyle(
                     fontSize: 13.5,
                     fontWeight: FontWeight.w700,
@@ -853,10 +1024,12 @@ class _SelectCourtDateSlotScreenState extends State<SelectCourtDateSlotScreen> {
                   ),
                 ),
                 const SizedBox(height: 4),
-                const Text(
-                  'Try choosing a shorter duration, a different court, or another date.',
+                Text(
+                  isSelectedDateToday
+                      ? 'All time slots for today have concluded. Please select tomorrow or another upcoming date.'
+                      : 'Try choosing a different court or another date.',
                   textAlign: TextAlign.center,
-                  style: TextStyle(
+                  style: const TextStyle(
                     fontSize: 12,
                     fontWeight: FontWeight.w500,
                     color: Color(0xFF64748B),
@@ -865,7 +1038,34 @@ class _SelectCourtDateSlotScreenState extends State<SelectCourtDateSlotScreen> {
               ],
             ),
           )
-        else
+        else ...[
+          if (availableCount == 0)
+            Container(
+              width: double.infinity,
+              margin: const EdgeInsets.only(bottom: 12),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              decoration: BoxDecoration(
+                color: const Color(0xFFFEF2F2),
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: const Color(0xFFFECACA)),
+              ),
+              child: const Row(
+                children: [
+                  Icon(Icons.info_outline_rounded, size: 16, color: Color(0xFFDC2626)),
+                  SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'All remaining slots for this duration are booked, on hold, or blocked. Try another duration or date.',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w600,
+                        color: Color(0xFF991B1B),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
           GridView.builder(
             shrinkWrap: true,
             physics: const NeverScrollableScrollPhysics(),
@@ -897,6 +1097,7 @@ class _SelectCourtDateSlotScreenState extends State<SelectCourtDateSlotScreen> {
               );
             },
           ),
+        ],
       ],
     );
   }
@@ -962,7 +1163,8 @@ class _SelectCourtDateSlotScreenState extends State<SelectCourtDateSlotScreen> {
     List<BoxShadow> shadows = [];
 
     final bool isBooked = status == 'BOOKED';
-    final bool isHeld = status == 'HELD';
+    final bool isHeld = status == 'HELD' || status == 'TEMPORARILY_LOCKED';
+    final bool isBlocked = status == 'BLOCKED' || status == 'HOLIDAY';
 
     if (isSelected) {
       backgroundColor = AppColors.primary;
@@ -992,6 +1194,11 @@ class _SelectCourtDateSlotScreenState extends State<SelectCourtDateSlotScreen> {
       backgroundColor = const Color(0xFFFFFBEB);
       borderColor = const Color(0xFFFDE68A);
       textColor = const Color(0xFFD97706);
+      fontWeight = FontWeight.w600;
+    } else if (isBlocked) {
+      backgroundColor = const Color(0xFFE2E8F0);
+      borderColor = const Color(0xFFCBD5E1);
+      textColor = const Color(0xFF64748B);
       fontWeight = FontWeight.w600;
     } else if (isAvailable) {
       backgroundColor = Colors.white;
@@ -1071,17 +1278,44 @@ class _SelectCourtDateSlotScreenState extends State<SelectCourtDateSlotScreen> {
                       ),
                     ],
                   )
-                : Text(
-                    time,
-                    style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: fontWeight,
-                      color: textColor,
-                      letterSpacing: -0.2,
-                      decoration: (!isAvailable && !isSelected && !isInRange) ? TextDecoration.lineThrough : null,
-                      decorationColor: const Color(0xFFCBD5E1),
-                    ),
-                  ),
+                : isBlocked
+                    ? Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            time,
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                              color: textColor,
+                              letterSpacing: -0.2,
+                              decoration: TextDecoration.lineThrough,
+                            ),
+                          ),
+                          const SizedBox(height: 1),
+                          const Text(
+                            'Blocked',
+                            style: TextStyle(
+                              fontSize: 9,
+                              fontWeight: FontWeight.w700,
+                              color: Color(0xFF64748B),
+                              letterSpacing: 0.1,
+                            ),
+                          ),
+                        ],
+                      )
+                    : Text(
+                        time,
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: fontWeight,
+                          color: textColor,
+                          letterSpacing: -0.2,
+                          decoration: (!isAvailable && !isSelected && !isInRange) ? TextDecoration.lineThrough : null,
+                          decorationColor: const Color(0xFFCBD5E1),
+                        ),
+                      ),
       ),
     );
   }

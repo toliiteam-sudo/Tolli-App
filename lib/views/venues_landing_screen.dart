@@ -332,6 +332,7 @@ class _VenuesLandingScreenState extends State<VenuesLandingScreen> {
                           imageAsset,
                           height: 160,
                           width: double.infinity,
+                          cacheWidth: 720,
                           fit: BoxFit.cover,
                           errorBuilder: (ctx, err, stack) => Container(
                             height: 160,

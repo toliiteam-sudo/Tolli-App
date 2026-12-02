@@ -35,6 +35,7 @@ class _BookingReviewScreenState extends State<BookingReviewScreen> {
 
   String? _activeBookingId;
   String? _activeRazorpayOrderId;
+  bool _navigatedToStatusScreen = false;
 
   CouponModel? _appliedCoupon;
   int _discountPaise = 0;
@@ -50,6 +51,9 @@ class _BookingReviewScreenState extends State<BookingReviewScreen> {
 
   @override
   void dispose() {
+    if (!_navigatedToStatusScreen && _activeBookingId != null) {
+      BookingBackendService().releaseHold(bookingId: _activeBookingId!);
+    }
     _razorpay.clear();
     super.dispose();
   }
@@ -72,6 +76,7 @@ class _BookingReviewScreenState extends State<BookingReviewScreen> {
     }
 
     // Navigate to status screen in PROCESSING state
+    _navigatedToStatusScreen = true;
     Navigator.of(context).pushReplacement(
       AppTransitions.slidePageRoute(
         BookingStatusScreen(
@@ -89,6 +94,7 @@ class _BookingReviewScreenState extends State<BookingReviewScreen> {
     debugPrint('[RAZORPAY ERROR] Code: ${response.code}, Message: ${response.message}');
     if (!mounted) return;
     final failedBookingId = _activeBookingId;
+    _activeBookingId = null;
     if (failedBookingId != null) {
       BookingBackendService().releaseHold(bookingId: failedBookingId);
     }
@@ -108,6 +114,7 @@ class _BookingReviewScreenState extends State<BookingReviewScreen> {
     required BookingStatusDisplayType statusType,
     required String message,
   }) {
+    _navigatedToStatusScreen = true;
     Navigator.of(context).pushReplacement(
       AppTransitions.slidePageRoute(
         BookingStatusScreen(
@@ -161,6 +168,14 @@ class _BookingReviewScreenState extends State<BookingReviewScreen> {
   Future<void> _startCheckout() async {
     if (_isLoading) return;
     HapticFeedback.heavyImpact();
+
+    final nowMs = DateTime.now().toUtc().millisecondsSinceEpoch;
+    if (widget.slot.startTimestampMs > 0 && widget.slot.startTimestampMs <= nowMs) {
+      setState(() {
+        _errorMessage = 'This time slot has already started or passed. Please go back and select an upcoming slot.';
+      });
+      return;
+    }
 
     setState(() {
       _isLoading = true;
@@ -362,6 +377,7 @@ class _BookingReviewScreenState extends State<BookingReviewScreen> {
                                   : '',
                               width: 68,
                               height: 68,
+                              cacheWidth: 220,
                               fit: BoxFit.cover,
                               errorBuilder: (ctx, err, stack) => Container(
                                 width: 68,

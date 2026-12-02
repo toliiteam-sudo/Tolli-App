@@ -51,19 +51,67 @@ class BookingTimeUtils {
     return formatMinutesToTime(endMin);
   }
 
-  /// Parse venue operating hours (e.g., "06:00 AM - 11:00 PM")
+  /// Default venue timezone offset in minutes (IST = UTC+05:30 = 330 mins)
+  static const int defaultVenueUtcOffsetMinutes = 330;
+
+  /// Parse venue operating hours (e.g., "06:00 AM - 11:00 PM" or "06:00 AM - 12:00 AM")
   /// Returns a record with openMinutes and closeMinutes
   static ({int openMinutes, int closeMinutes}) parseOperatingHours(String operatingHoursStr) {
     try {
       final parts = operatingHoursStr.split('-');
       if (parts.length == 2) {
         final open = parseTimeToMinutes(parts[0].trim());
-        final close = parseTimeToMinutes(parts[1].trim());
+        int close = parseTimeToMinutes(parts[1].trim());
+        final closeTrimmed = parts[1].trim().toUpperCase();
+        if (close == 0 && (closeTrimmed.startsWith('12:00 AM') || closeTrimmed == '24:00' || open > 0)) {
+          close = 1440;
+        }
         return (openMinutes: open, closeMinutes: close);
       }
     } catch (_) {}
     // Default operating hours: 06:00 AM to 11:00 PM
     return (openMinutes: 360, closeMinutes: 1380);
+  }
+
+  /// Return current wall-clock DateTime in the venue's local timezone (isUtc: true so
+  /// .year/.month/.day/.hour/.minute reflect the venue's wall clock, independent of device TZ).
+  static DateTime getVenueLocalNow({
+    DateTime? nowUtc,
+    int utcOffsetMinutes = defaultVenueUtcOffsetMinutes,
+    int serverClockSkewMs = 0,
+  }) {
+    final baseUtcMs = (nowUtc ?? DateTime.now().toUtc()).millisecondsSinceEpoch + serverClockSkewMs;
+    return DateTime.fromMillisecondsSinceEpoch(
+      baseUtcMs + utcOffsetMinutes * 60000,
+      isUtc: true,
+    );
+  }
+
+  /// Format a DateTime as YYYY-MM-DD
+  static String formatDateYmd(DateTime dt) {
+    final y = dt.year.toString().padLeft(4, '0');
+    final m = dt.month.toString().padLeft(2, '0');
+    final d = dt.day.toString().padLeft(2, '0');
+    return '$y-$m-$d';
+  }
+
+  /// Check whether a slot on [dateStr] starting at [slotStartMinutes] is already past or in progress
+  /// relative to the venue's authoritative current local date & time.
+  static bool isSlotStartInPastOrInProgress({
+    required String dateStr,
+    required int slotStartMinutes,
+    required String venueTodayStr,
+    required int venueCurrentMinutes,
+    int? slotStartTimestampMs,
+    int? nowMs,
+  }) {
+    final dateCmp = dateStr.compareTo(venueTodayStr);
+    if (dateCmp < 0) return true;
+    if (dateCmp == 0 && slotStartMinutes <= venueCurrentMinutes) return true;
+    if (slotStartTimestampMs != null && nowMs != null && slotStartTimestampMs <= nowMs) {
+      return true;
+    }
+    return false;
   }
 
   /// Format duration for display (e.g. 30 -> "30 mins", 60 -> "1 hour", 90 -> "1.5 hours", 120 -> "2 hours")
@@ -134,16 +182,23 @@ class BookingTimeUtils {
     return times;
   }
 
-  /// Generate DateTime epoch ms from dateStr ("YYYY-MM-DD") and minutes from midnight
-  static int getTimestampMs(String dateStr, int minutesFromMidnight) {
+  /// Generate UTC epoch ms from dateStr ("YYYY-MM-DD") and minutes from midnight in the venue's timezone
+  static int getTimestampMs(
+    String dateStr,
+    int minutesFromMidnight, {
+    int utcOffsetMinutes = defaultVenueUtcOffsetMinutes,
+  }) {
     try {
       final parts = dateStr.split('-');
       final y = int.parse(parts[0]);
       final m = int.parse(parts[1]);
       final d = int.parse(parts[2]);
-      final hours = minutesFromMidnight ~/ 60;
-      final mins = minutesFromMidnight % 60;
-      return DateTime(y, m, d, hours, mins).millisecondsSinceEpoch;
+      final dayOffset = minutesFromMidnight ~/ (24 * 60);
+      final normalizedMins = minutesFromMidnight % (24 * 60);
+      final hours = normalizedMins ~/ 60;
+      final mins = normalizedMins % 60;
+      final wallUtc = DateTime.utc(y, m, d + dayOffset, hours, mins);
+      return wallUtc.millisecondsSinceEpoch - utcOffsetMinutes * 60000;
     } catch (_) {
       return DateTime.now().millisecondsSinceEpoch;
     }

@@ -100,6 +100,34 @@ class CancelBookingResponse {
   });
 }
 
+class AvailabilitySnapshot {
+  final bool success;
+  final List<Map<String, dynamic>> bookings;
+  final List<Map<String, dynamic>> slots;
+  final int? serverNowMs;
+  final String? venueTimezone;
+  final int? venueUtcOffsetMinutes;
+  final String? venueLocalDate;
+  final int? venueCurrentMinutes;
+  final bool isHoliday;
+  final String? holidayReason;
+  final String? errorMessage;
+
+  AvailabilitySnapshot({
+    required this.success,
+    required this.bookings,
+    this.slots = const [],
+    this.serverNowMs,
+    this.venueTimezone,
+    this.venueUtcOffsetMinutes,
+    this.venueLocalDate,
+    this.venueCurrentMinutes,
+    this.isHoliday = false,
+    this.holidayReason,
+    this.errorMessage,
+  });
+}
+
 class BookingBackendService {
   static final BookingBackendService _instance = BookingBackendService._internal();
   factory BookingBackendService() => _instance;
@@ -166,6 +194,8 @@ class BookingBackendService {
       'durationMinutes': slot.durationMinutes,
       'pricePaise': slot.pricePaise,
       'hourlyRatePaise': court.hourlyRatePaise,
+      'venueTimezone': venue.timezone,
+      'venueUtcOffsetMinutes': venue.utcOffsetMinutes,
       'cancellationPolicySnapshot': venue.cancellationPolicy,
     };
     if (couponCode != null && couponCode.isNotEmpty) {
@@ -511,8 +541,8 @@ class BookingBackendService {
     );
   }
 
-  /// 7. Query authoritative slot availability (booked and active holds) from backend
-  Future<List<Map<String, dynamic>>> getSlotAvailability({
+  /// 7. Query authoritative slot availability (booked, holds, blocked, server clock, timezone)
+  Future<AvailabilitySnapshot?> getAuthoritativeAvailability({
     required String venueId,
     required String courtId,
     required String date,
@@ -530,13 +560,46 @@ class BookingBackendService {
         if (response.statusCode == 200) {
           final data = _tryParseJson(response.body);
           if (data != null && data['bookings'] is List) {
-            return (data['bookings'] as List).cast<Map<String, dynamic>>();
+            final bookings = (data['bookings'] as List)
+                .map((e) => Map<String, dynamic>.from(e as Map))
+                .toList();
+            final slots = data['slots'] is List
+                ? (data['slots'] as List)
+                    .map((e) => Map<String, dynamic>.from(e as Map))
+                    .toList()
+                : const <Map<String, dynamic>>[];
+            return AvailabilitySnapshot(
+              success: true,
+              bookings: bookings,
+              slots: slots,
+              serverNowMs: (data['serverNowMs'] as num?)?.toInt(),
+              venueTimezone: data['venueTimezone'] as String?,
+              venueUtcOffsetMinutes: (data['venueUtcOffsetMinutes'] as num?)?.toInt(),
+              venueLocalDate: data['venueLocalDate'] as String?,
+              venueCurrentMinutes: (data['venueCurrentMinutes'] as num?)?.toInt(),
+              isHoliday: data['isHoliday'] as bool? ?? false,
+              holidayReason: data['holidayReason'] as String?,
+            );
           }
         }
       } catch (e) {
-        debugPrint('[BookingBackendService] getSlotAvailability error for $targetBase: $e');
+        debugPrint('[BookingBackendService] getAuthoritativeAvailability error for $targetBase: $e');
       }
     }
-    return const [];
+    return null;
+  }
+
+  /// Backward-compatible wrapper returning active booking records for a court/date
+  Future<List<Map<String, dynamic>>> getSlotAvailability({
+    required String venueId,
+    required String courtId,
+    required String date,
+  }) async {
+    final snapshot = await getAuthoritativeAvailability(
+      venueId: venueId,
+      courtId: courtId,
+      date: date,
+    );
+    return snapshot?.bookings ?? const [];
   }
 }

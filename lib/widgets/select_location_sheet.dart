@@ -291,6 +291,7 @@ class _SelectLocationSheetState extends State<SelectLocationSheet> {
                             venue.imageAsset,
                             width: 68,
                             height: 68,
+                            cacheWidth: 220,
                             fit: BoxFit.cover,
                           ),
                         ),

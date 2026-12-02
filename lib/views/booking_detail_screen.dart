@@ -39,8 +39,8 @@ class _BookingDetailScreenState extends State<BookingDetailScreen> {
         builder: (_) => LocationMapScreen(
           venueName: _currentBooking.venueName,
           address: _currentBooking.venueAddress,
-          latitude: 21.7645,
-          longitude: 72.1519,
+          latitude: _currentBooking.venueLatitude ?? 21.7645,
+          longitude: _currentBooking.venueLongitude ?? 72.1519,
         ),
       ),
     );

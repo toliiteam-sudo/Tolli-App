@@ -103,9 +103,44 @@ class _CreateProfileScreenState extends State<CreateProfileScreen> {
       return;
     }
 
+    final email = _emailController.text.trim();
+    if (email.isNotEmpty && !AuthController.isValidEmailFormat(email)) {
+      HapticFeedback.heavyImpact();
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: const Text('Please enter a valid email address'),
+          backgroundColor: const Color(0xFFEF4444),
+          behavior: SnackBarBehavior.floating,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+        ),
+      );
+      return;
+    }
+
+    final rawPhone = _phoneController.text.trim();
+    if (rawPhone.isNotEmpty) {
+      final phoneDigits = rawPhone.replaceAll(RegExp(r'\D'), '');
+      if (phoneDigits.length < 10) {
+        HapticFeedback.heavyImpact();
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: const Text('Please enter a valid 10-digit mobile number'),
+            backgroundColor: const Color(0xFFEF4444),
+            behavior: SnackBarBehavior.floating,
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+          ),
+        );
+        return;
+      }
+    }
+
     _controller.updateProfileNames(
       firstName: firstName,
       lastName: _lastNameController.text.trim(),
+    );
+    _controller.updateContactInfo(
+      email: email,
+      phone: rawPhone,
     );
     _controller.updateGender(_selectedGender);
 
@@ -132,16 +167,19 @@ class _CreateProfileScreenState extends State<CreateProfileScreen> {
         ),
         (route) => false,
       );
-    } else if (_controller.state.usernameError != null) {
-      HapticFeedback.heavyImpact();
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(_controller.state.usernameError!),
-          backgroundColor: const Color(0xFFEF4444),
-          behavior: SnackBarBehavior.floating,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-        ),
-      );
+    } else {
+      final errMsg = _controller.state.usernameError ?? _controller.state.authError;
+      if (errMsg != null) {
+        HapticFeedback.heavyImpact();
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(errMsg),
+            backgroundColor: const Color(0xFFEF4444),
+            behavior: SnackBarBehavior.floating,
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+          ),
+        );
+      }
     }
   }
 
