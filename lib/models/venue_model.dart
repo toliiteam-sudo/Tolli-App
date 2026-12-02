@@ -84,12 +84,25 @@ class VenueSlotModel {
     this.holdExpiresAtMs,
   });
 
-  bool get isAvailable {
-    if (status == 'BOOKED') return false;
-    if (status == 'HELD' && holdExpiresAtMs != null) {
-      if (DateTime.now().millisecondsSinceEpoch < holdExpiresAtMs!) {
+  bool get isAvailable => isAvailableAt(DateTime.now().millisecondsSinceEpoch);
+
+  bool isAvailableAt(int nowMs) {
+    final st = status.toUpperCase();
+    if (st == 'BOOKED' ||
+        st == 'PAST' ||
+        st == 'EXPIRED' ||
+        st == 'UNAVAILABLE' ||
+        st == 'BLOCKED' ||
+        st == 'HOLIDAY') {
+      return false;
+    }
+    if ((st == 'HELD' || st == 'TEMPORARILY_LOCKED') && holdExpiresAtMs != null) {
+      if (nowMs < holdExpiresAtMs!) {
         return false;
       }
+    }
+    if (endTimestampMs > 0 && endTimestampMs <= nowMs) {
+      return false;
     }
     return true;
   }
@@ -148,6 +161,10 @@ class VenueModel {
   final String cancellationPolicy;
   final int startingPricePaise;
   final List<CourtModel> courts;
+  final String timezone;
+  final int utcOffsetMinutes;
+  final List<String> closedDates;
+  final List<Map<String, dynamic>> blockedIntervals;
 
   const VenueModel({
     required this.id,
@@ -166,6 +183,10 @@ class VenueModel {
     required this.cancellationPolicy,
     required this.startingPricePaise,
     required this.courts,
+    this.timezone = 'Asia/Kolkata',
+    this.utcOffsetMinutes = 330,
+    this.closedDates = const [],
+    this.blockedIntervals = const [],
   });
 
   Map<String, dynamic> toMap() {
@@ -186,6 +207,10 @@ class VenueModel {
       'cancellationPolicy': cancellationPolicy,
       'startingPricePaise': startingPricePaise,
       'courts': courts.map((c) => c.toMap()).toList(),
+      'timezone': timezone,
+      'utcOffsetMinutes': utcOffsetMinutes,
+      'closedDates': closedDates,
+      'blockedIntervals': blockedIntervals,
     };
   }
 
@@ -210,6 +235,13 @@ class VenueModel {
               ?.map((c) => CourtModel.fromMap(Map<String, dynamic>.from(c)))
               .toList() ??
           [],
+      timezone: map['timezone'] ?? 'Asia/Kolkata',
+      utcOffsetMinutes: (map['utcOffsetMinutes'] as num?)?.toInt() ?? 330,
+      closedDates: (map['closedDates'] as List?)?.cast<String>() ?? const [],
+      blockedIntervals: (map['blockedIntervals'] as List?)
+              ?.map((b) => Map<String, dynamic>.from(b as Map))
+              .toList() ??
+          const [],
     );
   }
 

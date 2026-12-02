@@ -10,8 +10,17 @@ class UserProfileModel {
   final String phoneNumber;
   final String? photoUrl;
   final String selectedCity;
+  final String selectedState;
+  final String areaLocality;
+  final String streetAddress;
+  final String pincode;
+  final String landmark;
+  final String locationSummary;
+  final double? latitude;
+  final double? longitude;
   final String? gender;
   final List<String> interests;
+  final String authProvider;
   final bool isProfileComplete;
   final DateTime? createdAt;
   final DateTime? updatedAt;
@@ -26,8 +35,17 @@ class UserProfileModel {
     this.phoneNumber = '',
     this.photoUrl,
     this.selectedCity = '',
+    this.selectedState = '',
+    this.areaLocality = '',
+    this.streetAddress = '',
+    this.pincode = '',
+    this.landmark = '',
+    this.locationSummary = '',
+    this.latitude,
+    this.longitude,
     this.gender,
     this.interests = const [],
+    this.authProvider = 'email_otp',
     this.isProfileComplete = false,
     this.createdAt,
     this.updatedAt,
@@ -42,7 +60,7 @@ class UserProfileModel {
   }
 
   Map<String, dynamic> toMap() {
-    return {
+    final map = <String, dynamic>{
       'uid': uid,
       'firstName': firstName,
       'lastName': lastName,
@@ -54,14 +72,26 @@ class UserProfileModel {
       'phoneNumber': phoneNumber,
       'photoUrl': photoUrl,
       'selectedCity': selectedCity,
+      'selectedState': selectedState,
+      'areaLocality': areaLocality,
+      'streetAddress': streetAddress,
+      'pincode': pincode,
+      'landmark': landmark,
+      'locationSummary': locationSummary,
+      'latitude': latitude,
+      'longitude': longitude,
       'gender': gender,
       'interests': interests,
+      'authProvider': authProvider,
       'isProfileComplete': isProfileComplete,
-      'createdAt': createdAt != null
-          ? Timestamp.fromDate(createdAt!)
-          : FieldValue.serverTimestamp(),
       'updatedAt': FieldValue.serverTimestamp(),
     };
+    if (createdAt != null) {
+      map['createdAt'] = Timestamp.fromDate(createdAt!);
+    } else {
+      map['createdAt'] = FieldValue.serverTimestamp();
+    }
+    return map;
   }
 
   factory UserProfileModel.fromMap(Map<String, dynamic> map, String docId) {
@@ -82,10 +112,19 @@ class UserProfileModel {
       phoneNumber: map['phoneNumber'] as String? ?? '',
       photoUrl: map['photoUrl'] as String?,
       selectedCity: map['selectedCity'] as String? ?? '',
+      selectedState: map['selectedState'] as String? ?? '',
+      areaLocality: map['areaLocality'] as String? ?? '',
+      streetAddress: map['streetAddress'] as String? ?? '',
+      pincode: map['pincode'] as String? ?? '',
+      landmark: map['landmark'] as String? ?? '',
+      locationSummary: map['locationSummary'] as String? ?? '',
+      latitude: (map['latitude'] as num?)?.toDouble(),
+      longitude: (map['longitude'] as num?)?.toDouble(),
       gender: map['gender'] as String?,
       interests: map['interests'] != null
           ? List<String>.from(map['interests'] as List)
           : const [],
+      authProvider: map['authProvider'] as String? ?? 'email_otp',
       isProfileComplete: map['isProfileComplete'] as bool? ?? false,
       createdAt: parseTimestamp(map['createdAt']),
       updatedAt: parseTimestamp(map['updatedAt']),
@@ -107,8 +146,17 @@ class UserProfileModel {
     String? phoneNumber,
     String? photoUrl,
     String? selectedCity,
+    String? selectedState,
+    String? areaLocality,
+    String? streetAddress,
+    String? pincode,
+    String? landmark,
+    String? locationSummary,
+    double? latitude,
+    double? longitude,
     String? gender,
     List<String>? interests,
+    String? authProvider,
     bool? isProfileComplete,
     DateTime? createdAt,
     DateTime? updatedAt,
@@ -123,8 +171,17 @@ class UserProfileModel {
       phoneNumber: phoneNumber ?? this.phoneNumber,
       photoUrl: photoUrl ?? this.photoUrl,
       selectedCity: selectedCity ?? this.selectedCity,
+      selectedState: selectedState ?? this.selectedState,
+      areaLocality: areaLocality ?? this.areaLocality,
+      streetAddress: streetAddress ?? this.streetAddress,
+      pincode: pincode ?? this.pincode,
+      landmark: landmark ?? this.landmark,
+      locationSummary: locationSummary ?? this.locationSummary,
+      latitude: latitude ?? this.latitude,
+      longitude: longitude ?? this.longitude,
       gender: gender ?? this.gender,
       interests: interests ?? this.interests,
+      authProvider: authProvider ?? this.authProvider,
       isProfileComplete: isProfileComplete ?? this.isProfileComplete,
       createdAt: createdAt ?? this.createdAt,
       updatedAt: updatedAt ?? this.updatedAt,

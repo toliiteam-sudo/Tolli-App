@@ -174,6 +174,8 @@ class BookingModel {
       'holdExpiresAt': holdExpiresAt,
       'cancellationPolicySnapshot': cancellationPolicySnapshot,
       'createdGameId': createdGameId,
+      'venueLatitude': venueLatitude,
+      'venueLongitude': venueLongitude,
       'createdAt': Timestamp.fromDate(createdAt),
       'updatedAt': Timestamp.fromDate(updatedAt),
     };
@@ -219,6 +221,8 @@ class BookingModel {
       holdExpiresAt: (map['holdExpiresAt'] as num?)?.toInt(),
       cancellationPolicySnapshot: map['cancellationPolicySnapshot'] ?? 'Standard policy',
       createdGameId: map['createdGameId'],
+      venueLatitude: (map['venueLatitude'] as num?)?.toDouble(),
+      venueLongitude: (map['venueLongitude'] as num?)?.toDouble(),
       createdAt: parseDate(map['createdAt']),
       updatedAt: parseDate(map['updatedAt']),
     );

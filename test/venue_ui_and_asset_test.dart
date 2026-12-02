@@ -57,7 +57,7 @@ void main() {
       final slots = await venueRepo.getSlots(
         venueId: sampleVenue.id,
         court: sampleCourt,
-        dateStr: '2026-10-10',
+        dateStr: '2026-12-10',
         timeout: const Duration(milliseconds: 500),
       );
 
@@ -207,6 +207,28 @@ void main() {
 
       // Verify slot list loaded and no progress indicator remains
       expect(find.byType(CircularProgressIndicator), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('SelectCourtDateSlotScreen renders duration chips and manual refresh safely', (tester) async {
+      final venueRepo = VenueRepository();
+      final venues = await venueRepo.getVenues();
+      final sampleVenue = venues.first;
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: SelectCourtDateSlotScreen(venue: sampleVenue),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+
+      expect(find.text('DURATION'), findsOneWidget);
+      expect(find.text('30 min'), findsOneWidget);
+      expect(find.text('1 hour'), findsOneWidget);
+
+      await tester.tap(find.text('30 min'));
+      await tester.pump(const Duration(milliseconds: 200));
       expect(tester.takeException(), isNull);
     });
   });

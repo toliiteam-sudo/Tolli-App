@@ -130,6 +130,7 @@ class BrowseLocationsScreen extends StatelessWidget {
                       venue.imageAsset,
                       width: 72,
                       height: 72,
+                      cacheWidth: 220,
                       fit: BoxFit.cover,
                       errorBuilder: (ctx, err, stack) => Container(
                         width: 72,

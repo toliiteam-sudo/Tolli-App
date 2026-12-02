@@ -112,6 +112,7 @@ class _VenueDetailScreenState extends State<VenueDetailScreen> {
                             img,
                             width: double.infinity,
                             height: double.infinity,
+                            cacheWidth: 900,
                             fit: BoxFit.cover,
                             errorBuilder: (ctx, err, stack) => Container(
                               color: const Color(0xFF1E293B),

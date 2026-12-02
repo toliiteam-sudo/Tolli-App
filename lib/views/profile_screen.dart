@@ -39,13 +39,14 @@ class _ProfileScreenState extends State<ProfileScreen> {
           initialLocation: state.selectedCity.isNotEmpty ? state.selectedCity : 'Bhavnagar, India',
           initialGender: state.gender ?? 'Male',
           initialProfileImagePath: state.profileImagePath,
+          initialNetworkAvatarUrl: state.effectiveAvatarUrl,
           initialInterestedActivities: state.selectedInterests,
         ),
       ),
     );
 
     if (result != null && mounted) {
-      await AuthController.instance.saveProfile(
+      final saved = await AuthController.instance.saveProfile(
         firstName: result['firstName'],
         lastName: result['lastName'],
         email: result['email'],
@@ -57,7 +58,23 @@ class _ProfileScreenState extends State<ProfileScreen> {
             ? List<String>.from(result['interestedActivities'])
             : null,
       );
-      setState(() {});
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              saved
+                  ? 'Profile updated successfully!'
+                  : (AuthController.instance.state.authError ?? 'Failed to update profile on server.'),
+              style: const TextStyle(fontWeight: FontWeight.w600),
+            ),
+            backgroundColor: saved ? AppColors.primary : const Color(0xFFDC2626),
+            behavior: SnackBarBehavior.floating,
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+            duration: const Duration(seconds: 2),
+          ),
+        );
+        setState(() {});
+      }
     }
   }
 

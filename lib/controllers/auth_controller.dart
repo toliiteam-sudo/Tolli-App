@@ -62,6 +62,13 @@ class AuthController extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Practical email validation supporting + aliases and long modern TLDs (.online, .sports, etc.)
+  static final RegExp _emailRegex = RegExp(
+    r"^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)+$",
+  );
+
+  static bool isValidEmailFormat(String email) => _emailRegex.hasMatch(email.trim());
+
   // Email Validation
   bool validateEmail(String email) {
     final trimmed = email.trim();
@@ -73,8 +80,7 @@ class AuthController extends ChangeNotifier {
       return false;
     }
 
-    final emailRegex = RegExp(r'^[\w-\.]+@([\w-]+\.)+[\w-]{2,4}$');
-    if (!emailRegex.hasMatch(trimmed)) {
+    if (!_emailRegex.hasMatch(trimmed)) {
       _state.emailError = 'Please enter a valid email address';
       notifyListeners();
       return false;
@@ -229,37 +235,49 @@ class AuthController extends ChangeNotifier {
           return false;
         }
 
-        // If Firebase Custom Token is provided, authenticate with Firebase Auth
-        if (response.firebaseToken != null && response.firebaseToken!.isNotEmpty) {
-          try {
-            final userCredential = await FirebaseAuth.instance.signInWithCustomToken(
-              response.firebaseToken!,
-            );
-            final user = userCredential.user;
+        if (response.firebaseToken == null || response.firebaseToken!.isEmpty) {
+          _state.isLoading = false;
+          _state.otpError = 'Authentication session could not be verified by server. Please try again.';
+          notifyListeners();
+          return false;
+        }
 
-            if (user != null) {
-              final remoteProfile = await _userRepository.getUserProfile(user.uid);
-              if (remoteProfile != null) {
-                _state.firstName = remoteProfile.firstName;
-                _state.lastName = remoteProfile.lastName;
-                _state.username = remoteProfile.username;
-                _state.email = remoteProfile.email;
-                _state.phoneNumber = remoteProfile.phoneNumber;
-                _state.selectedCity = remoteProfile.selectedCity;
-                _state.gender = remoteProfile.gender;
-                _state.avatarUrl = remoteProfile.photoUrl;
-                _state.selectedInterests = List<String>.from(remoteProfile.interests);
-                _state.isProfileComplete = remoteProfile.isProfileComplete;
-
-                final prefs = await SharedPreferences.getInstance();
-                await prefs.setBool('tolii_is_profile_complete', remoteProfile.isProfileComplete);
-              } else {
-                _state.isProfileComplete = false;
-              }
-            }
-          } catch (authError) {
-            debugPrint('[AUTH] Firebase signInWithCustomToken error: $authError');
+        try {
+          final existingUser = _auth.currentUser;
+          final targetEmail = _state.email.trim().toLowerCase();
+          if (existingUser != null && (existingUser.email ?? '').trim().toLowerCase() != targetEmail) {
+            await _auth.signOut();
+            try {
+              await _googleSignIn.signOut();
+            } catch (_) {}
           }
+
+          final userCredential = await _auth.signInWithCustomToken(
+            response.firebaseToken!,
+          );
+          final user = userCredential.user;
+          if (user == null) {
+            _state.isLoading = false;
+            _state.otpError = 'Failed to establish user session. Please try again.';
+            notifyListeners();
+            return false;
+          }
+
+          _state.authProvider = 'email_otp';
+          _state.isGoogleSignedIn = false;
+
+          final remoteProfile = await _userRepository.getUserProfile(user.uid);
+          if (remoteProfile != null) {
+            await _applyRemoteProfile(remoteProfile, user);
+          } else {
+            _resetProfileFieldsForNewSession(preserveEmail: true);
+          }
+        } catch (authError) {
+          debugPrint('[AUTH] Firebase signInWithCustomToken error: $authError');
+          _state.isLoading = false;
+          _state.otpError = 'Sign-in failed. Please request a fresh OTP and try again.';
+          notifyListeners();
+          return false;
         }
 
         _state.isLoading = false;
@@ -442,6 +460,12 @@ class AuthController extends ChangeNotifier {
     notifyListeners();
   }
 
+  void updateContactInfo({String? email, String? phone}) {
+    if (email != null) _state.email = email.trim();
+    if (phone != null) _state.phoneNumber = phone.trim();
+    notifyListeners();
+  }
+
   void updateUsername(String username) {
     final norm = UsernameValidator.normalize(username);
 
@@ -586,6 +610,88 @@ class AuthController extends ChangeNotifier {
     }
   }
 
+  Future<void> _applyRemoteProfile(UserProfileModel remoteProfile, User user) async {
+    _state.firstName = remoteProfile.firstName;
+    _state.lastName = remoteProfile.lastName;
+    _state.username = remoteProfile.username;
+    _state.email = remoteProfile.email.isNotEmpty ? remoteProfile.email : (user.email ?? '');
+    _state.phoneNumber = remoteProfile.phoneNumber.isNotEmpty ? remoteProfile.phoneNumber : (user.phoneNumber ?? '');
+    _state.rawPhoneNumber = _state.phoneNumber;
+    _state.selectedCity = remoteProfile.selectedCity;
+    _state.selectedState = remoteProfile.selectedState;
+    _state.areaLocality = remoteProfile.areaLocality;
+    _state.streetAddress = remoteProfile.streetAddress;
+    _state.pincode = remoteProfile.pincode;
+    _state.landmark = remoteProfile.landmark;
+    _state.locationSummary = remoteProfile.locationSummary.isNotEmpty
+        ? remoteProfile.locationSummary
+        : (remoteProfile.areaLocality.isNotEmpty
+            ? '${remoteProfile.areaLocality}, ${remoteProfile.selectedCity}'
+            : remoteProfile.selectedCity);
+    _state.latitude = remoteProfile.latitude;
+    _state.longitude = remoteProfile.longitude;
+    _state.gender = remoteProfile.gender;
+    _state.avatarUrl = remoteProfile.photoUrl ?? user.photoURL;
+    _state.selectedInterests = List<String>.from(remoteProfile.interests);
+    _state.authProvider = remoteProfile.authProvider;
+    _state.profileCreatedAt = remoteProfile.createdAt;
+    _state.isProfileComplete = remoteProfile.isProfileComplete;
+
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool('tolii_is_profile_complete', remoteProfile.isProfileComplete);
+      await prefs.setString('tolii_user_first_name', _state.firstName);
+      await prefs.setString('tolii_user_last_name', _state.lastName);
+      await prefs.setString('tolii_user_username', _state.username);
+      await prefs.setString('tolii_user_email', _state.email);
+      await prefs.setString('tolii_user_phone', _state.phoneNumber);
+      await prefs.setString('tolii_user_city', _state.selectedCity);
+      if (_state.gender != null) await prefs.setString('tolii_user_gender', _state.gender!);
+    } catch (e) {
+      debugPrint('[AuthController] SharedPreferences sync warning: $e');
+    }
+  }
+
+  void _resetProfileFieldsForNewSession({
+    bool preserveEmail = false,
+    bool preserveGoogleMeta = false,
+  }) {
+    final savedEmail = preserveEmail ? _state.email : '';
+    final gEmail = preserveGoogleMeta ? _state.googleEmail : null;
+    final gName = preserveGoogleMeta ? _state.googleDisplayName : null;
+    final gPhoto = preserveGoogleMeta ? _state.googlePhotoUrl : null;
+
+    _state.isProfileComplete = false;
+    _state.firstName = '';
+    _state.lastName = '';
+    _state.username = '';
+    _state.checkedUsername = null;
+    _state.isUsernameAvailable = false;
+    _state.usernameValidationStatus = UsernameValidationStatus.idle;
+    _state.usernameError = null;
+    _state.email = preserveEmail ? savedEmail : (gEmail ?? '');
+    _state.phoneNumber = '';
+    _state.rawPhoneNumber = '';
+    _state.selectedInterests = [];
+    _state.selectedCity = '';
+    _state.selectedState = '';
+    _state.areaLocality = '';
+    _state.streetAddress = '';
+    _state.pincode = '';
+    _state.landmark = '';
+    _state.locationSummary = '';
+    _state.isLocationDetected = false;
+    _state.latitude = null;
+    _state.longitude = null;
+    _state.gender = null;
+    _state.profileImagePath = null;
+    _state.avatarUrl = gPhoto;
+    _state.profileCreatedAt = null;
+    _state.googleEmail = gEmail;
+    _state.googleDisplayName = gName;
+    _state.googlePhotoUrl = gPhoto;
+  }
+
   Future<void> init() async {
     try {
       final user = _auth.currentUser;
@@ -597,30 +703,10 @@ class AuthController extends ChangeNotifier {
         // 1. Try reading profile from Firestore (Source of Truth)
         final remoteProfile = await _userRepository.getUserProfile(user.uid);
         if (remoteProfile != null) {
-          _state.firstName = remoteProfile.firstName;
-          _state.lastName = remoteProfile.lastName;
-          _state.username = remoteProfile.username;
-          _state.email = remoteProfile.email.isNotEmpty ? remoteProfile.email : (user.email ?? '');
-          _state.phoneNumber = remoteProfile.phoneNumber.isNotEmpty ? remoteProfile.phoneNumber : (user.phoneNumber ?? '');
-          _state.selectedCity = remoteProfile.selectedCity;
-          _state.gender = remoteProfile.gender;
-          _state.avatarUrl = remoteProfile.photoUrl ?? user.photoURL;
-          _state.selectedInterests = List<String>.from(remoteProfile.interests);
-          _state.isProfileComplete = remoteProfile.isProfileComplete;
-
-          // Sync local SharedPreferences cache
-          final prefs = await SharedPreferences.getInstance();
-          await prefs.setBool('tolii_is_profile_complete', remoteProfile.isProfileComplete);
-          await prefs.setString('tolii_user_first_name', _state.firstName);
-          await prefs.setString('tolii_user_last_name', _state.lastName);
-          await prefs.setString('tolii_user_username', _state.username);
-          await prefs.setString('tolii_user_email', _state.email);
-          await prefs.setString('tolii_user_phone', _state.phoneNumber);
-          await prefs.setString('tolii_user_city', _state.selectedCity);
-          if (_state.gender != null) await prefs.setString('tolii_user_gender', _state.gender!);
+          await _applyRemoteProfile(remoteProfile, user);
         } else {
           // New user defaults (zero pre-selected interests)
-          _state.selectedInterests = [];
+          _resetProfileFieldsForNewSession(preserveEmail: true, preserveGoogleMeta: true);
           if (user.email != null && user.email!.isNotEmpty && _state.email.isEmpty) {
             _state.email = user.email!;
           }
@@ -638,7 +724,6 @@ class AuthController extends ChangeNotifier {
             _state.phoneNumber = user.phoneNumber!;
             _state.rawPhoneNumber = user.phoneNumber!;
           }
-          _state.isProfileComplete = false;
         }
       }
     } catch (e) {
@@ -661,7 +746,7 @@ class AuthController extends ChangeNotifier {
   }) async {
     final user = _auth.currentUser;
     if (user == null) {
-      _state.authError = 'No authenticated user found.';
+      _state.authError = 'No authenticated user found. Please log in again.';
       notifyListeners();
       return false;
     }
@@ -670,7 +755,13 @@ class AuthController extends ChangeNotifier {
     if (lastName != null) _state.lastName = lastName.trim();
     if (email != null) _state.email = email.trim();
     if (phone != null) _state.phoneNumber = phone.trim();
-    if (location != null) _state.selectedCity = location.trim();
+    if (location != null) {
+      final locTrim = location.trim();
+      _state.locationSummary = locTrim;
+      if (locTrim.isNotEmpty) {
+        _state.selectedCity = locTrim;
+      }
+    }
     if (gender != null) _state.gender = gender;
     if (profileImagePath != null) _state.profileImagePath = profileImagePath;
     if (interestedActivities != null) _state.selectedInterests = List.from(interestedActivities);
@@ -704,9 +795,20 @@ class AuthController extends ChangeNotifier {
       return false;
     }
 
+    // 2. Upload local profile photo to Firebase Storage if newly selected so it syncs across devices
+    if (_state.profileImagePath != null && _state.profileImagePath!.isNotEmpty) {
+      final uploadedUrl = await _userRepository.uploadProfilePhoto(
+        uid: user.uid,
+        filePath: _state.profileImagePath!,
+      );
+      if (uploadedUrl != null && uploadedUrl.isNotEmpty) {
+        _state.avatarUrl = uploadedUrl;
+      }
+    }
+
     _state.isProfileComplete = true;
 
-    // 2. Save complete user profile to Firestore users/{uid}
+    // 3. Save complete user profile to Firestore users/{uid}
     final userProfile = UserProfileModel(
       uid: user.uid,
       firstName: _state.firstName,
@@ -717,19 +819,29 @@ class AuthController extends ChangeNotifier {
       phoneNumber: _state.phoneNumber,
       photoUrl: _state.avatarUrl ?? user.photoURL,
       selectedCity: _state.selectedCity,
+      selectedState: _state.selectedState,
+      areaLocality: _state.areaLocality,
+      streetAddress: _state.streetAddress,
+      pincode: _state.pincode,
+      landmark: _state.landmark,
+      locationSummary: _state.locationSummary,
+      latitude: _state.latitude,
+      longitude: _state.longitude,
       gender: _state.gender,
       interests: _state.selectedInterests,
+      authProvider: _state.authProvider,
       isProfileComplete: true,
+      createdAt: _state.profileCreatedAt,
     );
 
     final savedRemote = await _userRepository.saveUserProfile(userProfile);
     if (!savedRemote) {
-      _state.authError = 'Failed to save profile to server.';
+      _state.authError = 'Failed to save profile to server. Please check your connection.';
       notifyListeners();
       return false;
     }
 
-    // 3. Sync SharedPreferences local cache
+    // 4. Sync SharedPreferences local cache
     try {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setBool('tolii_is_profile_complete', true);
@@ -772,6 +884,8 @@ class AuthController extends ChangeNotifier {
     final success = await saveProfile(
       firstName: _state.firstName,
       lastName: _state.lastName,
+      email: _state.email,
+      phone: _state.phoneNumber,
       gender: _state.gender,
       profileImagePath: _state.profileImagePath,
     );
@@ -789,17 +903,22 @@ class AuthController extends ChangeNotifier {
   }
 
   Future<bool> signInWithGoogle() async {
-    _state.isLoading = true;
+    _state.isGoogleLoading = true;
     _state.authError = null;
     notifyListeners();
 
     try {
+      // Ensure clean account picker instead of silently auto-reusing an old cached account
+      try {
+        await _googleSignIn.signOut();
+      } catch (_) {}
+
       // 1. Open Native Google Account Picker
       final GoogleSignInAccount? googleUser = await _googleSignIn.signIn();
 
       if (googleUser == null) {
         // User cancelled account selection
-        _state.isLoading = false;
+        _state.isGoogleLoading = false;
         notifyListeners();
         return false;
       }
@@ -813,7 +932,7 @@ class AuthController extends ChangeNotifier {
         idToken: googleAuth.idToken,
       );
 
-      // 4. Check if user is currently signed in with Phone OTP (Account Linking case)
+      // 4. Sign in or link if already signed in with Phone OTP
       final currentUser = _auth.currentUser;
       UserCredential userCredential;
       if (currentUser != null && currentUser.phoneNumber != null && currentUser.phoneNumber!.isNotEmpty) {
@@ -835,56 +954,22 @@ class AuthController extends ChangeNotifier {
       if (user != null) {
         _state.isGoogleSignedIn = true;
         _state.authMode = 'google';
+        _state.authProvider = 'google';
         _state.googleEmail = user.email;
         _state.googleDisplayName = user.displayName;
         _state.googlePhotoUrl = user.photoURL;
 
-        if (user.email != null && user.email!.isNotEmpty) {
-          _state.email = user.email!;
-        }
-
-        if (user.displayName != null && user.displayName!.isNotEmpty) {
-          final parts = user.displayName!.trim().split(RegExp(r'\s+'));
-          _state.firstName = parts.first;
-          if (parts.length > 1) {
-            _state.lastName = parts.sublist(1).join(' ');
-          }
-        }
-
-        if (user.photoURL != null && user.photoURL!.isNotEmpty) {
-          _state.avatarUrl = user.photoURL;
-        }
-
         // Check Firestore as Source of Truth for existing user profile
         final remoteProfile = await _userRepository.getUserProfile(user.uid);
         if (remoteProfile != null) {
-          _state.firstName = remoteProfile.firstName;
-          _state.lastName = remoteProfile.lastName;
-          _state.username = remoteProfile.username;
-          _state.email = remoteProfile.email.isNotEmpty ? remoteProfile.email : (user.email ?? '');
-          _state.phoneNumber = remoteProfile.phoneNumber.isNotEmpty ? remoteProfile.phoneNumber : (user.phoneNumber ?? '');
-          _state.selectedCity = remoteProfile.selectedCity;
-          _state.gender = remoteProfile.gender;
-          _state.avatarUrl = remoteProfile.photoUrl ?? user.photoURL;
-          _state.selectedInterests = List<String>.from(remoteProfile.interests);
-          _state.isProfileComplete = remoteProfile.isProfileComplete;
-
-          final prefs = await SharedPreferences.getInstance();
-          await prefs.setBool('tolii_is_profile_complete', remoteProfile.isProfileComplete);
+          await _applyRemoteProfile(remoteProfile, user);
         } else {
           // BRAND NEW USER: Zero pre-selected interests & clean location/username
-          _state.isProfileComplete = false;
-          _state.selectedInterests = [];
-          _state.username = '';
-          _state.checkedUsername = null;
-          _state.usernameValidationStatus = UsernameValidationStatus.idle;
-          _state.selectedCity = '';
-          _state.areaLocality = '';
-          _state.pincode = '';
-          _state.landmark = '';
-          _state.locationSummary = '';
-          _state.isLocationDetected = false;
+          _resetProfileFieldsForNewSession(preserveGoogleMeta: true);
 
+          if (user.email != null && user.email!.isNotEmpty) {
+            _state.email = user.email!;
+          }
           if (user.displayName != null && user.displayName!.isNotEmpty) {
             final parts = user.displayName!.trim().split(RegExp(r'\s+'));
             _state.firstName = parts.first;
@@ -892,9 +977,12 @@ class AuthController extends ChangeNotifier {
               _state.lastName = parts.sublist(1).join(' ');
             }
           }
+          if (user.photoURL != null && user.photoURL!.isNotEmpty) {
+            _state.avatarUrl = user.photoURL;
+          }
         }
 
-        _state.isLoading = false;
+        _state.isGoogleLoading = false;
         if (!_state.isProfileComplete) {
           _state.currentStep = 3;
         }
@@ -922,9 +1010,58 @@ class AuthController extends ChangeNotifier {
       }
     }
 
-    _state.isLoading = false;
+    _state.isGoogleLoading = false;
     notifyListeners();
     return false;
+  }
+
+  /// Delete user profile data from Firestore and remove Firebase Auth account safely.
+  Future<({bool success, String message})> deleteAccount() async {
+    try {
+      final user = _auth.currentUser;
+      if (user == null) {
+        return (success: false, message: 'No active user session found.');
+      }
+
+      // Check recent login requirement before deleting Firestore documents so we don't orphan Auth
+      if (user.providerData.any((p) => p.providerId == 'google.com')) {
+        final gUser = await _googleSignIn.signInSilently() ?? await _googleSignIn.signIn();
+        if (gUser == null) {
+          return (success: false, message: 'Google verification cancelled. Account was not deleted.');
+        }
+        final gAuth = await gUser.authentication;
+        await user.reauthenticateWithCredential(
+          GoogleAuthProvider.credential(accessToken: gAuth.accessToken, idToken: gAuth.idToken),
+        );
+      } else {
+        final lastSignIn = user.metadata.lastSignInTime;
+        if (lastSignIn != null && DateTime.now().difference(lastSignIn).inMinutes >= 5) {
+          return (
+            success: false,
+            message: 'For your security, please log out and sign back in right before deleting your account.'
+          );
+        }
+      }
+
+      await _userRepository.deleteUserAccountData(
+        uid: user.uid,
+        username: _state.username,
+      );
+      await user.delete();
+      await signOut();
+      return (success: true, message: 'Your TOLII account has been deleted.');
+    } on FirebaseAuthException catch (e) {
+      if (e.code == 'requires-recent-login') {
+        return (
+          success: false,
+          message: 'For security, please log out and sign in again before deleting your account.'
+        );
+      }
+      return (success: false, message: e.message ?? 'Could not delete account.');
+    } catch (e) {
+      debugPrint('[AuthController] deleteAccount error: $e');
+      return (success: false, message: 'Failed to delete account. Please try again.');
+    }
   }
 
   Future<void> signOut() async {
@@ -937,24 +1074,15 @@ class AuthController extends ChangeNotifier {
       debugPrint('Error during signOut: $e');
     }
     _state.isGoogleSignedIn = false;
-    _state.isProfileComplete = false;
-    _state.firstName = '';
-    _state.lastName = '';
-    _state.username = '';
-    _state.isUsernameAvailable = false;
-    _state.usernameValidationStatus = UsernameValidationStatus.idle;
-    _state.checkedUsername = null;
-    _state.email = '';
-    _state.phoneNumber = '';
-    _state.avatarUrl = null;
-    _state.profileImagePath = null;
-    _state.selectedInterests = [];
-    _state.selectedCity = '';
-    _state.areaLocality = '';
-    _state.pincode = '';
-    _state.landmark = '';
-    _state.locationSummary = '';
-    _state.isLocationDetected = false;
+    _state.isGoogleLoading = false;
+    _state.authMode = 'email';
+    _state.authProvider = 'email_otp';
+    _state.authError = null;
+    _state.emailError = null;
+    _state.phoneError = null;
+    _state.otpError = null;
+    _state.otp = '';
+    _resetProfileFieldsForNewSession();
     _state.currentStep = 1;
     notifyListeners();
   }

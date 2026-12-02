@@ -46,11 +46,14 @@ class AuthModel {
   String? gender;
   bool isProfileComplete;
 
-  // Google Auth fields
+  // Google & Session fields
   String? googleDisplayName;
   String? googleEmail;
   String? googlePhotoUrl;
   bool isGoogleSignedIn;
+  bool isGoogleLoading;
+  String authProvider;
+  DateTime? profileCreatedAt;
 
   String? get photoUrl => avatarUrl ?? googlePhotoUrl;
 
@@ -104,6 +107,9 @@ class AuthModel {
     this.googleEmail,
     this.googlePhotoUrl,
     this.isGoogleSignedIn = false,
+    this.isGoogleLoading = false,
+    this.authProvider = 'email_otp',
+    this.profileCreatedAt,
     this.phoneError,
     this.emailError,
     this.otpError,

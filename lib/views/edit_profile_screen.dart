@@ -4,7 +4,9 @@ import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 import '../constants/app_colors.dart';
 import '../constants/app_typography.dart';
+import '../controllers/auth_controller.dart';
 import '../widgets/toli_confirmation_dialog.dart';
+import 'welcome_screen.dart';
 
 class EditProfileScreen extends StatefulWidget {
   final String initialFirstName;
@@ -15,6 +17,7 @@ class EditProfileScreen extends StatefulWidget {
   final String initialLocation;
   final String initialGender;
   final String? initialProfileImagePath;
+  final String? initialNetworkAvatarUrl;
   final List<String> initialInterestedActivities;
 
   const EditProfileScreen({
@@ -27,6 +30,7 @@ class EditProfileScreen extends StatefulWidget {
     this.initialLocation = 'Bhavnagar, India',
     this.initialGender = 'Male',
     this.initialProfileImagePath,
+    this.initialNetworkAvatarUrl,
     this.initialInterestedActivities = const ['Badminton', 'Running', 'Gaming', 'Photography'],
   });
 
@@ -109,12 +113,41 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
   }
 
   void _saveProfile() {
+    FocusScope.of(context).unfocus();
+    final firstName = _firstNameController.text.trim();
+    if (firstName.isEmpty) {
+      HapticFeedback.heavyImpact();
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: const Text('First name cannot be empty'),
+          backgroundColor: const Color(0xFFDC2626),
+          behavior: SnackBarBehavior.floating,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        ),
+      );
+      return;
+    }
+
+    final email = _emailController.text.trim();
+    if (email.isNotEmpty && !AuthController.isValidEmailFormat(email)) {
+      HapticFeedback.heavyImpact();
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: const Text('Please enter a valid email address'),
+          backgroundColor: const Color(0xFFDC2626),
+          behavior: SnackBarBehavior.floating,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        ),
+      );
+      return;
+    }
+
     HapticFeedback.mediumImpact();
     final updatedData = {
-      'firstName': _firstNameController.text.trim(),
+      'firstName': firstName,
       'lastName': _lastNameController.text.trim(),
       'username': _usernameController.text.trim(),
-      'email': _emailController.text.trim(),
+      'email': email,
       'phone': _phoneController.text.trim(),
       'location': _locationController.text.trim(),
       'gender': _selectedGender,
@@ -123,22 +156,6 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
     };
 
     Navigator.of(context).pop(updatedData);
-
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: const Row(
-          children: [
-            Icon(Icons.check_circle_rounded, color: Colors.white, size: 20),
-            SizedBox(width: 8),
-            Text('Profile updated successfully!', style: TextStyle(fontWeight: FontWeight.w600)),
-          ],
-        ),
-        backgroundColor: AppColors.primary,
-        behavior: SnackBarBehavior.floating,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-        duration: const Duration(seconds: 2),
-      ),
-    );
   }
 
   void _showDeleteAccountDialog() {
@@ -148,18 +165,28 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
       icon: Icons.delete_outline_rounded,
       title: 'Delete Account?',
       message:
-          'Are you sure you want to delete your TOLII account? All your game data, matches, and stats will be permanently removed. This action cannot be undone.',
+          'Are you sure you want to delete your TOLII account? All your profile data and handle will be permanently removed. This action cannot be undone.',
       confirmText: 'Delete',
       isDestructive: true,
-      onConfirm: () {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: const Text('Account deletion request submitted.'),
-            backgroundColor: const Color(0xFFDC2626),
-            behavior: SnackBarBehavior.floating,
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-          ),
-        );
+      onConfirm: () async {
+        final result = await AuthController.instance.deleteAccount();
+        if (!mounted) return;
+
+        if (result.success) {
+          Navigator.of(context).pushAndRemoveUntil(
+            MaterialPageRoute(builder: (_) => const WelcomeScreen()),
+            (route) => false,
+          );
+        } else {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(result.message),
+              backgroundColor: const Color(0xFFDC2626),
+              behavior: SnackBarBehavior.floating,
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+            ),
+          );
+        }
       },
     );
   }
@@ -346,11 +373,24 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
                                         height: 100,
                                         fit: BoxFit.cover,
                                       )
-                                    : const Icon(
-                                        Icons.person_outline_rounded,
-                                        size: 50,
-                                        color: Color(0xFF2563EB),
-                                      ),
+                                    : (widget.initialNetworkAvatarUrl != null &&
+                                            widget.initialNetworkAvatarUrl!.startsWith('http'))
+                                        ? Image.network(
+                                            widget.initialNetworkAvatarUrl!,
+                                            width: 100,
+                                            height: 100,
+                                            fit: BoxFit.cover,
+                                            errorBuilder: (_, _, _) => const Icon(
+                                              Icons.person_outline_rounded,
+                                              size: 50,
+                                              color: Color(0xFF2563EB),
+                                            ),
+                                          )
+                                        : const Icon(
+                                            Icons.person_outline_rounded,
+                                            size: 50,
+                                            color: Color(0xFF2563EB),
+                                          ),
                               ),
                             ),
                             Positioned(

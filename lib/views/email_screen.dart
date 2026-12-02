@@ -203,14 +203,15 @@ class _EmailScreenState extends State<EmailScreen> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           // Top Step 1 of 5 Header Section
-                          const Padding(
-                            padding: EdgeInsets.fromLTRB(24, 8, 24, 20),
+                          Padding(
+                            padding: const EdgeInsets.fromLTRB(24, 8, 24, 20),
                             child: AuthStepProgress(
                               currentStep: 1,
                               totalSteps: 5,
                               title: "Let's get you started",
-                              subtitle:
-                                  'Enter your phone number to join activities and meet people nearby.',
+                              subtitle: state.authMode == 'email'
+                                  ? 'Enter your email address to join activities and meet players nearby.'
+                                  : 'Mobile SMS OTP is coming soon. Please use Email OTP or Google Sign-In.',
                             ),
                           ),
 
@@ -452,7 +453,7 @@ class _EmailScreenState extends State<EmailScreen> {
                                 CustomButton(
                                   text: 'Send OTP',
                                   height: 48,
-                                  isLoading: state.isLoading && state.authMode != 'google',
+                                  isLoading: state.isLoading,
                                   onPressed: _handleSendOtp,
                                 ),
                                 const SizedBox(height: 18),
@@ -505,7 +506,7 @@ class _EmailScreenState extends State<EmailScreen> {
                                 // Full-Width Google Authentication Button
                                 _GoogleAuthButton(
                                   height: 48,
-                                  isLoading: state.isLoading && state.authMode == 'google',
+                                  isLoading: state.isGoogleLoading,
                                   onTap: _handleGoogleSignIn,
                                 ),
                               ],

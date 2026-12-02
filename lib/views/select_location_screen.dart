@@ -453,6 +453,7 @@ class _SelectLocationScreenState extends State<SelectLocationScreen> {
                                 venue.imageAsset,
                                 width: 68,
                                 height: 68,
+                                cacheWidth: 220,
                                 fit: BoxFit.cover,
                               ),
                             ),

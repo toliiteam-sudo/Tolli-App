@@ -31,7 +31,7 @@ service cloud.firestore {
                     && request.resource.data.uid == userId
                     && (!('uid' in resource.data) || resource.data.uid == userId);
                     
-      allow delete: if false;
+      allow delete: if isOwner(userId);
 
       match /joined_communities/{communityId} {
         allow read, write: if isOwner(userId);
@@ -46,9 +46,10 @@ service cloud.firestore {
       allow create: if isAuthenticated() 
                     && request.resource.data.uid == request.auth.uid;
                     
-      // Usernames are immutable: clients cannot update or delete existing username documents
+      // Usernames are immutable, except the owner may delete when deleting their account
       allow update: if false;
-      allow delete: if false;
+      allow delete: if isAuthenticated()
+                    && resource.data.uid == request.auth.uid;
     }
 
     // Activities Collection Security Rules
@@ -192,6 +193,20 @@ service cloud.firestore {
                     && (!('bookingStatus' in request.resource.data) || request.resource.data.bookingStatus != 'CONFIRMED');
 
       allow delete: if false;
+    }
+
+    // Server-only Distributed Slot Locks & Webhook Deduplication (Managed exclusively by Firebase Admin SDK)
+    match /slot_locks/{lockId} {
+      allow read: if isAuthenticated();
+      allow write: if false;
+    }
+
+    match /processed_webhooks/{eventId} {
+      allow read, write: if false;
+    }
+
+    match /otp_sessions/{sessionId} {
+      allow read, write: if false;
     }
   }
 }
