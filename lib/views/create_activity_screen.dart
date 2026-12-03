@@ -80,20 +80,58 @@ class _CreateActivityScreenState extends State<CreateActivityScreen> {
   @override
   void initState() {
     super.initState();
-    _selectedDate = DateTime.now();
+    final now = DateTime.now();
+    _selectedDate = DateTime(now.year, now.month, now.day);
     _dateFormatted = 'Today, ${_selectedDate.day} ${_getMonthName(_selectedDate.month)}';
+
+    final defaultTodayTime = DateTime(now.year, now.month, now.day, 18, 30);
+    if (!defaultTodayTime.isAfter(now)) {
+      final nextHour = now.add(const Duration(hours: 1));
+      if (nextHour.day != now.day) {
+        _selectedDate = DateTime(nextHour.year, nextHour.month, nextHour.day);
+        _dateFormatted = '${_getWeekdayName(_selectedDate.weekday)}, ${_selectedDate.day} ${_getMonthName(_selectedDate.month)}';
+      }
+      final h24 = nextHour.hour;
+      _isPm = h24 >= 12;
+      _hour = h24 % 12 == 0 ? 12 : h24 % 12;
+      _minute = 0;
+      _timeFormatted = '$_hour:00 ${_isPm ? 'PM' : 'AM'}';
+    }
 
     if (widget.prefilledBooking != null) {
       final b = widget.prefilledBooking!;
       _sportTitle = b.sportName.isNotEmpty ? b.sportName : 'Box Cricket';
       _venueName = '${b.venueName} (${b.courtName})';
-      _timeFormatted = b.startTime;
+      if (b.startTime.isNotEmpty) {
+        _timeFormatted = b.startTime;
+        _applyParsedTime(b.startTime);
+      }
       _durationMinutes = b.durationMinutes;
       _noteController.text = 'Confirmed venue booking #${b.bookingId}. Looking for players to join!';
       if (b.bookingDate.isNotEmpty) {
         _dateFormatted = b.bookingDate;
+        final parsed = DateTime.tryParse(b.bookingDate);
+        if (parsed != null) {
+          _selectedDate = DateTime(parsed.year, parsed.month, parsed.day);
+        }
       }
     }
+  }
+
+  String _getWeekdayName(int weekday) {
+    const days = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+    return days[(weekday - 1) % 7];
+  }
+
+  void _applyParsedTime(String timeStr) {
+    final match = RegExp(r'^(\d{1,2}):(\d{2})\s*(AM|PM)$', caseSensitive: false).firstMatch(timeStr.trim());
+    if (match == null) return;
+    final h = int.tryParse(match.group(1)!) ?? _hour;
+    final m = int.tryParse(match.group(2)!) ?? _minute;
+    final period = match.group(3)!.toUpperCase();
+    _hour = h.clamp(1, 12);
+    _minute = m.clamp(0, 59);
+    _isPm = period == 'PM';
   }
 
   String _getMonthName(int month) {
@@ -183,10 +221,6 @@ class _CreateActivityScreenState extends State<CreateActivityScreen> {
       return;
     }
 
-    setState(() {
-      _isCreating = true;
-    });
-
     int hour24 = _isPm ? (_hour % 12 + 12) : (_hour % 12);
     final startTimestamp = DateTime(
       _selectedDate.year,
@@ -195,6 +229,19 @@ class _CreateActivityScreenState extends State<CreateActivityScreen> {
       hour24,
       _minute,
     );
+
+    if (startTimestamp.isBefore(DateTime.now())) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Please select a future date and time for your activity.'),
+        ),
+      );
+      return;
+    }
+
+    setState(() {
+      _isCreating = true;
+    });
 
     final newActivity = ActivityModel(
       id: '',

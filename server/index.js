@@ -311,6 +311,78 @@ const OTP_SECRET = process.env.OTP_SECRET || 'tolii_secure_secret_salt_2026';
 const OTP_EXPIRY_MS = 5 * 60 * 1000; // 5 minutes
 const RESEND_COOLDOWN_MS = 60 * 1000; // 60 seconds
 const MAX_ATTEMPTS = 5;
+const STATIC_LOGIN_EMAIL = (process.env.STATIC_LOGIN_EMAIL || 'tolli@gmail.com').trim().toLowerCase();
+
+async function mintFirebaseCustomTokenForEmail(cleanEmail, { seedStaticProfile = false } = {}) {
+  let customToken = null;
+  let firebaseUid = null;
+
+  if (isFirebaseAdminInitialized) {
+    try {
+      let userRecord;
+      try {
+        userRecord = await admin.auth().getUserByEmail(cleanEmail);
+      } catch (_) {
+        userRecord = await admin.auth().createUser({
+          email: cleanEmail,
+          emailVerified: true,
+          ...(seedStaticProfile ? { displayName: 'Tolii Player' } : {}),
+        });
+      }
+
+      firebaseUid = userRecord.uid;
+
+      if (seedStaticProfile) {
+        try {
+          const db = admin.firestore();
+          const userRef = db.collection('users').doc(firebaseUid);
+          const userSnap = await userRef.get();
+          if (!userSnap.exists) {
+            const candidateUsername = 'tolli';
+            const unameRef = db.collection('usernames').doc(candidateUsername);
+            const unameSnap = await unameRef.get();
+            const chosenUsername = (!unameSnap.exists || unameSnap.data()?.uid === firebaseUid)
+              ? candidateUsername
+              : `tolli_${firebaseUid.slice(0, 6).toLowerCase()}`;
+
+            const batch = db.batch();
+            batch.set(db.collection('usernames').doc(chosenUsername), {
+              uid: firebaseUid,
+              username: chosenUsername,
+              createdAt: admin.firestore.FieldValue.serverTimestamp(),
+            });
+            batch.set(userRef, {
+              uid: firebaseUid,
+              firstName: 'Tolii',
+              lastName: 'Player',
+              username: chosenUsername,
+              normalizedUsername: chosenUsername,
+              email: cleanEmail,
+              phoneNumber: '',
+              selectedCity: 'Bhavnagar',
+              locationSummary: 'Bhavnagar',
+              interests: ['Box Cricket', 'Badminton'],
+              authProvider: 'static_email',
+              isProfileComplete: true,
+              createdAt: admin.firestore.FieldValue.serverTimestamp(),
+              updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+            });
+            await batch.commit();
+          }
+        } catch (profileSeedErr) {
+          console.warn('[AUTH WARN] Static profile seed skipped:', profileSeedErr.message);
+        }
+      }
+
+      customToken = await admin.auth().createCustomToken(firebaseUid);
+      console.log(`[AUTH] Minted Firebase Custom Token for user ${cleanEmail} (${firebaseUid})`);
+    } catch (authErr) {
+      console.error('[AUTH ERROR]:', authErr.message);
+    }
+  }
+
+  return { customToken, firebaseUid };
+}
 
 // Hash OTP with SHA256 + salt
 function hashOtp(email, otp) {
@@ -769,29 +841,8 @@ app.post('/api/verify-otp', async (req, res) => {
     record.used = true;
     await deleteOtpRecord(cleanEmail);
 
-    // Create or retrieve Firebase User & Mint Firebase Custom Token
-    let customToken = null;
-    let firebaseUid = null;
-
-    if (isFirebaseAdminInitialized) {
-      try {
-        let userRecord;
-        try {
-          userRecord = await admin.auth().getUserByEmail(cleanEmail);
-        } catch (notFoundErr) {
-          userRecord = await admin.auth().createUser({
-            email: cleanEmail,
-            emailVerified: true
-          });
-        }
-
-        firebaseUid = userRecord.uid;
-        customToken = await admin.auth().createCustomToken(firebaseUid);
-        console.log(`[AUTH] Minted Firebase Custom Token for user ${cleanEmail} (${firebaseUid})`);
-      } catch (authErr) {
-        console.error('[AUTH ERROR]:', authErr.message);
-      }
-    }
+    // Mint Firebase Custom Token using shared helper
+    const { customToken, firebaseUid } = await mintFirebaseCustomTokenForEmail(cleanEmail);
 
     if (!customToken && process.env.NODE_ENV !== 'test') {
       return res.status(503).json({
@@ -812,6 +863,51 @@ app.post('/api/verify-otp', async (req, res) => {
     return res.status(500).json({
       success: false,
       message: 'Verification failed. Please try again.'
+    });
+  }
+});
+
+// ─────────────────────────────────────────────────────────
+// Endpoint 2B: Static Direct Login (No OTP for configured static test email)
+// ─────────────────────────────────────────────────────────
+app.post('/api/auth/static-login', async (req, res) => {
+  try {
+    const { email } = req.body || {};
+    if (!email || typeof email !== 'string') {
+      return res.status(400).json({ success: false, message: 'Valid email is required.' });
+    }
+
+    const cleanEmail = email.trim().toLowerCase();
+    if (cleanEmail !== STATIC_LOGIN_EMAIL) {
+      return res.status(403).json({
+        success: false,
+        message: 'Direct login without OTP is only enabled for the designated static account.'
+      });
+    }
+
+    const { customToken, firebaseUid } = await mintFirebaseCustomTokenForEmail(cleanEmail, {
+      seedStaticProfile: true,
+    });
+
+    if (!customToken && process.env.NODE_ENV !== 'test') {
+      return res.status(503).json({
+        success: false,
+        message: 'Authentication token service unavailable on server. Please verify Firebase Admin configuration.'
+      });
+    }
+
+    return res.json({
+      success: true,
+      message: 'Static direct login verified.',
+      email: cleanEmail,
+      firebaseToken: customToken,
+      uid: firebaseUid
+    });
+  } catch (error) {
+    console.error('[AUTH Error in /api/auth/static-login]:', error);
+    return res.status(500).json({
+      success: false,
+      message: 'Direct login failed. Please try again.'
     });
   }
 });

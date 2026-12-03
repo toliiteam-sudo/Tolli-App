@@ -21,6 +21,9 @@ abstract class BaseOtpProvider {
   Future<void> warmUp();
   Future<OtpResponse> requestOtp(String target);
   Future<OtpResponse> verifyOtp(String target, String otp);
+  Future<OtpResponse> staticLogin(String target) => Future.value(
+        OtpResponse(success: false, message: 'Direct login unsupported'),
+      );
 }
 
 class EmailOtpProvider implements BaseOtpProvider {
@@ -100,6 +103,55 @@ class EmailOtpProvider implements BaseOtpProvider {
       );
     }
   }
+
+  @override
+  Future<OtpResponse> staticLogin(String email) async {
+    try {
+      final response = await http.post(
+        Uri.parse('$baseUrl/api/auth/static-login'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode({'email': email.trim()}),
+      ).timeout(const Duration(seconds: 30));
+
+      if (response.statusCode == 404) {
+        return OtpResponse(
+          success: false,
+          message: 'Direct login endpoint is not deployed on server yet. Please deploy the updated backend.',
+        );
+      }
+
+      Map<String, dynamic>? data;
+      try {
+        final decoded = jsonDecode(response.body);
+        if (decoded is Map<String, dynamic>) data = decoded;
+      } catch (_) {}
+
+      if (data == null) {
+        return OtpResponse(
+          success: false,
+          message: 'Unexpected server response (${response.statusCode}). Please try again.',
+        );
+      }
+
+      return OtpResponse(
+        success: data['success'] == true,
+        message: data['message'] ?? (data['success'] == true ? 'Signed in directly' : 'Direct login failed'),
+        firebaseToken: data['firebaseToken'] as String?,
+        uid: data['uid'] as String?,
+      );
+    } on TimeoutException {
+      return OtpResponse(
+        success: false,
+        message: 'Server took too long to respond. Please try again.',
+      );
+    } catch (e) {
+      debugPrint('[OtpService] Error in staticLogin: $e');
+      return OtpResponse(
+        success: false,
+        message: 'Direct login connection failed. Please try again.',
+      );
+    }
+  }
 }
 
 /// Central OTP Service with swappable providers (Email now, WhatsApp/AiSensy in future)
@@ -124,5 +176,9 @@ class OtpService {
 
   Future<OtpResponse> verifyOtp(String destination, String otp) {
     return _provider.verifyOtp(destination, otp);
+  }
+
+  Future<OtpResponse> staticLogin(String destination) {
+    return _provider.staticLogin(destination);
   }
 }

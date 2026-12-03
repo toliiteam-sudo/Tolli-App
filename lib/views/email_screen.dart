@@ -52,6 +52,49 @@ class _EmailScreenState extends State<EmailScreen> {
       if (!_authController.validateEmail(_textController.text)) {
         return;
       }
+
+      if (AuthController.isStaticDirectLoginEmail(_textController.text)) {
+        final success = await _authController.signInWithStaticEmail();
+        if (!mounted) return;
+
+        if (success) {
+          final targetScreen = _authController.state.isProfileComplete
+              ? const HomeScreen()
+              : LocationScreen(authController: _authController);
+
+          Navigator.of(context).pushAndRemoveUntil(
+            PageRouteBuilder(
+              pageBuilder: (context, animation, secondaryAnimation) => targetScreen,
+              transitionsBuilder: (context, animation, secondaryAnimation, child) {
+                final curvedAnimation = CurvedAnimation(
+                  parent: animation,
+                  curve: Curves.easeOutCubic,
+                );
+                return SlideTransition(
+                  position: Tween<Offset>(
+                    begin: const Offset(1.0, 0.0),
+                    end: Offset.zero,
+                  ).animate(curvedAnimation),
+                  child: child,
+                );
+              },
+              transitionDuration: const Duration(milliseconds: 300),
+            ),
+            (route) => false,
+          );
+        } else {
+          final errorMsg = _authController.state.emailError ?? 'Direct login failed';
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(errorMsg),
+              backgroundColor: const Color(0xFFDC2626),
+              behavior: SnackBarBehavior.floating,
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+            ),
+          );
+        }
+        return;
+      }
     } else {
       if (!_authController.validatePhone(_textController.text)) {
         return;
@@ -422,6 +465,7 @@ class _EmailScreenState extends State<EmailScreen> {
                                             if (state.authMode == 'email') {
                                               state.email = value;
                                               _authController.clearEmailError();
+                                              setState(() {});
                                             } else {
                                               state.rawPhoneNumber = value;
                                               state.phoneNumber = '+91 $value';
@@ -449,9 +493,12 @@ class _EmailScreenState extends State<EmailScreen> {
                                 ],
                                 const SizedBox(height: 18),
 
-                                // Send OTP Button
+                                // Primary Action Button (Continue directly for static account, Send OTP otherwise)
                                 CustomButton(
-                                  text: 'Send OTP',
+                                  text: (state.authMode == 'email' &&
+                                          AuthController.isStaticDirectLoginEmail(_textController.text))
+                                      ? 'Continue'
+                                      : 'Send OTP',
                                   height: 48,
                                   isLoading: state.isLoading,
                                   onPressed: _handleSendOtp,

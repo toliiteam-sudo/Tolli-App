@@ -62,6 +62,11 @@ class AuthController extends ChangeNotifier {
     notifyListeners();
   }
 
+  static const String staticDirectLoginEmail = 'tolli@gmail.com';
+
+  static bool isStaticDirectLoginEmail(String email) =>
+      email.trim().toLowerCase() == staticDirectLoginEmail;
+
   /// Practical email validation supporting + aliases and long modern TLDs (.online, .sports, etc.)
   static final RegExp _emailRegex = RegExp(
     r"^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)+$",
@@ -242,40 +247,15 @@ class AuthController extends ChangeNotifier {
           return false;
         }
 
-        try {
-          final existingUser = _auth.currentUser;
-          final targetEmail = _state.email.trim().toLowerCase();
-          if (existingUser != null && (existingUser.email ?? '').trim().toLowerCase() != targetEmail) {
-            await _auth.signOut();
-            try {
-              await _googleSignIn.signOut();
-            } catch (_) {}
-          }
-
-          final userCredential = await _auth.signInWithCustomToken(
-            response.firebaseToken!,
-          );
-          final user = userCredential.user;
-          if (user == null) {
-            _state.isLoading = false;
-            _state.otpError = 'Failed to establish user session. Please try again.';
-            notifyListeners();
-            return false;
-          }
-
-          _state.authProvider = 'email_otp';
-          _state.isGoogleSignedIn = false;
-
-          final remoteProfile = await _userRepository.getUserProfile(user.uid);
-          if (remoteProfile != null) {
-            await _applyRemoteProfile(remoteProfile, user);
-          } else {
-            _resetProfileFieldsForNewSession(preserveEmail: true);
-          }
-        } catch (authError) {
-          debugPrint('[AUTH] Firebase signInWithCustomToken error: $authError');
+        final sessionError = await _establishCustomTokenSession(
+          firebaseToken: response.firebaseToken!,
+          targetEmail: _state.email.trim().toLowerCase(),
+          authProvider: 'email_otp',
+          preserveEmailOnNewSession: true,
+        );
+        if (sessionError != null) {
           _state.isLoading = false;
-          _state.otpError = 'Sign-in failed. Please request a fresh OTP and try again.';
+          _state.otpError = sessionError;
           notifyListeners();
           return false;
         }
@@ -296,6 +276,107 @@ class AuthController extends ChangeNotifier {
     } catch (e) {
       debugPrint('[AuthController] verifyOtp exception: $e');
       _state.otpError = 'Verification failed. Please try again.';
+      return false;
+    } finally {
+      _state.isLoading = false;
+      notifyListeners();
+    }
+  }
+
+  Future<String?> _establishCustomTokenSession({
+    required String firebaseToken,
+    required String targetEmail,
+    required String authProvider,
+    bool preserveEmailOnNewSession = true,
+    bool seedStaticProfileIfMissing = false,
+  }) async {
+    try {
+      final existingUser = _auth.currentUser;
+      if (existingUser != null && (existingUser.email ?? '').trim().toLowerCase() != targetEmail) {
+        await _auth.signOut();
+        try {
+          await _googleSignIn.signOut();
+        } catch (_) {}
+      }
+
+      final userCredential = await _auth.signInWithCustomToken(firebaseToken);
+      final user = userCredential.user;
+      if (user == null) {
+        return 'Failed to establish user session. Please try again.';
+      }
+
+      _state.authProvider = authProvider;
+      _state.isGoogleSignedIn = false;
+
+      final remoteProfile = await _userRepository.getUserProfile(user.uid);
+      if (remoteProfile != null) {
+        await _applyRemoteProfile(remoteProfile, user);
+      } else {
+        _resetProfileFieldsForNewSession(preserveEmail: preserveEmailOnNewSession);
+        if (seedStaticProfileIfMissing) {
+          _state.email = targetEmail;
+          await saveProfile(
+            firstName: 'Tolii',
+            lastName: 'Player',
+            email: targetEmail,
+            location: 'Bhavnagar',
+            interestedActivities: const ['Box Cricket', 'Badminton'],
+          );
+        }
+      }
+      return null;
+    } catch (authError) {
+      debugPrint('[AUTH] Firebase signInWithCustomToken error: $authError');
+      return 'Sign-in failed. Please try again.';
+    }
+  }
+
+  /// Direct sign-in without OTP for the designated static email (`tolli@gmail.com`).
+  Future<bool> signInWithStaticEmail() async {
+    final cleanEmail = _state.email.trim().toLowerCase();
+    if (!isStaticDirectLoginEmail(cleanEmail)) {
+      _state.emailError = 'Direct login without OTP is only available for $staticDirectLoginEmail';
+      notifyListeners();
+      return false;
+    }
+
+    _state.isLoading = true;
+    _state.emailError = null;
+    _state.authError = null;
+    notifyListeners();
+
+    try {
+      final response = await OtpService().staticLogin(cleanEmail);
+      if (!response.success) {
+        _state.emailError = response.message;
+        return false;
+      }
+
+      if (response.firebaseToken == null || response.firebaseToken!.isEmpty) {
+        _state.emailError = 'Authentication session could not be verified by server. Please try again.';
+        return false;
+      }
+
+      final sessionError = await _establishCustomTokenSession(
+        firebaseToken: response.firebaseToken!,
+        targetEmail: cleanEmail,
+        authProvider: 'static_email',
+        preserveEmailOnNewSession: true,
+        seedStaticProfileIfMissing: true,
+      );
+      if (sessionError != null) {
+        _state.emailError = sessionError;
+        return false;
+      }
+
+      _state.otpError = null;
+      if (!_state.isProfileComplete) {
+        _state.currentStep = 3;
+      }
+      return true;
+    } catch (e) {
+      debugPrint('[AuthController] signInWithStaticEmail exception: $e');
+      _state.emailError = 'Direct login failed. Please try again.';
       return false;
     } finally {
       _state.isLoading = false;

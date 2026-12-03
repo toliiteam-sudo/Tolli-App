@@ -703,6 +703,26 @@ async function runBackendTests() {
       '40. payment.failed webhook safely releases held slot for subsequent bookings'
     );
 
+    // Test 41: Static direct login succeeds for tolli@gmail.com without OTP
+    const staticLoginOk = await makeRequest('POST', '/api/auth/static-login', {
+      email: '  Tolli@Gmail.com  ',
+    });
+    assert(
+      staticLoginOk.statusCode === 200 &&
+        staticLoginOk.body.success === true &&
+        staticLoginOk.body.email === 'tolli@gmail.com',
+      '41. Static direct login allows tolli@gmail.com without OTP'
+    );
+
+    // Test 42: Static direct login rejects non-static emails with 403
+    const staticLoginDenied = await makeRequest('POST', '/api/auth/static-login', {
+      email: 'random@gmail.com',
+    });
+    assert(
+      staticLoginDenied.statusCode === 403 && staticLoginDenied.body.success === false,
+      '42. Static direct login rejects unauthorized email addresses with 403'
+    );
+
   } catch (err) {
     console.error('❌ Error executing integration test suite:', err);
     failed++;

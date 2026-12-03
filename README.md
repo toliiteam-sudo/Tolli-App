@@ -1,7 +1,7 @@
 # TOLII — Master Architecture, Engineering Rules & Maintainer Guide
 
-> **Repository:** `tolii` (Branch: `dev`)  
-> **Last Updated:** December 2, 2026  
+> **Repository:** `tolii` (Base Branch: `dev`)  
+> **Last Updated:** December 3, 2026  
 > **Stack:** Flutter (Android / iOS), Node.js Express Backend (Render), Cloud Firestore, Firebase Auth, Firebase Storage, Razorpay (Test Mode)  
 
 This is the **single maintained project & rules document** for the TOLII repository. All redundant `.md` docs and old root report `.txt` files have been consolidated here to keep the Git repository clean and strictly limited to working source code, configuration, tests, and this maintainer guide.
@@ -11,6 +11,7 @@ This is the **single maintained project & rules document** for the TOLII reposit
 ## 1. Engineering, Security & Repository Rules
 
 ### Code & Git Hygiene
+- **Daily Branch Rule (Mandatory):** Every new day, create a new dated branch from the latest `origin/dev` (e.g. `fix/<topic>-YYYY-MM-DD`) and push all work for that day to the dated branch. **Never push directly to `dev`** — only the repository owner merges dated branches into `dev`.
 - **Keep Git clean:** Never commit `.env`, `server/serviceAccountKey.json`, `*.csv` (`rzp-key.csv`), `*.lnk`, build artifacts, or temporary `.txt`/duplicate `.md` reports. Maintain **this `README.md` only** at the repo root (`ios/Runner/Assets.xcassets/LaunchImage.imageset/README.md` stays untouched for Xcode asset catalogs).
 - **Zero fake auth or simulated payments:** Never fall back to simulated OTP success or simulated Razorpay payment success. Razorpay must remain in **Test Mode** (`rzp_test_...`) until explicit production approval.
 - **UI & performance discipline:**
@@ -105,6 +106,7 @@ Production host: `https://tolli-app.onrender.com`
 | `GET /api/test-transports` | Email transport diagnostics |
 | `POST /api/request-otp` | Validates email, enforces 60s cooldown, stores HMAC-SHA256 OTP in `otp_sessions`, sends email |
 | `POST /api/verify-otp` | Verifies OTP (5-min TTL, max 5 attempts), creates/fetches Firebase user, mints Custom Token |
+| `POST /api/auth/static-login` | Passwordless/OTP-less direct Firebase Custom Token login strictly for `tolli@gmail.com` |
 | `GET /api/bookings/availability` | Authoritative court/date slot availability (`BOOKED`, `HELD`, `PAST`, `HOLIDAY`, `BLOCKED`) |
 | `POST /api/bookings/prepare-payment` | Validates timezone/operating hours/coupon, acquires `slot_locks` transaction, creates Razorpay Order |
 | `POST /api/bookings/release-hold` | Releases unpaid temporary slot lock/hold cleanly |
@@ -153,7 +155,18 @@ dart tools/benchmark_otp.dart
 
 ## 6. Developer Work Log
 
-### December 2, 2026 (`dev` branch, local changes before push)
+### December 3, 2026 (`fix/ui-calendar-static-login-2026-12-03`)
+- **Navigation Bar & Homepage Redirects:**
+  - Enlarged the 3rd navigation bar `+` icon/button (`CustomBottomNavBar`: `50x50` container, `32px` icon; aligned stadium icon to `24px`).
+  - Redirected Home `Popular near you` (`See all`, venue cards, and banner) to the Venues tab (`_onTabTapped(3)` -> `VenuesLandingScreen`) and prevented narrow-screen header `Row` overflow.
+- **Calendar & Activity Date/Time Guards:**
+  - Restricted `DatePickerBottomSheet` so users cannot navigate back to past months or select dates before `minDate`/today, clamped past `initialDate`, and wrapped layout in `SingleChildScrollView`.
+  - Guarded `CreateActivityScreen` against past start times, initialized future default time if today's `6:30 PM` already passed, replaced hardcoded `2025` fallback in `EditActivityScreen`, clamped `ActivitiesController.selectDateByDateTime` to today, and normalized `FiltersBottomSheet` `showDatePicker` dates.
+- **Static Direct Login (`tolli@gmail.com`):**
+  - Added `POST /api/auth/static-login` in `server/index.js` + `AuthController.signInWithStaticEmail()` / `OtpService.staticLogin()` + `EmailScreen` direct `Continue` flow (bypasses OTP and establishes a real Firebase Custom Token session).
+- **Test Coverage:** `flutter analyze` (`0` issues), `flutter test` (`132/132` passing), and `server/test_backend.js` updated to `42` tests (pending Node.js/Render deployment).
+
+### December 2, 2026 (`fix/booking-auth-perf-2026-12-02` -> merged into `dev` via PR #2)
 - **Venue Booking Bug Fixes & Locking:**
   - Fixed disappearing booked red slots (`VenueRepository.streamSlots`: removed 3s `.timeout`, merged Firestore snapshots + `/api/bookings/availability` via `mergeBookingRecords`, added 30s re-evaluation timer & `generateGranularSlots`).
   - Fixed morning/past/in-progress slots showing for today by enforcing venue-local timezone cutoffs (`BookingTimeUtils`, `SelectCourtDateSlotScreen`, and `server/index.js` DST/IANA helpers + `computeAvailabilityForCourtDate`).

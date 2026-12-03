@@ -14,7 +14,6 @@ import '../widgets/toli_footer.dart';
 import '../widgets/toli_header.dart';
 import '../widgets/toli_refresh_indicator.dart';
 import 'activity_detail_screen.dart';
-import 'browse_locations_screen.dart';
 import 'community_screen.dart';
 import 'create_activity_screen.dart';
 import 'nearby_activities_screen.dart';
@@ -183,11 +182,13 @@ class _HomeScreenState extends State<HomeScreen> {
                   ),
 
                   // D. MARKETING / PROMOTIONAL BANNER CAROUSEL (Auto-scrolling peeking ad carousel)
-                  const SliverToBoxAdapter(
+                  SliverToBoxAdapter(
                     child: Padding(
-                      padding: EdgeInsets.only(top: 14, bottom: 26),
+                      padding: const EdgeInsets.only(top: 14, bottom: 26),
                       child: RepaintBoundary(
-                        child: MarketingBannerCarousel(),
+                        child: MarketingBannerCarousel(
+                          onPopularNearYouTap: () => _onTabTapped(3),
+                        ),
                       ),
                     ),
                   ),
@@ -594,21 +595,24 @@ class _HomeScreenState extends State<HomeScreen> {
         Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
-            Text(
-              'Popular near you',
-              style: AppTypography.headline.copyWith(
-                fontWeight: FontWeight.w700,
-                fontSize: 18,
-                color: AppColors.textDark,
+            Expanded(
+              child: Text(
+                'Popular near you',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: AppTypography.headline.copyWith(
+                  fontWeight: FontWeight.w700,
+                  fontSize: 18,
+                  color: AppColors.textDark,
+                ),
               ),
             ),
+            const SizedBox(width: 8),
             InkWell(
               borderRadius: BorderRadius.circular(8),
               onTap: () {
                 HapticFeedback.lightImpact();
-                Navigator.of(context).push(
-                  MaterialPageRoute(builder: (_) => const BrowseLocationsScreen()),
-                );
+                _onTabTapped(3);
               },
               child: Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
@@ -644,79 +648,86 @@ class _HomeScreenState extends State<HomeScreen> {
             separatorBuilder: (context, index) => const SizedBox(width: 14),
             itemBuilder: (context, index) {
               final venue = venues[index];
-              return Container(
-                width: 185,
-                decoration: BoxDecoration(
-                  color: Colors.white,
-                  borderRadius: BorderRadius.circular(18),
-                  border: Border.all(color: AppColors.borderLight, width: 1.0),
-                  boxShadow: const [
-                    BoxShadow(
-                      color: Color(0x04000000),
-                      blurRadius: 8,
-                      offset: Offset(0, 2),
-                    ),
-                  ],
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    ClipRRect(
-                      borderRadius: const BorderRadius.only(
-                        topLeft: Radius.circular(17),
-                        topRight: Radius.circular(17),
+              return InkWell(
+                borderRadius: BorderRadius.circular(18),
+                onTap: () {
+                  HapticFeedback.lightImpact();
+                  _onTabTapped(3);
+                },
+                child: Container(
+                  width: 185,
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(18),
+                    border: Border.all(color: AppColors.borderLight, width: 1.0),
+                    boxShadow: const [
+                      BoxShadow(
+                        color: Color(0x04000000),
+                        blurRadius: 8,
+                        offset: Offset(0, 2),
                       ),
-                      child: Image.asset(
-                        venue['image']!,
-                        height: 110,
-                        width: double.infinity,
-                        cacheWidth: 480,
-                        fit: BoxFit.cover,
-                        alignment: Alignment.topCenter,
-                        errorBuilder: (ctx, err, stack) => Container(
+                    ],
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      ClipRRect(
+                        borderRadius: const BorderRadius.only(
+                          topLeft: Radius.circular(17),
+                          topRight: Radius.circular(17),
+                        ),
+                        child: Image.asset(
+                          venue['image']!,
                           height: 110,
-                          color: const Color(0xFFEEF4FF),
-                          alignment: Alignment.center,
-                          child: const Icon(
-                            Icons.sports_rounded,
-                            size: 40,
-                            color: AppColors.primary,
+                          width: double.infinity,
+                          cacheWidth: 480,
+                          fit: BoxFit.cover,
+                          alignment: Alignment.topCenter,
+                          errorBuilder: (ctx, err, stack) => Container(
+                            height: 110,
+                            color: const Color(0xFFEEF4FF),
+                            alignment: Alignment.center,
+                            child: const Icon(
+                              Icons.sports_rounded,
+                              size: 40,
+                              color: AppColors.primary,
+                            ),
                           ),
                         ),
                       ),
-                    ),
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(12, 10, 12, 8),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text(
-                            venue['title']!,
-                            style: AppTypography.titleMedium.copyWith(
-                              fontSize: 13.5,
-                              fontWeight: FontWeight.w700,
-                              color: AppColors.textDark,
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(12, 10, 12, 8),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              venue['title']!,
+                              style: AppTypography.titleMedium.copyWith(
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.w700,
+                                color: AppColors.textDark,
+                              ),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
                             ),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                          const SizedBox(height: 3),
-                          Text(
-                            venue['subtitle']!,
-                            style: AppTypography.caption.copyWith(
-                              fontSize: 11.5,
-                              color: AppColors.textSecondary,
-                              fontWeight: FontWeight.w500,
+                            const SizedBox(height: 3),
+                            Text(
+                              venue['subtitle']!,
+                              style: AppTypography.caption.copyWith(
+                                fontSize: 11.5,
+                                color: AppColors.textSecondary,
+                                fontWeight: FontWeight.w500,
+                              ),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
                             ),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ],
+                          ],
+                        ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
               );
             },
@@ -1039,7 +1050,12 @@ class _UpcomingActivityCarouselState extends State<UpcomingActivityCarousel> {
 }
 
 class MarketingBannerCarousel extends StatefulWidget {
-  const MarketingBannerCarousel({super.key});
+  final VoidCallback? onPopularNearYouTap;
+
+  const MarketingBannerCarousel({
+    super.key,
+    this.onPopularNearYouTap,
+  });
 
   @override
   State<MarketingBannerCarousel> createState() => _MarketingBannerCarouselState();
@@ -1181,7 +1197,7 @@ class _MarketingBannerCarouselState extends State<MarketingBannerCarousel> {
     final String subtitle = item['subtitle'] as String;
     final String asset = item['asset'] as String;
 
-    return Container(
+    final card = Container(
       width: double.infinity,
       height: 175,
       decoration: BoxDecoration(
@@ -1278,6 +1294,18 @@ class _MarketingBannerCarouselState extends State<MarketingBannerCarousel> {
         ],
       ),
     );
+
+    if (badge == 'POPULAR NEAR YOU' && widget.onPopularNearYouTap != null) {
+      return GestureDetector(
+        onTap: () {
+          HapticFeedback.lightImpact();
+          widget.onPopularNearYouTap!();
+        },
+        child: card,
+      );
+    }
+
+    return card;
   }
 }
 

@@ -3,10 +3,12 @@ import '../constants/app_colors.dart';
 
 class DatePickerBottomSheet extends StatefulWidget {
   final DateTime initialDate;
+  final DateTime? minDate;
 
   const DatePickerBottomSheet({
     super.key,
     required this.initialDate,
+    this.minDate,
   });
 
   @override
@@ -16,6 +18,7 @@ class DatePickerBottomSheet extends StatefulWidget {
 class _DatePickerBottomSheetState extends State<DatePickerBottomSheet> {
   late DateTime _displayedMonth;
   late DateTime _selectedDate;
+  late DateTime _minDate;
 
   final List<String> _weekDays = ['S', 'M', 'T', 'W', 'T', 'F', 'S'];
   final List<String> _months = [
@@ -36,11 +39,27 @@ class _DatePickerBottomSheetState extends State<DatePickerBottomSheet> {
   @override
   void initState() {
     super.initState();
-    _selectedDate = widget.initialDate;
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final rawMin = widget.minDate ?? today;
+    _minDate = DateTime(rawMin.year, rawMin.month, rawMin.day);
+
+    final initial = DateTime(
+      widget.initialDate.year,
+      widget.initialDate.month,
+      widget.initialDate.day,
+    );
+    _selectedDate = initial.isBefore(_minDate) ? _minDate : initial;
     _displayedMonth = DateTime(_selectedDate.year, _selectedDate.month, 1);
   }
 
+  bool get _canGoToPreviousMonth {
+    final minMonth = DateTime(_minDate.year, _minDate.month, 1);
+    return _displayedMonth.isAfter(minMonth);
+  }
+
   void _previousMonth() {
+    if (!_canGoToPreviousMonth) return;
     setState(() {
       _displayedMonth = DateTime(
         _displayedMonth.year,
@@ -115,9 +134,10 @@ class _DatePickerBottomSheetState extends State<DatePickerBottomSheet> {
         left: 20,
         right: 20,
       ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
+      child: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
           // Header Row
           Row(
             children: [
@@ -169,13 +189,15 @@ class _DatePickerBottomSheetState extends State<DatePickerBottomSheet> {
               Row(
                 children: [
                   GestureDetector(
-                    onTap: _previousMonth,
+                    onTap: _canGoToPreviousMonth ? _previousMonth : null,
                     child: Container(
                       padding: const EdgeInsets.all(6),
-                      child: const Icon(
+                      child: Icon(
                         Icons.chevron_left_rounded,
                         size: 22,
-                        color: AppColors.textDark,
+                        color: _canGoToPreviousMonth
+                            ? AppColors.textDark
+                            : const Color(0xFFCBD5E1),
                       ),
                     ),
                   ),
@@ -248,17 +270,19 @@ class _DatePickerBottomSheetState extends State<DatePickerBottomSheet> {
               final cellDate = isCurrentMonth
                   ? DateTime(year, month, dayNumber)
                   : DateTime(2000, 1, 1);
+              final bool isPastDate = isCurrentMonth && cellDate.isBefore(_minDate);
+              final bool isSelectable = isCurrentMonth && !isPastDate;
 
-              final bool isSelected = isCurrentMonth &&
+              final bool isSelected = isSelectable &&
                   cellDate.year == _selectedDate.year &&
                   cellDate.month == _selectedDate.month &&
                   cellDate.day == _selectedDate.day;
 
               // Sample dot indicator for specific event dates (e.g. 26, 28)
-              final bool hasDot = isCurrentMonth && (dayNumber == 26 || dayNumber == 28);
+              final bool hasDot = isSelectable && (dayNumber == 26 || dayNumber == 28);
 
               return GestureDetector(
-                onTap: isCurrentMonth
+                onTap: isSelectable
                     ? () {
                         setState(() {
                           _selectedDate = cellDate;
@@ -284,10 +308,10 @@ class _DatePickerBottomSheetState extends State<DatePickerBottomSheet> {
                             fontSize: 14,
                             fontWeight: isSelected
                                 ? FontWeight.w700
-                                : (isCurrentMonth ? FontWeight.w500 : FontWeight.w400),
+                                : (isSelectable ? FontWeight.w500 : FontWeight.w400),
                             color: isSelected
                                 ? Colors.white
-                                : (isCurrentMonth
+                                : (isSelectable
                                     ? AppColors.textDark
                                     : const Color(0xFFCBD5E1)),
                           ),
@@ -348,7 +372,8 @@ class _DatePickerBottomSheetState extends State<DatePickerBottomSheet> {
               ),
             ),
           ),
-        ],
+          ],
+        ),
       ),
     );
   }
