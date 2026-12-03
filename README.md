@@ -10,10 +10,14 @@ This is the **single maintained project & rules document** for the TOLII reposit
 
 ## 1. Engineering, Security & Repository Rules
 
-### Code & Git Hygiene
-- **Daily Branch Rule (Mandatory):** Every new day, create a new dated branch from the latest `origin/dev` (e.g. `fix/<topic>-YYYY-MM-DD`) and push all work for that day to the dated branch. **Never push directly to `dev`** — only the repository owner merges dated branches into `dev`.
+### Code, Git & Deployment Rules
+- **Daily Branch Rule (Mandatory):** Every new day, create a new dated branch from the latest `origin/dev` (e.g. `fix/<topic>-YYYY-MM-DD`) and push all work for that day to the dated branch.
+- **`dev` & Render Auto-Deploy Rule:**
+  - Normally the repository owner merges dated branches into `dev`. **However, when a change updates `server/index.js` or is required for a live Render deployment**, push/merge the verified changes into `dev` and fast-forward `origin/email-otp-auth` to `origin/dev` (`git push origin origin/dev:email-otp-auth`).
+  - Live Render (`https://tolli-app.onrender.com`) tracks GitHub branch **`email-otp-auth`** (not `dev` directly). After syncing `email-otp-auth`, wait ~60s for Render's auto-build and verify live endpoints (`GET /api/bookings/availability`, `POST /api/auth/static-login`).
 - **Keep Git clean:** Never commit `.env`, `server/serviceAccountKey.json`, `*.csv` (`rzp-key.csv`), `*.lnk`, build artifacts, or temporary `.txt`/duplicate `.md` reports. Maintain **this `README.md` only** at the repo root (`ios/Runner/Assets.xcassets/LaunchImage.imageset/README.md` stays untouched for Xcode asset catalogs).
-- **Zero fake auth or simulated payments:** Never fall back to simulated OTP success or simulated Razorpay payment success. Razorpay must remain in **Test Mode** (`rzp_test_...`) until explicit production approval.
+- **No regressions across features:** When fixing one feature, verify adjacent TOLII flows (My Bookings, Activities, Chat, Profile, Notifications, Navigation) remain intact. Always provide clear step-by-step manual test instructions after every fix.
+- **Zero fake auth or simulated payments:** Never fall back to simulated OTP success or simulated Razorpay payment success. Razorpay must remain in **Test Mode** (`rzp_test_...`) until explicit production approval. For quick OTP-less testing with a real Firebase Auth + Firestore session, use static test account `tolli@gmail.com`.
 - **UI & performance discipline:**
   - Brand tokens: Primary `#063E9E` (`AppColors.primary`), background `#F8FAFC`, borders `#E2E8F0` / `#EFF2F6`, typography `Inter` (`AppTypography`).
   - Use `HapticFeedback.lightImpact()` / `mediumImpact()` on interactive actions and sheets; avoid pixel overflows with `SafeArea` and `BouncingScrollPhysics()`.
@@ -92,7 +96,7 @@ tolii/
 
 ## 4. Backend Architecture & API Reference (`server/index.js`)
 
-Production host: `https://tolli-app.onrender.com`
+Production host: `https://tolli-app.onrender.com` (auto-deploys from GitHub branch **`email-otp-auth`**)
 
 ### Email OTP Dispatch Pipeline
 1. **Tier 1 (Primary):** Brevo HTTP API (`BREVO_API_KEY`, ~350–800 ms, permanent key, Render IP restrictions disabled).
@@ -164,7 +168,10 @@ dart tools/benchmark_otp.dart
   - Guarded `CreateActivityScreen` against past start times, initialized future default time if today's `6:30 PM` already passed, replaced hardcoded `2025` fallback in `EditActivityScreen`, clamped `ActivitiesController.selectDateByDateTime` to today, and normalized `FiltersBottomSheet` `showDatePicker` dates.
 - **Static Direct Login (`tolli@gmail.com`):**
   - Added `POST /api/auth/static-login` in `server/index.js` + `AuthController.signInWithStaticEmail()` / `OtpService.staticLogin()` + `EmailScreen` direct `Continue` flow (bypasses OTP and establishes a real Firebase Custom Token session).
-- **Test Coverage:** `flutter analyze` (`0` issues), `flutter test` (`132/132` passing), and `server/test_backend.js` updated to `42` tests (pending Node.js/Render deployment).
+- **Live Render Deployment & Rulebook:**
+  - Merged into `dev` (`1939271`), fast-forwarded `origin/email-otp-auth` to `origin/dev`, and verified live Render `200 OK` on `/api/auth/static-login` (`tolli@gmail.com`) and `/api/bookings/availability` (plus `403` rejection for non-static emails).
+  - Documented Daily Branch + `email-otp-auth` Render deployment + QA test-steps rules in `README.md`.
+- **Test Coverage:** `flutter analyze` (`0` issues), `flutter test` (`132/132` passing), and `server/test_backend.js` updated to `42` tests (pending Node.js/CI execution).
 
 ### December 2, 2026 (`fix/booking-auth-perf-2026-12-02` -> merged into `dev` via PR #2)
 - **Venue Booking Bug Fixes & Locking:**
