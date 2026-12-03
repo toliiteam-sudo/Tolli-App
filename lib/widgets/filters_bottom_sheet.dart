@@ -172,11 +172,13 @@ class _FiltersBottomSheetState extends State<FiltersBottomSheet> {
                       hasCalendarIcon: true,
                       onSelect: (val) async {
                         if (val == 'Choose Date') {
+                          final now = DateTime.now();
+                          final today = DateTime(now.year, now.month, now.day);
                           final picked = await showDatePicker(
                             context: context,
-                            initialDate: DateTime.now(),
-                            firstDate: DateTime.now(),
-                            lastDate: DateTime.now().add(const Duration(days: 90)),
+                            initialDate: today,
+                            firstDate: today,
+                            lastDate: today.add(const Duration(days: 90)),
                           );
                           if (picked != null) {
                             setState(() => _selectedWhen = 'Choose Date');

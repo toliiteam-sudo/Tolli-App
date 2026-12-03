@@ -7,6 +7,7 @@ import 'package:tolii/controllers/activities_controller.dart';
 import 'package:tolii/views/home_screen.dart';
 import 'package:tolii/views/nearby_activities_screen.dart';
 import 'package:tolii/widgets/custom_bottom_nav_bar.dart';
+import 'package:tolii/widgets/date_picker_bottom_sheet.dart';
 import 'package:tolii/widgets/filters_bottom_sheet.dart';
 
 void main() {
@@ -172,5 +173,104 @@ void main() {
 
     controller.toggleFilter('distance');
     expect(controller.filters.firstWhere((f) => f.id == 'distance').isSelected, isTrue);
+
+    // Past date is clamped to today instead of injecting past dates into strip
+    final pastDate = DateTime.now().subtract(const Duration(days: 5));
+    controller.selectDateByDateTime(pastDate);
+    expect(controller.selectedDateIndex, 0);
+  });
+
+  testWidgets('CustomBottomNavBar renders larger 3rd "+" icon (>=30px)',
+      (WidgetTester tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          bottomNavigationBar: CustomBottomNavBar(
+            currentIndex: 0,
+            onTap: (_) {},
+          ),
+        ),
+      ),
+    );
+
+    final addIcon = tester.widget<Icon>(find.byIcon(Icons.add_rounded));
+    expect(addIcon.size, greaterThanOrEqualTo(30));
+  });
+
+  testWidgets('HomeScreen Popular Near You redirects to Venues tab',
+      (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(480, 960);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    await tester.pumpWidget(const MaterialApp(home: HomeScreen()));
+    await tester.pump(const Duration(milliseconds: 500));
+
+    final popularCard = find.text('Ahmedabad Academy');
+    await tester.dragUntilVisible(
+      popularCard,
+      find.byType(CustomScrollView).first,
+      const Offset(0, -300),
+    );
+    await tester.pump(const Duration(milliseconds: 200));
+    await tester.tap(popularCard);
+    await tester.pump(const Duration(milliseconds: 500));
+
+    expect(find.text('Venues'), findsOneWidget);
+    expect(find.text('Book courts & turf slots'), findsOneWidget);
+  });
+
+  testWidgets('DatePickerBottomSheet blocks navigating to past months and past dates',
+      (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(412, 915);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final minDate = DateTime(2026, 12, 10);
+    Map<String, dynamic>? pickedResult;
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => ElevatedButton(
+              onPressed: () async {
+                pickedResult = await showModalBottomSheet<Map<String, dynamic>>(
+                  context: context,
+                  isScrollControlled: true,
+                  builder: (_) => DatePickerBottomSheet(
+                    initialDate: DateTime(2026, 11, 5), // past date clamps to minDate
+                    minDate: minDate,
+                  ),
+                );
+              },
+              child: const Text('Open Picker'),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    await tester.tap(find.text('Open Picker'));
+    await tester.pumpAndSettle();
+
+    // Clamped to December 2026 (cannot show November 2026)
+    expect(find.text('December 2026'), findsOneWidget);
+
+    // Tapping previous-month chevron does not move back to November 2026
+    await tester.tap(find.byIcon(Icons.chevron_left_rounded));
+    await tester.pump();
+    expect(find.text('December 2026'), findsOneWidget);
+
+    // Tapping a past day in December (e.g. 5) keeps selection on 10
+    await tester.tap(find.text('5').first);
+    await tester.pump();
+    await tester.ensureVisible(find.text('Confirm'));
+    await tester.tap(find.text('Confirm'));
+    await tester.pumpAndSettle();
+
+    expect(pickedResult?['date'], DateTime(2026, 12, 10));
   });
 }

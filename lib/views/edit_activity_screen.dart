@@ -63,7 +63,7 @@ class _EditActivityScreenState extends State<EditActivityScreen> {
     _sportCategory = activity.sportCategory;
 
     _venueName = activity.venueName ?? 'Bhavnagar';
-    _selectedDate = activity.date ?? DateTime(2025, 8, 24);
+    _selectedDate = activity.date ?? DateTime.now();
 
     final parts = activity.subtitle.split(' · ');
     _dateFormatted = parts.isNotEmpty ? parts[0] : 'Saturday, 24 Aug';

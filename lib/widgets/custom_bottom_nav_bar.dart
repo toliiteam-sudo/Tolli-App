@@ -72,11 +72,11 @@ class CustomBottomNavBar extends StatelessWidget {
                   behavior: HitTestBehavior.opaque,
                   child: Center(
                     child: Container(
-                      width: 44,
-                      height: 44,
+                      width: 50,
+                      height: 50,
                       decoration: BoxDecoration(
                         color: AppColors.primary,
-                        borderRadius: BorderRadius.circular(14),
+                        borderRadius: BorderRadius.circular(16),
                         boxShadow: const [
                           BoxShadow(
                             color: Color(0x35063E9E),
@@ -89,7 +89,7 @@ class CustomBottomNavBar extends StatelessWidget {
                       child: const Icon(
                         Icons.add_rounded,
                         color: Colors.white,
-                        size: 26,
+                        size: 32,
                       ),
                     ),
                   ),
@@ -154,7 +154,7 @@ class CustomBottomNavBar extends StatelessWidget {
             child: iconData != null
                 ? Icon(
                     iconData,
-                    size: 22,
+                    size: 24,
                     color: color,
                   )
                 : Image.asset(

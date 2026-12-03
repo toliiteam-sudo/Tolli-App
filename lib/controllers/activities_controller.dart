@@ -207,23 +207,31 @@ class ActivitiesController extends ChangeNotifier {
   }
 
   void selectDateByDateTime(DateTime targetDate) {
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final normalizedTarget = DateTime(targetDate.year, targetDate.month, targetDate.day);
+    final clampedTarget = normalizedTarget.isBefore(today) ? today : normalizedTarget;
+
     final index = _dates.indexWhere((d) =>
-        d.date.year == targetDate.year &&
-        d.date.month == targetDate.month &&
-        d.date.day == targetDate.day);
+        d.date.year == clampedTarget.year &&
+        d.date.month == clampedTarget.month &&
+        d.date.day == clampedTarget.day);
     if (index != -1) {
       selectDate(index);
     } else {
-      final dayName = _getShortDayName(targetDate.weekday);
+      final dayName = _getShortDayName(clampedTarget.weekday);
       final newItem = DateItemModel(
         dayName: dayName,
-        dayNumber: '${targetDate.day}',
-        date: targetDate,
+        dayNumber: '${clampedTarget.day}',
+        date: clampedTarget,
         isSelected: true,
       );
       _dates.add(newItem);
       _dates.sort((a, b) => a.date.compareTo(b.date));
-      final newIndex = _dates.indexWhere((d) => d.date == targetDate);
+      final newIndex = _dates.indexWhere((d) =>
+          d.date.year == clampedTarget.year &&
+          d.date.month == clampedTarget.month &&
+          d.date.day == clampedTarget.day);
       selectDate(newIndex != -1 ? newIndex : 0);
     }
   }
