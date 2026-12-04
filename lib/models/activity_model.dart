@@ -74,6 +74,9 @@ class ActivityModel {
   final String equipment;
   final int durationMinutes;
   final String status; // 'scheduled', 'live', 'completed', 'cancelled'
+  final List<String> coHostIds;
+  final bool allowWaitlist;
+  final bool isPrivate;
 
   const ActivityModel({
     required this.id,
@@ -104,6 +107,9 @@ class ActivityModel {
     this.equipment = 'None',
     this.durationMinutes = 60,
     this.status = 'scheduled',
+    this.coHostIds = const [],
+    this.allowWaitlist = false,
+    this.isPrivate = false,
   });
 
   DateTime? get endTimestamp =>
@@ -284,6 +290,11 @@ class ActivityModel {
       equipment: data['equipment'] as String? ?? 'None',
       durationMinutes: durationMinutes,
       status: data['status'] as String? ?? 'scheduled',
+      coHostIds: data['coHostIds'] is List
+          ? (data['coHostIds'] as List).map((e) => e.toString()).toList()
+          : const [],
+      allowWaitlist: data['allowWaitlist'] as bool? ?? false,
+      isPrivate: data['isPrivate'] as bool? ?? false,
     );
   }
 
@@ -313,6 +324,9 @@ class ActivityModel {
       'equipment': equipment,
       'durationMinutes': durationMinutes,
       'status': status,
+      'coHostIds': coHostIds,
+      'allowWaitlist': allowWaitlist,
+      'isPrivate': isPrivate,
       'createdAt': FieldValue.serverTimestamp(),
       'updatedAt': FieldValue.serverTimestamp(),
     };
@@ -358,6 +372,9 @@ class ActivityModel {
     String? equipment,
     int? durationMinutes,
     String? status,
+    List<String>? coHostIds,
+    bool? allowWaitlist,
+    bool? isPrivate,
   }) {
     return ActivityModel(
       id: id ?? this.id,
@@ -388,6 +405,9 @@ class ActivityModel {
       equipment: equipment ?? this.equipment,
       durationMinutes: durationMinutes ?? this.durationMinutes,
       status: status ?? this.status,
+      coHostIds: coHostIds ?? this.coHostIds,
+      allowWaitlist: allowWaitlist ?? this.allowWaitlist,
+      isPrivate: isPrivate ?? this.isPrivate,
     );
   }
 }

@@ -1,7 +1,7 @@
 # TOLII — Master Architecture, Engineering Rules & Maintainer Guide
 
 > **Repository:** `tolii` (Base Branch: `dev`)  
-> **Last Updated:** December 3, 2026  
+> **Last Updated:** December 4, 2026  
 > **Stack:** Flutter (Android / iOS), Node.js Express Backend (Render), Cloud Firestore, Firebase Auth, Firebase Storage, Razorpay (Test Mode)  
 
 This is the **single maintained project & rules document** for the TOLII repository. All redundant `.md` docs and old root report `.txt` files have been consolidated here to keep the Git repository clean and strictly limited to working source code, configuration, tests, and this maintainer guide.
@@ -11,7 +11,11 @@ This is the **single maintained project & rules document** for the TOLII reposit
 ## 1. Engineering, Security & Repository Rules
 
 ### Code & Git Hygiene
-- **Daily Branch Rule (Mandatory):** Every new day, create a new dated branch from the latest `origin/dev` (e.g. `fix/<topic>-YYYY-MM-DD`) and push all work for that day to the dated branch. **Never push directly to `dev`** — only the repository owner merges dated branches into `dev`.
+- **Daily Branch Rule (Mandatory):** Every new day, create a new dated branch from the latest `origin/dev` (e.g. `fix/<topic>-YYYY-MM-DD`) and push all work for that day to the dated branch. Only merge to `dev` when ready to deploy to Render.
+- **Developer Account Status (Current):** Owner does **not** yet have a Google Play Developer or Apple Developer account:
+  - Android App Links (`https://tolli-app.onrender.com/activity/<id>`) work on debug/sideloaded APKs using the debug keystore SHA-256 (`3E:B1:1C:44:F4:F6:B6:D1:3E:33:18:40:2E:99:08:59:2F:7B:36:22:15:B1:DF:EF:25:00:39:BD:A0:B9:B7:54`) baked into `DEFAULT_ANDROID_DEBUG_SHA256`. Add release SHA-256 via `ANDROID_CERT_SHA256_LIST` when publishing.
+  - Web fallback store buttons (`PLAY_STORE_URL` / `APP_STORE_URL`) remain hidden unless configured on Render.
+  - iOS Universal Links configuration is ready in git, but physical iOS signing/testing requires an Apple Developer Team ID (`APPLE_TEAM_ID`).
 - **Keep Git clean:** Never commit `.env`, `server/serviceAccountKey.json`, `*.csv` (`rzp-key.csv`), `*.lnk`, build artifacts, or temporary `.txt`/duplicate `.md` reports. Maintain **this `README.md` only** at the repo root (`ios/Runner/Assets.xcassets/LaunchImage.imageset/README.md` stays untouched for Xcode asset catalogs).
 - **Zero fake auth or simulated payments:** Never fall back to simulated OTP success or simulated Razorpay payment success. Razorpay must remain in **Test Mode** (`rzp_test_...`) until explicit production approval.
 - **UI & performance discipline:**
@@ -51,7 +55,9 @@ Deploy rules with: `firebase deploy --only firestore:rules`
 |---|---|---|---|---|---|
 | `users/{uid}` (+ `joined_communities`) | Authenticated | Owner (`uid == auth.uid`) | Owner (`uid` immutable) | Owner (`isOwner(uid)`) | Stores profile, location, interests, `authProvider`, `isProfileComplete`, timestamps |
 | `usernames/{username}` | Authenticated | Authenticated (`data.uid == auth.uid`) | `false` | Owner (`resource.data.uid == auth.uid`) | Global handle uniqueness lock |
-| `activities/{activityId}` | Authenticated | Authenticated (`hostId == auth.uid`) | Host (`hostId` immutable) or participant membership diff (`participantIds`, `joinedPlayers`, `updatedAt`) | Host only | Subcollections: `participants/{uid}`, `requests/{uid}` (host or self) |
+| `activities/{activityId}` | Authenticated | Authenticated (`hostId == auth.uid`) | Host (`hostId` immutable); membership & capacity run via backend Admin transactions | Host only | Subcollections: `participants/{uid}` (host initial create; backend update/delete), `waitlist/{uid}` (server-only write), `requests/{uid}` (host or self) |
+| `user_schedule_locks/{uid}` | `false` | `false` | `false` | `false` | Server-only per-user active activity schedule intervals for overlap checks |
+| `activity_share_metrics/{activityId}` | `false` | `false` | `false` | `false` | Server-only share funnel metrics & unique visitor hash deduplication |
 | `community/{communityId}` | Authenticated | `members`: Owner; `messages`: Sender (`senderId == auth.uid`) | `messages`: Sender only (`senderId` immutable) | `members`: Owner; `messages`: Sender | Group chat + Firebase Storage image URLs |
 | `conversations/{conversationId}` (+ `messages`) | Participants only | Participant (`auth.uid in participantIds`) | Existing/target participant | `messages`: Sender only | Activity group & direct chats |
 | `notifications/{notificationId}` | Recipient (`recipientId == auth.uid`) | Sender (`senderId == auth.uid`) | Recipient | Recipient | In-app join request & status notifications |
@@ -102,6 +108,15 @@ Production host: `https://tolli-app.onrender.com`
 ### HTTP Endpoints
 | Endpoint | Purpose |
 |---|---|
+| `GET /.well-known/assetlinks.json` | Android App Links Digital Asset Links JSON (`com.tolli.app`) |
+| `GET /.well-known/apple-app-site-association` | iOS Universal Links association JSON (`tolli-app.onrender.com`) |
+| `GET /activity/:activityId` | Mobile-friendly public share fallback page (or `?format=json`) hiding participant PII |
+| `GET /api/activities/:activityId/public` | Safe public activity snapshot with state detection (`NOT_FOUND`, `CANCELLED`, `EXPIRED`, `PRIVATE_RESTRICTED`, `FULL`) |
+| `POST /api/activities/:activityId/share-events` | Share attribution funnel tracking (`link_opened`, `login_completed`, `join_initiated`, `join_succeeded`) |
+| `POST /api/activities/:activityId/join` | Authenticated atomic open join / waitlist join enforcing non-overlapping user schedule |
+| `POST /api/activities/:activityId/request-join` | Authenticated invite-only join request enforcing schedule lock & capacity |
+| `POST /api/activities/:activityId/respond-request` | Host/co-host approve or decline with atomic overlap re-check |
+| `POST /api/activities/:activityId/leave` | Releases seat and frees user's schedule interval lock |
 | `GET /` | Health check & server warmup (`EmailScreen` pre-warms Render on load) |
 | `GET /api/test-transports` | Email transport diagnostics |
 | `POST /api/request-otp` | Validates email, enforces 60s cooldown, stores HMAC-SHA256 OTP in `otp_sessions`, sends email |
@@ -154,6 +169,17 @@ dart tools/benchmark_otp.dart
 ---
 
 ## 6. Developer Work Log
+
+### December 4, 2026 (`fix/notifications-community-groups-2026-12-04`)
+- **Activity Share Links, App/Universal Links & Web Fallback:**
+  - Added canonical Render share links (`https://tolli-app.onrender.com/activity/<docId>`) with WhatsApp, Instagram/native share (`share_plus`), and Copy Link bottom sheet (`ActivityShareSheet`, `ToliShareService`, `DeepLinkService`).
+  - Configured Android App Links (`autoVerify="true"` in `AndroidManifest.xml`, `MainActivity.kt` channels, `/.well-known/assetlinks.json`) and iOS Universal Links (`Runner.entitlements`, `AppDelegate.swift`, `SceneDelegate.swift`, `/.well-known/apple-app-site-association`).
+  - Added mobile-friendly public web fallback (`GET /activity/:activityId`, `GET /api/activities/:activityId/public`) handling deleted/cancelled/completed/expired/private/full states without exposing PII, post-login activity redirect (`HomeScreen`, `ActivityDetailScreen`), and share attribution (`activity_share_metrics`).
+- **Overlapping Activity Join Validation:**
+  - Enforced strict interval overlap blocking (`newStart < existingEnd && existingStart < newEnd`, optional `travelBufferMinutes`) on client (`ActivityScheduleValidator`, `ActivityRepository`) and atomically on backend (`requireAuthenticatedUser`, `withUserScheduleLock`, Firestore `user_schedule_locks/{uid}` transactions).
+  - Handled active confirmed/hosted/co-hosted/pending commitments, excluded cancelled/rejected/withdrawn/completed states, preserved leave/rejoin schedule release, capacity/waitlist (`allowWaitlist`), and conflict `View` snackbar UX.
+- **Notifications, Community Search & Activity Group Chats (Morning Session):**
+  - Removed handled join-request notifications after approve/decline (`NotificationsScreen`), fixed community search filtering (`CommunityScreen`), and auto-created/synced activity group chats.
 
 ### December 3, 2026 (`fix/ui-calendar-static-login-2026-12-03`)
 - **Navigation Bar & Homepage Redirects:**

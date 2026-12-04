@@ -6,7 +6,9 @@ import '../models/activity_model.dart';
 import '../models/activity_request_model.dart';
 import '../models/notification_model.dart';
 import '../repositories/notification_repository.dart';
+import '../services/activity_backend_service.dart';
 import '../services/firestore_service.dart';
+import '../utils/activity_schedule_validator.dart';
 
 class RxStreamCombine {
   static Stream<R> combineTwo<A, B, R>(
@@ -288,6 +290,266 @@ class ActivityRepository {
     );
   }
 
+  /// Fetch a single activity by ID from Firestore
+  Future<ActivityModel?> getActivityById(String activityId, {String? currentUid}) async {
+    if (activityId.isEmpty) return null;
+    try {
+      final doc = await _firestoreService.activitiesCollection.doc(activityId).get();
+      if (!doc.exists) return null;
+      return ActivityModel.fromFirestore(doc, currentUid: currentUid);
+    } catch (e) {
+      debugPrint('Error fetching activity "$activityId": $e');
+      return null;
+    }
+  }
+
+  /// Retrieve active joined/hosted activities and active pending join requests for [uid]
+  Future<({List<ActivityModel> joinedAndHosted, List<ActivityModel> pendingRequests})>
+      getUserActiveScheduleActivities(String uid) async {
+    if (uid.isEmpty) {
+      return (joinedAndHosted: <ActivityModel>[], pendingRequests: <ActivityModel>[]);
+    }
+
+    try {
+      final snapshot = await _firestoreService.activitiesCollection.get();
+      final joinedAndHosted = <ActivityModel>[];
+      final pendingCandidates = <ActivityModel>[];
+
+      for (final doc in snapshot.docs) {
+        final activity = ActivityModel.fromFirestore(doc, currentUid: uid);
+        if (ActivityScheduleValidator.isTerminalStatus(activity.status) || activity.isExpired) {
+          continue;
+        }
+        final isMember = activity.hostId == uid ||
+            activity.coHostIds.contains(uid) ||
+            (activity.participantIds?.contains(uid) ?? false);
+        if (isMember) {
+          joinedAndHosted.add(activity);
+        } else {
+          pendingCandidates.add(activity);
+        }
+      }
+
+      final pendingRequests = <ActivityModel>[];
+      if (pendingCandidates.isNotEmpty) {
+        final checks = await Future.wait(
+          pendingCandidates.map((act) async {
+            try {
+              final reqDoc = await _firestoreService.activitiesCollection
+                  .doc(act.id)
+                  .collection('requests')
+                  .doc(uid)
+                  .get();
+              if (!reqDoc.exists) return null;
+              final reqStatus = (reqDoc.data()?['status'] as String? ?? '').toLowerCase();
+              if (reqStatus == 'pending') return act;
+            } catch (_) {}
+            return null;
+          }),
+        );
+        pendingRequests.addAll(checks.whereType<ActivityModel>());
+      }
+
+      return (joinedAndHosted: joinedAndHosted, pendingRequests: pendingRequests);
+    } catch (e) {
+      debugPrint('Error querying user active schedule activities: $e');
+      return (joinedAndHosted: <ActivityModel>[], pendingRequests: <ActivityModel>[]);
+    }
+  }
+
+  /// Validated direct join or waitlist entry (client pre-check + atomic backend enforcement)
+  Future<ActivityActionResult> joinActivityValidated({
+    required ActivityModel activity,
+    required String uid,
+    required String userName,
+    required String userUsername,
+    String? userPhotoUrl,
+    bool joinWaitlist = false,
+    bool paymentVerified = false,
+    int travelBufferMinutes = ActivityScheduleValidator.defaultTravelBufferMinutes,
+  }) async {
+    if (activity.id.isEmpty || uid.isEmpty) {
+      return const ActivityActionResult(
+        success: false,
+        code: 'INVALID_INPUT',
+        message: 'Invalid activity or user session.',
+      );
+    }
+
+    if (ActivityScheduleValidator.isTerminalStatus(activity.status) || activity.isExpired) {
+      return const ActivityActionResult(
+        success: false,
+        code: 'ACTIVITY_UNAVAILABLE',
+        message: 'This activity is no longer available to join.',
+      );
+    }
+
+    if (activity.hostId == uid || activity.coHostIds.contains(uid)) {
+      return const ActivityActionResult(
+        success: false,
+        code: 'ALREADY_HOST',
+        message: 'Hosts and co-hosts are already part of this activity.',
+      );
+    }
+
+    if (activity.participantIds?.contains(uid) ?? false) {
+      return const ActivityActionResult(
+        success: true,
+        code: 'ALREADY_JOINED',
+        status: 'joined',
+        message: 'You have already joined this activity.',
+      );
+    }
+
+    final schedule = await getUserActiveScheduleActivities(uid);
+    final conflict = ActivityScheduleValidator.findConflictingActivity(
+      targetActivity: activity,
+      userActivities: schedule.joinedAndHosted,
+      pendingRequestActivities: schedule.pendingRequests,
+      countPendingRequests: true,
+      travelBufferMinutes: travelBufferMinutes,
+    );
+    if (conflict != null) {
+      return ActivityActionResult(
+        success: false,
+        code: 'TIME_CONFLICT',
+        message: 'You already have another activity scheduled during this time. Please choose a different activity.',
+        conflictingActivityId: conflict.activityId,
+        conflictingActivityTitle: conflict.title,
+      );
+    }
+
+    final backendResult = await ActivityBackendService().joinActivity(
+      activityId: activity.id,
+      userName: userName,
+      userUsername: userUsername,
+      userPhotoUrl: userPhotoUrl,
+      joinWaitlist: joinWaitlist,
+      paymentVerified: paymentVerified,
+      travelBufferMinutes: travelBufferMinutes,
+    );
+
+    if (backendResult.code != 'ENDPOINT_UNAVAILABLE') {
+      return backendResult;
+    }
+
+    // Fallback when new backend route is not yet deployed: run validated Firestore transaction
+    final ok = await joinActivityDirectly(
+      activityId: activity.id,
+      uid: uid,
+      userName: userName,
+      userUsername: userUsername,
+      userPhotoUrl: userPhotoUrl,
+    );
+    return ActivityActionResult(
+      success: ok,
+      code: ok ? 'JOINED' : 'JOIN_FAILED',
+      status: ok ? 'joined' : null,
+      message: ok ? 'Successfully joined activity.' : 'Could not join this activity. It may be full or unavailable.',
+      allowWaitlist: activity.allowWaitlist,
+    );
+  }
+
+  /// Validated invite-only join request (client pre-check + atomic backend enforcement)
+  Future<ActivityActionResult> requestToJoinValidated({
+    required ActivityModel activity,
+    required String uid,
+    required String userName,
+    required String userUsername,
+    String? userPhotoUrl,
+    int travelBufferMinutes = ActivityScheduleValidator.defaultTravelBufferMinutes,
+  }) async {
+    if (activity.id.isEmpty || uid.isEmpty) {
+      return const ActivityActionResult(
+        success: false,
+        code: 'INVALID_INPUT',
+        message: 'Invalid activity or user session.',
+      );
+    }
+
+    if (ActivityScheduleValidator.isTerminalStatus(activity.status) || activity.isExpired) {
+      return const ActivityActionResult(
+        success: false,
+        code: 'ACTIVITY_UNAVAILABLE',
+        message: 'This activity is no longer accepting join requests.',
+      );
+    }
+
+    if (activity.hostId == uid || activity.coHostIds.contains(uid)) {
+      return const ActivityActionResult(
+        success: false,
+        code: 'ALREADY_HOST',
+        message: 'Hosts and co-hosts are already part of this activity.',
+      );
+    }
+
+    final schedule = await getUserActiveScheduleActivities(uid);
+    final conflict = ActivityScheduleValidator.findConflictingActivity(
+      targetActivity: activity,
+      userActivities: schedule.joinedAndHosted,
+      pendingRequestActivities: schedule.pendingRequests,
+      countPendingRequests: true,
+      travelBufferMinutes: travelBufferMinutes,
+    );
+    if (conflict != null) {
+      return ActivityActionResult(
+        success: false,
+        code: 'TIME_CONFLICT',
+        message: 'You already have another activity scheduled during this time. Please choose a different activity.',
+        conflictingActivityId: conflict.activityId,
+        conflictingActivityTitle: conflict.title,
+      );
+    }
+
+    final backendResult = await ActivityBackendService().requestToJoinActivity(
+      activityId: activity.id,
+      userName: userName,
+      userUsername: userUsername,
+      userPhotoUrl: userPhotoUrl,
+      travelBufferMinutes: travelBufferMinutes,
+    );
+
+    if (backendResult.code != 'ENDPOINT_UNAVAILABLE') {
+      return backendResult;
+    }
+
+    final ok = await requestToJoinActivity(
+      activityId: activity.id,
+      uid: uid,
+      userName: userName,
+      userUsername: userUsername,
+      userPhotoUrl: userPhotoUrl,
+    );
+    return ActivityActionResult(
+      success: ok,
+      code: ok ? 'REQUEST_SENT' : 'REQUEST_FAILED',
+      status: ok ? 'pending' : null,
+      message: ok ? 'Join request sent to host successfully!' : 'Could not send join request right now.',
+    );
+  }
+
+  /// Validated leave/withdraw action synced with backend schedule locks
+  Future<ActivityActionResult> leaveActivityValidated({
+    required String activityId,
+    required String uid,
+    String? targetUid,
+  }) async {
+    final backendResult = await ActivityBackendService().leaveActivity(
+      activityId: activityId,
+      targetUid: targetUid,
+    );
+    if (backendResult.code != 'ENDPOINT_UNAVAILABLE') {
+      return backendResult;
+    }
+    final ok = await removeParticipant(activityId, targetUid ?? uid);
+    return ActivityActionResult(
+      success: ok,
+      code: ok ? 'LEFT' : 'LEAVE_FAILED',
+      status: ok ? 'left' : null,
+      message: ok ? 'Left activity successfully.' : 'Failed to leave activity.',
+    );
+  }
+
   /// Direct join an activity in Firestore with atomic validation
   Future<bool> joinActivityDirectly({
     required String activityId,
@@ -312,7 +574,7 @@ class ActivityRepository {
 
         final data = activityDoc.data() ?? {};
         final status = (data['status'] as String? ?? 'scheduled').toLowerCase();
-        if (status == 'cancelled' || status == 'completed' || status == 'expired') {
+        if (ActivityScheduleValidator.isTerminalStatus(status)) {
           debugPrint('Cannot join: Activity is $status.');
           return false;
         }
@@ -324,14 +586,16 @@ class ActivityRepository {
           return false;
         }
         final dateTs = data['date'] as Timestamp?;
-        if (dateTs != null && dateTs.toDate().add(const Duration(hours: 4)).isBefore(DateTime.now())) {
+        final durationMinutes = (data['durationMinutes'] as num?)?.toInt() ?? 60;
+        if (dateTs != null && dateTs.toDate().add(Duration(minutes: durationMinutes)).isBefore(DateTime.now())) {
           debugPrint('Cannot join: Activity date has passed.');
           return false;
         }
 
         final hostId = data['hostId'] as String? ?? '';
-        if (hostId.isNotEmpty && hostId == uid) {
-          debugPrint('Host cannot join their own activity as participant.');
+        final coHostIds = List<String>.from(data['coHostIds'] ?? []);
+        if ((hostId.isNotEmpty && hostId == uid) || coHostIds.contains(uid)) {
+          debugPrint('Host/co-host cannot join their own activity as duplicate participant.');
           return false;
         }
 
@@ -382,10 +646,11 @@ class ActivityRepository {
     }
   }
 
-  /// Leave an activity in Firestore
+  /// Leave an activity (uses backend schedule lock release with local fallback)
   Future<bool> leaveActivity(String activityId, String uid) async {
     if (activityId.isEmpty || uid.isEmpty) return false;
-    return removeParticipant(activityId, uid);
+    final res = await leaveActivityValidated(activityId: activityId, uid: uid);
+    return res.success;
   }
 
   /// Create a new activity in Firestore
@@ -465,14 +730,15 @@ class ActivityRepository {
 
       final data = activityDoc.data() ?? {};
       final status = (data['status'] as String? ?? 'scheduled').toLowerCase();
-      if (status == 'cancelled' || status == 'completed' || status == 'expired') {
+      if (ActivityScheduleValidator.isTerminalStatus(status)) {
         debugPrint('Cannot request: Activity is $status.');
         return false;
       }
 
       final hostId = data['hostId'] as String? ?? '';
-      if (hostId == uid) {
-        debugPrint('Host cannot request to join their own activity.');
+      final coHostIds = List<String>.from(data['coHostIds'] ?? []);
+      if (hostId == uid || coHostIds.contains(uid)) {
+        debugPrint('Host/co-host cannot request to join their own activity.');
         return false;
       }
 
@@ -547,7 +813,7 @@ class ActivityRepository {
     });
   }
 
-  /// Host accepts or rejects a join request with capacity validation
+  /// Host or co-host accepts or rejects a join request with capacity & overlap validation
   Future<bool> respondToJoinRequest({
     required String activityId,
     required ActivityRequestModel request,
@@ -556,6 +822,37 @@ class ActivityRepository {
     if (activityId.isEmpty || request.uid.isEmpty) return false;
 
     try {
+      final backendResult = await ActivityBackendService().respondToJoinRequest(
+        activityId: activityId,
+        targetUid: request.uid,
+        accept: accept,
+        userName: request.userName,
+        userPhotoUrl: request.userPhotoUrl,
+      );
+      if (backendResult.code != 'ENDPOINT_UNAVAILABLE') {
+        if (backendResult.success) {
+          final activityDoc = await _firestoreService.activitiesCollection.doc(activityId).get();
+          final actTitle = activityDoc.data()?['title'] as String? ?? 'Activity';
+          await NotificationRepository().createNotification(
+            NotificationModel(
+              id: '',
+              recipientId: request.uid,
+              type: accept ? 'request_accepted' : 'request_rejected',
+              title: accept ? 'Request accepted!' : 'Request declined',
+              body: accept
+                  ? 'Your request to join $actTitle was accepted.'
+                  : 'Your request to join $actTitle was declined.',
+              createdAt: DateTime.now(),
+              isRead: false,
+              relatedActivityId: activityId,
+              senderId: FirebaseAuth.instance.currentUser?.uid,
+              requestStatus: accept ? 'APPROVED' : 'DECLINED',
+            ),
+          );
+        }
+        return backendResult.success;
+      }
+
       final reqDocRef = _firestoreService.activitiesCollection
           .doc(activityId)
           .collection('requests')
@@ -687,8 +984,9 @@ class ActivityRepository {
 
         final data = activityDoc.data() ?? {};
         final hostId = data['hostId'] as String? ?? '';
-        if (hostId.isNotEmpty && hostId == playerId) {
-          debugPrint('Host cannot leave their own activity through removeParticipant.');
+        final coHostIds = List<String>.from(data['coHostIds'] ?? []);
+        if ((hostId.isNotEmpty && hostId == playerId) || coHostIds.contains(playerId)) {
+          debugPrint('Host/co-host participation cannot be removed through removeParticipant.');
           return false;
         }
 

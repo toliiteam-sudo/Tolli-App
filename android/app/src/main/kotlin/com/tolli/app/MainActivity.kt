@@ -2,16 +2,91 @@ package com.tolli.app
 
 import android.content.Intent
 import android.net.Uri
+import android.os.Bundle
 import android.provider.Settings
 import io.flutter.embedding.android.FlutterFragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterFragmentActivity() {
     private val CHANNEL = "com.tolii.app/location_settings"
+    private val DEEP_LINK_METHOD_CHANNEL = "com.tolli.app/deep_links"
+    private val DEEP_LINK_EVENT_CHANNEL = "com.tolli.app/deep_links/events"
+
+    private var initialDeepLink: String? = null
+    private var deepLinkEventSink: EventChannel.EventSink? = null
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        initialDeepLink = extractDeepLink(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        val link = extractDeepLink(intent)
+        if (link != null) {
+            if (deepLinkEventSink != null) {
+                deepLinkEventSink?.success(link)
+            } else {
+                initialDeepLink = link
+            }
+        }
+    }
+
+    private fun extractDeepLink(intent: Intent?): String? {
+        if (intent == null) return null
+        if (intent.action == Intent.ACTION_VIEW) {
+            return intent.dataString
+        }
+        return null
+    }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, DEEP_LINK_METHOD_CHANNEL)
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "getInitialLink" -> {
+                        val link = initialDeepLink
+                        initialDeepLink = null
+                        result.success(link)
+                    }
+                    "shareToWhatsApp" -> {
+                        val text = call.argument<String>("text")
+                        if (text.isNullOrEmpty()) {
+                            result.success(false)
+                            return@setMethodCallHandler
+                        }
+                        try {
+                            val waIntent = Intent(Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                setPackage("com.whatsapp")
+                                putExtra(Intent.EXTRA_TEXT, text)
+                            }
+                            startActivity(waIntent)
+                            result.success(true)
+                        } catch (_: Exception) {
+                            result.success(false)
+                        }
+                    }
+                    else -> result.notImplemented()
+                }
+            }
+
+        EventChannel(flutterEngine.dartExecutor.binaryMessenger, DEEP_LINK_EVENT_CHANNEL)
+            .setStreamHandler(object : EventChannel.StreamHandler {
+                override fun onListen(arguments: Any?, events: EventChannel.EventSink?) {
+                    deepLinkEventSink = events
+                }
+
+                override fun onCancel(arguments: Any?) {
+                    deepLinkEventSink = null
+                }
+            })
+
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL).setMethodCallHandler { call, result ->
             when (call.method) {
                 "openLocationSettings" -> {

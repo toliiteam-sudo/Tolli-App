@@ -9,15 +9,24 @@ import '../controllers/activities_controller.dart';
 import '../controllers/auth_controller.dart';
 import '../models/activity_model.dart';
 import '../repositories/activity_repository.dart';
+import '../services/activity_backend_service.dart';
+import '../services/deep_link_service.dart';
+import '../widgets/activity_share_sheet.dart';
 import 'community_chat_screen.dart';
 import 'edit_activity_screen.dart';
+import 'email_screen.dart';
 import 'joined_screen.dart';
 import 'players_screen.dart';
 
 class ActivityDetailScreen extends StatefulWidget {
   final ActivityModel activity;
+  final bool openedFromShareLink;
 
-  const ActivityDetailScreen({super.key, required this.activity});
+  const ActivityDetailScreen({
+    super.key,
+    required this.activity,
+    this.openedFromShareLink = false,
+  });
 
   @override
   State<ActivityDetailScreen> createState() => _ActivityDetailScreenState();
@@ -260,18 +269,7 @@ class _ActivityDetailScreenState extends State<ActivityDetailScreen> {
   }
 
   void _shareActivity() {
-    HapticFeedback.lightImpact();
-    final location = _activity.venueLocation ?? _activity.venueName ?? 'Bhavnagar';
-    Clipboard.setData(ClipboardData(
-      text: 'Join me for ${_activity.title} at $location! Open TOLII to join.',
-    ));
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text('Activity details copied to clipboard! Share with friends.'),
-        behavior: SnackBarBehavior.floating,
-        backgroundColor: Color(0xFF0F172A),
-      ),
-    );
+    ActivityShareSheet.show(context, _activity);
   }
 
   void _openInMaps() {
@@ -1743,6 +1741,57 @@ class _ActivityDetailScreenState extends State<ActivityDetailScreen> {
         }
 
         if (activity.joinedPlayers >= activity.totalPlayers) {
+          if (activity.allowWaitlist) {
+            return GestureDetector(
+              onTap: () async {
+                if (_isActionInProgress) return;
+                if (currentUid.isEmpty) {
+                  DeepLinkService.instance.setPendingActivityId(activity.id, fromAuthRedirect: true);
+                  Navigator.of(context).push(
+                    MaterialPageRoute(builder: (_) => const EmailScreen()),
+                  );
+                  return;
+                }
+                final messenger = ScaffoldMessenger.of(context);
+                setState(() => _isActionInProgress = true);
+                final authState = AuthController.instance.state;
+                final result = await ActivityRepository().joinActivityValidated(
+                  activity: activity,
+                  uid: currentUid,
+                  userName: authState.displayName.isNotEmpty ? authState.displayName : 'User',
+                  userUsername: authState.username.isNotEmpty ? authState.username : 'user',
+                  userPhotoUrl: authState.photoUrl,
+                  joinWaitlist: true,
+                );
+                if (!mounted) return;
+                setState(() => _isActionInProgress = false);
+                messenger.showSnackBar(
+                  SnackBar(
+                    content: Text(result.message),
+                    backgroundColor: result.success ? const Color(0xFF0F172A) : const Color(0xFFDC2626),
+                    behavior: SnackBarBehavior.floating,
+                  ),
+                );
+              },
+              child: Container(
+                height: 52,
+                decoration: BoxDecoration(
+                  color: const Color(0xFFF59E0B),
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                alignment: Alignment.center,
+                child: Text(
+                  'Join Waitlist',
+                  style: AppTypography.buttonText.copyWith(
+                    fontSize: 15.5,
+                    fontWeight: FontWeight.w700,
+                    color: Colors.white,
+                  ),
+                ),
+              ),
+            );
+          }
+
           return Container(
             height: 52,
             decoration: BoxDecoration(
@@ -1767,8 +1816,21 @@ class _ActivityDetailScreenState extends State<ActivityDetailScreen> {
             if (_isActionInProgress) return;
 
             if (currentUid.isEmpty) {
+              DeepLinkService.instance.setPendingActivityId(activity.id, fromAuthRedirect: true);
               ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(content: Text('Please log in to join activities.')),
+                SnackBar(
+                  content: const Text('Please log in to join this activity.'),
+                  behavior: SnackBarBehavior.floating,
+                  action: SnackBarAction(
+                    label: 'Log In',
+                    textColor: Colors.white,
+                    onPressed: () {
+                      Navigator.of(context).push(
+                        MaterialPageRoute(builder: (_) => const EmailScreen()),
+                      );
+                    },
+                  ),
+                ),
               );
               return;
             }
@@ -1780,79 +1842,112 @@ class _ActivityDetailScreenState extends State<ActivityDetailScreen> {
               _isActionInProgress = true;
             });
 
+            if (widget.openedFromShareLink) {
+              unawaited(ActivityBackendService().trackShareEvent(
+                activityId: activity.id,
+                eventType: 'join_initiated',
+              ));
+            }
+
             final authState = AuthController.instance.state;
             final userName = authState.displayName.isNotEmpty ? authState.displayName : 'User';
             final userUsername = authState.username.isNotEmpty ? authState.username : 'user';
             final userPhotoUrl = authState.photoUrl;
 
-            if (activity.isInviteOnly) {
-              final success = await ActivityRepository().requestToJoinActivity(
-                activityId: activity.id,
-                uid: currentUid,
-                userName: userName,
-                userUsername: userUsername,
-                userPhotoUrl: userPhotoUrl,
-              );
-
-              if (mounted) {
-                setState(() {
-                  _isActionInProgress = false;
-                  if (success) {
-                    _membershipStatus = ActivityMembershipStatus.pending;
-                  }
-                });
-                if (success) {
-                  messenger.showSnackBar(
-                    const SnackBar(
-                      content: Text('Join request sent to host successfully!'),
-                      behavior: SnackBarBehavior.floating,
-                      backgroundColor: Color(0xFF0F172A),
-                    ),
+            final ActivityActionResult result = activity.isInviteOnly
+                ? await ActivityRepository().requestToJoinValidated(
+                    activity: activity,
+                    uid: currentUid,
+                    userName: userName,
+                    userUsername: userUsername,
+                    userPhotoUrl: userPhotoUrl,
+                  )
+                : await ActivityRepository().joinActivityValidated(
+                    activity: activity,
+                    uid: currentUid,
+                    userName: userName,
+                    userUsername: userUsername,
+                    userPhotoUrl: userPhotoUrl,
                   );
-                } else {
-                  messenger.showSnackBar(
-                    const SnackBar(
-                      content: Text('Failed to submit join request. Please try again.'),
-                      backgroundColor: Color(0xFFDC2626),
-                    ),
+
+            if (!mounted) return;
+
+            setState(() {
+              _isActionInProgress = false;
+              if (result.success) {
+                if (result.status == 'pending' || activity.isInviteOnly) {
+                  _membershipStatus = ActivityMembershipStatus.pending;
+                } else if (result.status == 'joined') {
+                  _membershipStatus = ActivityMembershipStatus.joined;
+                  _activity = _activity.copyWith(
+                    joinedPlayers: _activity.joinedPlayers + 1,
+                    participantIds: [...(_activity.participantIds ?? []), currentUid],
                   );
                 }
               }
+            });
+
+            if (result.success) {
+              if (widget.openedFromShareLink) {
+                unawaited(ActivityBackendService().trackShareEvent(
+                  activityId: activity.id,
+                  eventType: 'join_succeeded',
+                ));
+              }
+              if (result.status == 'pending' || activity.isInviteOnly) {
+                messenger.showSnackBar(
+                  const SnackBar(
+                    content: Text('Join request sent to host successfully!'),
+                    behavior: SnackBarBehavior.floating,
+                    backgroundColor: Color(0xFF0F172A),
+                  ),
+                );
+              } else {
+                nav.push(
+                  MaterialPageRoute(
+                    builder: (_) => JoinedScreen(activity: _activity),
+                  ),
+                );
+              }
+              return;
+            }
+
+            if (result.code == 'TIME_CONFLICT') {
+              messenger.showSnackBar(
+                SnackBar(
+                  content: Text(result.message),
+                  backgroundColor: const Color(0xFFDC2626),
+                  behavior: SnackBarBehavior.floating,
+                  duration: const Duration(seconds: 5),
+                  action: (result.conflictingActivityId != null && result.conflictingActivityId!.isNotEmpty)
+                      ? SnackBarAction(
+                          label: 'View',
+                          textColor: Colors.white,
+                          onPressed: () async {
+                            final conflictAct = await ActivityRepository().getActivityById(
+                              result.conflictingActivityId!,
+                              currentUid: currentUid,
+                            );
+                            if (conflictAct != null && mounted) {
+                              nav.push(
+                                MaterialPageRoute(
+                                  builder: (_) => ActivityDetailScreen(activity: conflictAct),
+                                ),
+                              );
+                            }
+                          },
+                        )
+                      : null,
+                ),
+              );
             } else {
-              final success = await ActivityRepository().joinActivityDirectly(
-                activityId: activity.id,
-                uid: currentUid,
-                userName: userName,
-                userUsername: userUsername,
-                userPhotoUrl: userPhotoUrl,
+              messenger.showSnackBar(
+                SnackBar(
+                  content: Text(result.message),
+                  backgroundColor: const Color(0xFFDC2626),
+                  behavior: SnackBarBehavior.floating,
+                ),
               );
-
-              if (mounted) {
-                setState(() {
-                  _isActionInProgress = false;
-                  if (success) {
-                    _membershipStatus = ActivityMembershipStatus.joined;
-                    _activity = _activity.copyWith(
-                      joinedPlayers: _activity.joinedPlayers + 1,
-                      participantIds: [...(_activity.participantIds ?? []), currentUid],
-                    );
-                  }
-                });
-                if (success) {
-                  nav.push(
-                    MaterialPageRoute(
-                      builder: (_) => JoinedScreen(activity: _activity),
-                    ),
-                  );
-                } else {
-                  messenger.showSnackBar(
-                    const SnackBar(
-                      content: Text('Failed to join activity. Please try again.'),
-                      backgroundColor: Color(0xFFDC2626),
-                    ),
-                  );
-                }
-              }
             }
           },
           child: Container(

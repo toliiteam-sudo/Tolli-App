@@ -38,6 +38,25 @@
             <intent-filter>
                 <action android:name="androidx.health.ACTION_SHOW_PERMISSIONS_RATIONALE" />
             </intent-filter>
+            <!-- Android App Links for TOLII Render Domain -->
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data
+                    android:scheme="https"
+                    android:host="tolli-app.onrender.com"
+                    android:pathPrefix="/activity" />
+            </intent-filter>
+            <!-- Custom Scheme Deep Link Fallback -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data
+                    android:scheme="tolii"
+                    android:host="activity" />
+            </intent-filter>
         </activity>
 
         <!-- Health Connect permissions rationale activity alias for Android 14+ -->

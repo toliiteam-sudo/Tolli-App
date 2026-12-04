@@ -1754,6 +1754,1213 @@ async function authenticateOptionalUser(req, res, next) {
   next();
 }
 
+// Strict Authentication middleware: requires verified Firebase ID Token (or signed test identity in NODE_ENV=test)
+async function requireAuthenticatedUser(req, res, next) {
+  try {
+    const authHeader = req.headers.authorization;
+    if (authHeader && authHeader.startsWith('Bearer ')) {
+      const token = authHeader.split('Bearer ')[1].trim();
+      if (isFirebaseAdminInitialized) {
+        try {
+          const decoded = await admin.auth().verifyIdToken(token);
+          req.user = decoded;
+          req.authenticatedUid = decoded.uid;
+          return next();
+        } catch (err) {
+          return res.status(401).json({
+            success: false,
+            code: 'UNAUTHORIZED',
+            message: 'Invalid or expired authentication token. Please sign in again.',
+          });
+        }
+      }
+      if (process.env.NODE_ENV === 'test' && token.startsWith('test-uid:')) {
+        req.authenticatedUid = token.slice('test-uid:'.length).trim();
+        if (req.authenticatedUid) return next();
+      }
+    }
+
+    if (process.env.NODE_ENV === 'test' && !isFirebaseAdminInitialized && req.headers['x-test-uid']) {
+      req.authenticatedUid = String(req.headers['x-test-uid']).trim();
+      if (req.authenticatedUid) return next();
+    }
+
+    return res.status(401).json({
+      success: false,
+      code: 'UNAUTHORIZED',
+      message: 'Authentication required. Please log in to continue.',
+    });
+  } catch (_) {
+    return res.status(401).json({
+      success: false,
+      code: 'UNAUTHORIZED',
+      message: 'Authentication check failed.',
+    });
+  }
+}
+
+// ─────────────────────────────────────────────────────────
+// ACTIVITY SHARING (APP LINKS / UNIVERSAL LINKS / WEB FALLBACK)
+// AND OVERLAPPING ACTIVITY JOIN VALIDATION SYSTEM
+// ─────────────────────────────────────────────────────────
+
+const DEFAULT_ANDROID_DEBUG_SHA256 =
+  '3E:B1:1C:44:F4:F6:B6:D1:3E:33:18:40:2E:99:08:59:2F:7B:36:22:15:B1:DF:EF:25:00:39:BD:A0:B9:B7:54';
+
+const ANDROID_CERT_SHA256_LIST = (
+  process.env.ANDROID_CERT_SHA256_LIST || DEFAULT_ANDROID_DEBUG_SHA256
+)
+  .split(',')
+  .map((s) => s.trim())
+  .filter(Boolean);
+
+const IOS_APPLE_TEAM_ID = (process.env.APPLE_TEAM_ID || 'TEAM_ID_PENDING').trim();
+const PLAY_STORE_URL = (process.env.PLAY_STORE_URL || '').trim();
+const APP_STORE_URL = (process.env.APP_STORE_URL || '').trim();
+const PUBLIC_RENDER_ORIGIN = (process.env.PUBLIC_RENDER_ORIGIN || 'https://tolli-app.onrender.com').replace(/\/$/, '');
+
+const ACTIVITY_SCHEDULE_POLICY = {
+  countPendingRequestsInOverlap: process.env.COUNT_PENDING_IN_OVERLAP !== 'false',
+  defaultTravelBufferMinutes: Math.max(0, Number(process.env.TRAVEL_BUFFER_MINUTES || 0) || 0),
+};
+
+// In-memory stores (used cleanly when running automated tests without Firestore Admin)
+const inMemoryActivitiesStore = new Map();
+const inMemoryActivityParticipants = new Map(); // activityId -> Map(uid -> data)
+const inMemoryActivityRequests = new Map(); // activityId -> Map(uid -> data)
+const inMemoryActivityWaitlist = new Map(); // activityId -> Map(uid -> data)
+const inMemoryShareMetrics = new Map(); // activityId -> { linkOpenedCount, uniqueVisitorHashes: Set, loginCompletedUids: Set, joinInitiatedUids: Set, joinSucceededUids: Set }
+
+const userScheduleMutexChains = new Map();
+async function withUserScheduleLock(uid, task) {
+  const prev = userScheduleMutexChains.get(uid) || Promise.resolve();
+  let release;
+  const next = new Promise((resolve) => { release = resolve; });
+  userScheduleMutexChains.set(uid, prev.then(() => next));
+  await prev;
+  try {
+    return await task();
+  } finally {
+    release();
+    if (userScheduleMutexChains.get(uid) === next) {
+      userScheduleMutexChains.delete(uid);
+    }
+  }
+}
+
+function toEpochMsSafe(raw) {
+  if (raw == null) return null;
+  if (typeof raw === 'number' && Number.isFinite(raw)) return raw;
+  if (typeof raw === 'string') {
+    const parsed = Date.parse(raw);
+    return Number.isNaN(parsed) ? null : parsed;
+  }
+  if (typeof raw.toMillis === 'function') return raw.toMillis();
+  if (typeof raw.toDate === 'function') return raw.toDate().getTime();
+  if (typeof raw._seconds === 'number') return raw._seconds * 1000;
+  return null;
+}
+
+function resolveActivityIntervalMs(data) {
+  if (!data) return { startMs: null, endMs: null, durationMinutes: 60 };
+  const durationMinutes = Math.max(1, Number(data.durationMinutes || 60) || 60);
+  const startMs =
+    toEpochMsSafe(data.startTimestamp) ??
+    toEpochMsSafe(data.date) ??
+    toEpochMsSafe(data.startTimestampMs);
+  if (startMs == null) {
+    return { startMs: null, endMs: null, durationMinutes };
+  }
+  const explicitEndMs =
+    toEpochMsSafe(data.endTimestamp) ??
+    toEpochMsSafe(data.endTimestampMs);
+  const endMs = explicitEndMs != null && explicitEndMs > startMs
+    ? explicitEndMs
+    : startMs + durationMinutes * 60 * 1000;
+  return { startMs, endMs, durationMinutes };
+}
+
+function doActivityIntervalsOverlap(startA, endA, startB, endB, bufferMinutes = 0) {
+  if (startA == null || endA == null || startB == null || endB == null) return false;
+  const bufMs = Math.max(0, Number(bufferMinutes || 0) || 0) * 60 * 1000;
+  if (bufMs <= 0) {
+    return startA < endB && startB < endA;
+  }
+  return (startA - bufMs) < endB && (startB - bufMs) < endA;
+}
+
+function isActivityTerminalStatus(statusRaw) {
+  const s = String(statusRaw || 'scheduled').trim().toLowerCase();
+  return s === 'cancelled' || s === 'canceled' || s === 'completed' || s === 'expired' || s === 'deleted';
+}
+
+function escapeHtml(str) {
+  return String(str || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function formatReadableActivityDateTime(startMs, timezone = 'Asia/Kolkata') {
+  if (!startMs) return { dateText: 'Upcoming', timeText: 'Time TBA' };
+  try {
+    const dt = new Date(startMs);
+    const dateText = new Intl.DateTimeFormat('en-IN', {
+      timeZone: timezone,
+      weekday: 'short',
+      day: 'numeric',
+      month: 'short',
+      year: 'numeric',
+    }).format(dt);
+    const timeText = new Intl.DateTimeFormat('en-IN', {
+      timeZone: timezone,
+      hour: 'numeric',
+      minute: '2-digit',
+      hour12: true,
+    }).format(dt);
+    return { dateText, timeText };
+  } catch (_) {
+    const dt = new Date(startMs);
+    return { dateText: dt.toDateString(), timeText: dt.toTimeString().slice(0, 5) };
+  }
+}
+
+function buildPublicActivitySnapshot(activityId, raw, { viewerUid = null, nowMs = Date.now() } = {}) {
+  if (!raw || raw.status === 'deleted') {
+    return {
+      found: false,
+      httpStatus: 404,
+      availabilityState: 'NOT_FOUND',
+      message: 'This activity link is invalid or the activity has been removed.',
+    };
+  }
+
+  const participantIds = Array.isArray(raw.participantIds) ? raw.participantIds.map(String) : [];
+  const coHostIds = Array.isArray(raw.coHostIds) ? raw.coHostIds.map(String) : [];
+  const isViewerMember = !!viewerUid && (raw.hostId === viewerUid || coHostIds.includes(viewerUid) || participantIds.includes(viewerUid));
+
+  const isPrivateRestricted = raw.isPrivate === true || String(raw.visibility || '').toLowerCase() === 'private';
+  if (isPrivateRestricted && !isViewerMember) {
+    return {
+      found: true,
+      restricted: true,
+      httpStatus: 403,
+      availabilityState: 'PRIVATE_RESTRICTED',
+      message: 'This activity is private. Ask the host for an invite or access.',
+    };
+  }
+
+  const rawStatus = String(raw.status || 'scheduled').trim().toLowerCase();
+  const { startMs, endMs, durationMinutes } = resolveActivityIntervalMs(raw);
+  const isExpiredByTime = endMs != null && endMs <= nowMs;
+
+  let availabilityState = 'AVAILABLE';
+  let httpStatus = 200;
+  let statusMessage = null;
+
+  if (rawStatus === 'cancelled' || rawStatus === 'canceled') {
+    availabilityState = 'CANCELLED';
+    httpStatus = 410;
+    statusMessage = 'This activity has been cancelled by the host.';
+  } else if (rawStatus === 'completed') {
+    availabilityState = 'COMPLETED';
+    httpStatus = 410;
+    statusMessage = 'This activity has already been completed.';
+  } else if (rawStatus === 'expired' || isExpiredByTime) {
+    availabilityState = 'EXPIRED';
+    httpStatus = 410;
+    statusMessage = 'This activity has already ended.';
+  }
+
+  const totalPlayers = Math.max(1, Number(raw.totalPlayers || 8));
+  const joinedPlayers = Math.max(0, Number(raw.joinedPlayers || 1));
+  const spotsLeft = Math.max(0, totalPlayers - joinedPlayers);
+
+  if (availabilityState === 'AVAILABLE' && spotsLeft <= 0) {
+    availabilityState = 'FULL';
+    statusMessage = raw.allowWaitlist ? 'This activity is full. Waitlist is available in the app.' : 'This activity is currently full.';
+  }
+
+  const rawHostName = String(raw.hostName || 'TOLII Host').trim();
+  const hostDisplayFirst = rawHostName.split(/\s+/)[0] || 'TOLII Host';
+  const hostHandle = raw.hostUsername ? `@${String(raw.hostUsername).replace(/^@/, '')}` : '';
+  const { dateText, timeText } = formatReadableActivityDateTime(startMs, raw.timezone || 'Asia/Kolkata');
+
+  const publicImageUrl = (typeof raw.publicImageUrl === 'string' && /^https:\/\//i.test(raw.publicImageUrl))
+    ? raw.publicImageUrl
+    : null;
+
+  // Strictly redact participant lists, phone numbers, emails, internal IDs, or private notes
+  return {
+    found: true,
+    restricted: false,
+    httpStatus,
+    availabilityState,
+    message: statusMessage,
+    activity: {
+      id: activityId,
+      title: String(raw.title || 'Sports Activity'),
+      sportCategory: String(raw.sportCategory || 'boxCricket'),
+      subtitle: String(raw.subtitle || `${dateText} · ${timeText}`),
+      dateFormatted: dateText,
+      timeFormatted: timeText,
+      startTimestampMs: startMs,
+      endTimestampMs: endMs,
+      durationMinutes,
+      venueName: String(raw.venueName || 'Local Venue'),
+      venueCity: String(raw.city || 'Bhavnagar'),
+      venueLocation: String(raw.venueLocation || raw.city || 'Bhavnagar'),
+      description: String(raw.publicDescription || raw.note || `Join ${hostDisplayFirst} for ${raw.title || 'this activity'} on TOLII!`),
+      hostDisplayName: hostDisplayFirst,
+      hostUsername: hostHandle,
+      joinedPlayers,
+      totalPlayers,
+      spotsLeft,
+      isInviteOnly: raw.isInviteOnly !== false,
+      allowWaitlist: raw.allowWaitlist === true,
+      pricePerPerson: Math.max(0, Number(raw.pricePerPerson || 0)),
+      status: rawStatus,
+      publicImageUrl,
+      shareUrl: `${PUBLIC_RENDER_ORIGIN}/activity/${encodeURIComponent(activityId)}`,
+    },
+  };
+}
+
+async function fetchActivityRecord(activityId) {
+  if (!activityId) return null;
+  if (isFirebaseAdminInitialized) {
+    const snap = await admin.firestore().collection('activities').doc(activityId).get();
+    if (!snap.exists) return null;
+    return { id: snap.id, ...snap.data() };
+  }
+  const mem = inMemoryActivitiesStore.get(activityId);
+  return mem ? { id: activityId, ...mem } : null;
+}
+
+async function recordShareAttributionEvent(activityId, { eventType, visitorKey, uid = null }) {
+  if (!activityId || !eventType) return null;
+  const normalizedVisitor = visitorKey
+    ? crypto.createHash('sha256').update(String(visitorKey)).digest('hex').slice(0, 24)
+    : null;
+
+  if (!isFirebaseAdminInitialized) {
+    let bucket = inMemoryShareMetrics.get(activityId);
+    if (!bucket) {
+      bucket = {
+        linkOpenedCount: 0,
+        uniqueVisitorHashes: new Set(),
+        loginCompletedUids: new Set(),
+        joinInitiatedUids: new Set(),
+        joinSucceededUids: new Set(),
+      };
+      inMemoryShareMetrics.set(activityId, bucket);
+    }
+    if (eventType === 'link_opened') {
+      bucket.linkOpenedCount += 1;
+      if (normalizedVisitor) bucket.uniqueVisitorHashes.add(normalizedVisitor);
+    } else if (eventType === 'login_completed' && uid) {
+      bucket.loginCompletedUids.add(uid);
+    } else if (eventType === 'join_initiated' && uid) {
+      bucket.joinInitiatedUids.add(uid);
+    } else if (eventType === 'join_succeeded' && uid) {
+      bucket.joinSucceededUids.add(uid);
+    }
+    return {
+      linkOpenedCount: bucket.linkOpenedCount,
+      uniqueVisitorCount: bucket.uniqueVisitorHashes.size,
+      loginCompletedCount: bucket.loginCompletedUids.size,
+      joinInitiatedCount: bucket.joinInitiatedUids.size,
+      joinSucceededCount: bucket.joinSucceededUids.size,
+    };
+  }
+
+  try {
+    const db = admin.firestore();
+    const metricsRef = db.collection('activity_share_metrics').doc(activityId);
+    await db.runTransaction(async (tx) => {
+      const snap = await tx.get(metricsRef);
+      const data = snap.exists ? (snap.data() || {}) : {};
+      const updates = {
+        activityId,
+        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+      };
+      if (eventType === 'link_opened') {
+        updates.linkOpenedCount = (data.linkOpenedCount || 0) + 1;
+        if (normalizedVisitor) {
+          const visitorDocRef = metricsRef.collection('visitors').doc(normalizedVisitor);
+          const vSnap = await tx.get(visitorDocRef);
+          if (!vSnap.exists) {
+            tx.set(visitorDocRef, { firstSeenAt: admin.firestore.FieldValue.serverTimestamp() });
+            updates.uniqueVisitorCount = (data.uniqueVisitorCount || 0) + 1;
+          }
+        }
+      } else if (eventType === 'login_completed' && uid) {
+        updates.loginCompletedUids = admin.firestore.FieldValue.arrayUnion(uid);
+      } else if (eventType === 'join_initiated' && uid) {
+        updates.joinInitiatedUids = admin.firestore.FieldValue.arrayUnion(uid);
+      } else if (eventType === 'join_succeeded' && uid) {
+        updates.joinSucceededUids = admin.firestore.FieldValue.arrayUnion(uid);
+      }
+      tx.set(metricsRef, updates, { merge: true });
+    });
+  } catch (err) {
+    console.warn('[SHARE ATTRIBUTION WARN]:', err.message);
+  }
+  return null;
+}
+
+// ── Well-Known Android App Links & iOS Universal Links ──
+app.get('/.well-known/assetlinks.json', (req, res) => {
+  res.setHeader('Content-Type', 'application/json');
+  res.setHeader('Cache-Control', 'public, max-age=300');
+  return res.json([
+    {
+      relation: ['delegate_permission/common.handle_all_urls'],
+      target: {
+        namespace: 'android_app',
+        package_name: 'com.tolli.app',
+        sha256_cert_fingerprints: ANDROID_CERT_SHA256_LIST,
+      },
+    },
+  ]);
+});
+
+function serveAppleAppSiteAssociation(req, res) {
+  res.setHeader('Content-Type', 'application/json');
+  res.setHeader('Cache-Control', 'public, max-age=300');
+  return res.json({
+    applinks: {
+      apps: [],
+      details: [
+        {
+          appID: `${IOS_APPLE_TEAM_ID}.com.tolli.app`,
+          paths: ['/activity/*', '/activity'],
+        },
+      ],
+    },
+    webcredentials: {
+      apps: [`${IOS_APPLE_TEAM_ID}.com.tolli.app`],
+    },
+  });
+}
+
+app.get('/.well-known/apple-app-site-association', serveAppleAppSiteAssociation);
+app.get('/apple-app-site-association', serveAppleAppSiteAssociation);
+
+// ── Public Activity Share API & Mobile Web Fallback Page ──
+app.get('/api/activities/:activityId/public', authenticateOptionalUser, async (req, res) => {
+  try {
+    const { activityId } = req.params;
+    const raw = await fetchActivityRecord(activityId);
+    const snapshot = buildPublicActivitySnapshot(activityId, raw, {
+      viewerUid: req.authenticatedUid || null,
+    });
+    return res.status(snapshot.httpStatus).json({
+      success: snapshot.httpStatus === 200,
+      ...snapshot,
+    });
+  } catch (err) {
+    console.error('[PUBLIC ACTIVITY API ERROR]:', err);
+    return res.status(500).json({ success: false, message: 'Could not load activity details.' });
+  }
+});
+
+app.post('/api/activities/:activityId/share-events', authenticateOptionalUser, async (req, res) => {
+  try {
+    const { activityId } = req.params;
+    const { eventType, visitorId } = req.body || {};
+    const allowed = new Set(['link_opened', 'login_completed', 'join_initiated', 'join_succeeded']);
+    if (!allowed.has(eventType)) {
+      return res.status(400).json({ success: false, message: 'Invalid share event type.' });
+    }
+    const visitorKey = visitorId || req.authenticatedUid || `${req.ip || 'anon'}:${req.headers['user-agent'] || ''}`;
+    const summary = await recordShareAttributionEvent(activityId, {
+      eventType,
+      visitorKey,
+      uid: req.authenticatedUid || null,
+    });
+    return res.json({ success: true, eventType, summary });
+  } catch (err) {
+    return res.status(500).json({ success: false, message: 'Could not record share metric.' });
+  }
+});
+
+app.get('/activity/:activityId', authenticateOptionalUser, async (req, res) => {
+  try {
+    const { activityId } = req.params;
+    const raw = await fetchActivityRecord(activityId);
+    const snapshot = buildPublicActivitySnapshot(activityId, raw, {
+      viewerUid: req.authenticatedUid || null,
+    });
+
+    const visitorKey = `${req.ip || 'anon'}:${req.headers['user-agent'] || ''}`;
+    await recordShareAttributionEvent(activityId, { eventType: 'link_opened', visitorKey });
+
+    const wantsJson =
+      (req.headers.accept && req.headers.accept.includes('application/json')) ||
+      req.query.format === 'json';
+    if (wantsJson) {
+      return res.status(snapshot.httpStatus).json({
+        success: snapshot.httpStatus === 200,
+        ...snapshot,
+      });
+    }
+
+    const act = snapshot.activity;
+    const title = act ? act.title : 'TOLII Activity';
+    const availabilityLabel = (() => {
+      switch (snapshot.availabilityState) {
+        case 'AVAILABLE':
+          return `${act.spotsLeft} spot${act.spotsLeft === 1 ? '' : 's'} left (${act.joinedPlayers}/${act.totalPlayers} joined)`;
+        case 'FULL':
+          return act && act.allowWaitlist ? 'Full · Waitlist available in app' : 'Activity Full';
+        case 'CANCELLED':
+          return 'Activity Cancelled';
+        case 'COMPLETED':
+          return 'Activity Completed';
+        case 'EXPIRED':
+          return 'Activity Expired';
+        case 'PRIVATE_RESTRICTED':
+          return 'Private / Invite-Only Activity';
+        default:
+          return 'Activity Unavailable';
+      }
+    })();
+
+    const encodedId = encodeURIComponent(activityId);
+    const customSchemeUrl = `tolii://activity/${encodedId}`;
+    const fallbackBrowserUrl = PLAY_STORE_URL || `${PUBLIC_RENDER_ORIGIN}/activity/${encodedId}`;
+    const androidIntentUrl = `intent://tolli-app.onrender.com/activity/${encodedId}#Intent;scheme=https;package=com.tolli.app;S.browser_fallback_url=${encodeURIComponent(fallbackBrowserUrl)};end`;
+    const priceBadge = act ? (act.pricePerPerson === 0 ? 'Free' : `₹${act.pricePerPerson} / person`) : '';
+
+    res.status(snapshot.httpStatus).setHeader('Content-Type', 'text/html; charset=utf-8');
+    return res.send(`<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>${escapeHtml(title)} · TOLII</title>
+  <meta property="og:title" content="${escapeHtml(title)} on TOLII" />
+  <meta property="og:description" content="${escapeHtml(act ? `${act.dateFormatted} · ${act.timeFormatted} at ${act.venueName}` : (snapshot.message || 'Join sports activities near you on TOLII.'))}" />
+  <meta property="og:type" content="website" />
+  <meta property="og:url" content="${escapeHtml(`${PUBLIC_RENDER_ORIGIN}/activity/${encodedId}`)}" />
+  ${act && act.publicImageUrl ? `<meta property="og:image" content="${escapeHtml(act.publicImageUrl)}" />` : ''}
+  <style>
+    body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; background: #F8FAFC; color: #0F172A; }
+    .hero { background: linear-gradient(135deg, #063E9E 0%, #0284C7 100%); color: #fff; padding: 28px 20px 56px; }
+    .brand { font-size: 13px; font-weight: 800; letter-spacing: 1.5px; opacity: 0.9; margin-bottom: 10px; }
+    h1 { margin: 0; font-size: 26px; font-weight: 800; line-height: 1.2; }
+    .pill { display: inline-block; margin-top: 12px; padding: 6px 12px; border-radius: 999px; font-size: 12px; font-weight: 700; background: rgba(255,255,255,0.18); color: #fff; }
+    .wrap { max-width: 520px; margin: -36px auto 32px; padding: 0 16px; }
+    .card { background: #fff; border: 1px solid #E2E8F0; border-radius: 20px; padding: 20px; box-shadow: 0 10px 25px rgba(15,23,42,0.06); }
+    .row { display: flex; justify-content: space-between; padding: 10px 0; border-bottom: 1px solid #F1F5F9; gap: 12px; font-size: 14px; }
+    .row:last-child { border-bottom: none; }
+    .lbl { color: #64748B; font-weight: 600; }
+    .val { color: #0F172A; font-weight: 700; text-align: right; }
+    .desc { margin-top: 14px; font-size: 14px; line-height: 1.55; color: #475569; }
+    .btn-primary { display: block; width: 100%; box-sizing: border-box; text-align: center; background: #063E9E; color: #fff; text-decoration: none; font-weight: 700; font-size: 15px; padding: 14px 18px; border-radius: 14px; margin-top: 18px; }
+    .btn-secondary { display: block; width: 100%; box-sizing: border-box; text-align: center; background: #EFF6FF; color: #063E9E; text-decoration: none; font-weight: 700; font-size: 14px; padding: 12px 18px; border-radius: 14px; margin-top: 10px; }
+    .banner { background: #FEF2F2; color: #991B1B; padding: 12px 14px; border-radius: 12px; font-size: 13.5px; font-weight: 600; margin-bottom: 14px; }
+    .cover { width: 100%; max-height: 190px; object-fit: cover; border-radius: 14px; margin-bottom: 14px; }
+  </style>
+</head>
+<body>
+  <div class="hero">
+    <div style="max-width: 520px; margin: 0 auto;">
+      <div class="brand">TOLII</div>
+      <h1>${escapeHtml(title)}</h1>
+      <div class="pill">${escapeHtml(availabilityLabel)}</div>
+    </div>
+  </div>
+  <div class="wrap">
+    <div class="card">
+      ${act && act.publicImageUrl ? `<img class="cover" src="${escapeHtml(act.publicImageUrl)}" alt="${escapeHtml(title)}" />` : ''}
+      ${snapshot.message ? `<div class="banner">${escapeHtml(snapshot.message)}</div>` : ''}
+      ${act ? `
+      <div class="row"><span class="lbl">Hosted by</span><span class="val">${escapeHtml(act.hostDisplayName)}${act.hostUsername ? ` (${escapeHtml(act.hostUsername)})` : ''}</span></div>
+      <div class="row"><span class="lbl">Date & Time</span><span class="val">${escapeHtml(act.dateFormatted)} · ${escapeHtml(act.timeFormatted)}</span></div>
+      <div class="row"><span class="lbl">Duration</span><span class="val">${act.durationMinutes} min</span></div>
+      <div class="row"><span class="lbl">Venue</span><span class="val">${escapeHtml(act.venueName)}, ${escapeHtml(act.venueCity)}</span></div>
+      <div class="row"><span class="lbl">Entry</span><span class="val">${escapeHtml(priceBadge)}</span></div>
+      <div class="desc">${escapeHtml(act.description)}</div>
+      ` : ''}
+      <a class="btn-primary" href="${escapeHtml(customSchemeUrl)}" onclick="if(/Android/i.test(navigator.userAgent)){window.location='${escapeHtml(androidIntentUrl)}';return false;}">Open in TOLII App</a>
+      ${PLAY_STORE_URL ? `<a class="btn-secondary" href="${escapeHtml(PLAY_STORE_URL)}">Get TOLII on Android</a>` : ''}
+      ${APP_STORE_URL ? `<a class="btn-secondary" href="${escapeHtml(APP_STORE_URL)}">Get TOLII on iOS</a>` : ''}
+      ${(!PLAY_STORE_URL && !APP_STORE_URL) ? `<p class="desc" style="text-align:center;margin-top:14px;color:#64748B;">Using a TOLII test build / APK? Install the app first, then tap <strong>Open in TOLII App</strong> above.</p>` : ''}
+    </div>
+  </div>
+</body>
+</html>`);
+  } catch (err) {
+    console.error('[ACTIVITY FALLBACK PAGE ERROR]:', err);
+    return res.status(500).send('Unable to load activity right now.');
+  }
+});
+
+// ── Activity Participation & Schedule Overlap Validation Helpers ──
+async function evaluateUserScheduleConflict({ uid, targetActivityId, targetStartMs, targetEndMs, bufferMinutes = ACTIVITY_SCHEDULE_POLICY.defaultTravelBufferMinutes }) {
+  if (!uid || targetStartMs == null || targetEndMs == null) {
+    return null;
+  }
+
+  if (!isFirebaseAdminInitialized) {
+    for (const [actId, act] of inMemoryActivitiesStore.entries()) {
+      if (actId === targetActivityId) continue;
+      if (isActivityTerminalStatus(act.status)) continue;
+
+      const { startMs, endMs } = resolveActivityIntervalMs(act);
+      if (startMs == null || endMs == null) continue;
+
+      const pMap = inMemoryActivityParticipants.get(actId);
+      const isHost = act.hostId === uid;
+      const isCoHost = Array.isArray(act.coHostIds) && act.coHostIds.includes(uid);
+      const isConfirmedParticipant = (Array.isArray(act.participantIds) && act.participantIds.includes(uid)) ||
+        (pMap && pMap.has(uid) && !['left', 'withdrawn', 'removed'].includes(String(pMap.get(uid).status || '').toLowerCase()));
+
+      let isPending = false;
+      if (ACTIVITY_SCHEDULE_POLICY.countPendingRequestsInOverlap) {
+        const reqMap = inMemoryActivityRequests.get(actId);
+        const reqDoc = reqMap ? reqMap.get(uid) : null;
+        isPending = !!reqDoc && String(reqDoc.status || '').toLowerCase() === 'pending';
+      }
+
+      if (!isHost && !isCoHost && !isConfirmedParticipant && !isPending) continue;
+
+      if (doActivityIntervalsOverlap(targetStartMs, targetEndMs, startMs, endMs, bufferMinutes)) {
+        return {
+          id: actId,
+          title: act.title || 'Existing Activity',
+          startMs,
+          endMs,
+          venueName: act.venueName || 'Venue',
+          reason: isPending ? 'pending_request' : (isHost ? 'host' : 'joined'),
+        };
+      }
+    }
+    return null;
+  }
+
+  const db = admin.firestore();
+  const candidates = new Map();
+
+  const [participantSnap, hostSnap, pendingReqSnap] = await Promise.all([
+    db.collection('activities').where('participantIds', 'array-contains', uid).get(),
+    db.collection('activities').where('hostId', '==', uid).get(),
+    ACTIVITY_SCHEDULE_POLICY.countPendingRequestsInOverlap
+      ? db.collectionGroup('requests').where('uid', '==', uid).where('status', '==', 'pending').get().catch(() => ({ docs: [] }))
+      : Promise.resolve({ docs: [] }),
+  ]);
+
+  for (const doc of [...participantSnap.docs, ...hostSnap.docs]) {
+    candidates.set(doc.id, { id: doc.id, data: doc.data() || {}, reason: doc.data()?.hostId === uid ? 'host' : 'joined' });
+  }
+
+  for (const rDoc of pendingReqSnap.docs) {
+    const rData = rDoc.data() || {};
+    const parentActId = rData.activityId || rDoc.ref.parent.parent?.id;
+    if (parentActId && !candidates.has(parentActId)) {
+      const actSnap = await db.collection('activities').doc(parentActId).get();
+      if (actSnap.exists) {
+        candidates.set(parentActId, { id: parentActId, data: actSnap.data() || {}, reason: 'pending_request' });
+      }
+    }
+  }
+
+  for (const [actId, entry] of candidates.entries()) {
+    if (actId === targetActivityId) continue;
+    const act = entry.data;
+    if (isActivityTerminalStatus(act.status)) continue;
+
+    const { startMs, endMs } = resolveActivityIntervalMs(act);
+    if (startMs == null || endMs == null) continue;
+
+    if (doActivityIntervalsOverlap(targetStartMs, targetEndMs, startMs, endMs, bufferMinutes)) {
+      return {
+        id: actId,
+        title: act.title || 'Existing Activity',
+        startMs,
+        endMs,
+        venueName: act.venueName || 'Venue',
+        reason: entry.reason,
+      };
+    }
+  }
+  return null;
+}
+
+function validateTargetActivityEligibility(actData, uid, nowMs = Date.now()) {
+  if (!actData) {
+    return { ok: false, status: 404, code: 'NOT_FOUND', message: 'Activity not found or has been deleted.' };
+  }
+  const rawStatus = String(actData.status || 'scheduled').trim().toLowerCase();
+  if (rawStatus === 'cancelled' || rawStatus === 'canceled') {
+    return { ok: false, status: 410, code: 'CANCELLED', message: 'This activity has been cancelled.' };
+  }
+  if (rawStatus === 'completed') {
+    return { ok: false, status: 410, code: 'COMPLETED', message: 'This activity has already been completed.' };
+  }
+  const { startMs, endMs } = resolveActivityIntervalMs(actData);
+  if (rawStatus === 'expired' || (endMs != null && endMs <= nowMs)) {
+    return { ok: false, status: 410, code: 'EXPIRED', message: 'This activity has already expired.' };
+  }
+  if (actData.hostId === uid || (Array.isArray(actData.coHostIds) && actData.coHostIds.includes(uid))) {
+    return { ok: false, status: 409, code: 'HOST_CANNOT_JOIN', message: 'You are already hosting or co-hosting this activity.' };
+  }
+  const pIds = Array.isArray(actData.participantIds) ? actData.participantIds : [];
+  if (pIds.includes(uid)) {
+    return { ok: false, status: 409, code: 'ALREADY_JOINED', message: 'You have already joined this activity.' };
+  }
+  return { ok: true, startMs, endMs };
+}
+
+// Shared helper to process both direct join & invite-only request atomically
+async function processActivityJoinOrRequest({ activityId, uid, userName, userUsername, userPhotoUrl, mode, joinWaitlist = false, paymentVerified = false, travelBufferMinutes }) {
+  const nowMs = Date.now();
+  const effectiveBuffer = typeof travelBufferMinutes === 'number' && travelBufferMinutes >= 0
+    ? travelBufferMinutes
+    : ACTIVITY_SCHEDULE_POLICY.defaultTravelBufferMinutes;
+
+  return withUserScheduleLock(uid, async () => {
+    if (!isFirebaseAdminInitialized) {
+      const act = inMemoryActivitiesStore.get(activityId);
+      const elig = validateTargetActivityEligibility(act, uid, nowMs);
+      if (!elig.ok) {
+        return { httpStatus: elig.status, body: { success: false, code: elig.code, message: elig.message } };
+      }
+
+      if (act.requiresOnlinePayment === true && !paymentVerified && Number(act.pricePerPerson || 0) > 0) {
+        return {
+          httpStatus: 402,
+          body: {
+            success: false,
+            code: 'PAYMENT_REQUIRED',
+            message: 'Payment verification is required before joining this paid activity.',
+          },
+        };
+      }
+
+      const conflict = await evaluateUserScheduleConflict({
+        uid,
+        targetActivityId: activityId,
+        targetStartMs: elig.startMs,
+        targetEndMs: elig.endMs,
+        bufferMinutes: effectiveBuffer,
+      });
+      if (conflict) {
+        return {
+          httpStatus: 409,
+          body: {
+            success: false,
+            code: 'TIME_CONFLICT',
+            message: 'You already have another activity scheduled during this time. Please choose a different activity.',
+            conflictingActivity: conflict,
+          },
+        };
+      }
+
+      const totalPlayers = Number(act.totalPlayers || 4);
+      const joinedPlayers = Number(act.joinedPlayers || 1);
+      if (joinedPlayers >= totalPlayers) {
+        if (act.allowWaitlist === true && joinWaitlist) {
+          let wMap = inMemoryActivityWaitlist.get(activityId);
+          if (!wMap) { wMap = new Map(); inMemoryActivityWaitlist.set(activityId, wMap); }
+          if (wMap.has(uid)) {
+            return { httpStatus: 409, body: { success: false, code: 'ALREADY_WAITLISTED', message: 'You are already on the waitlist for this activity.' } };
+          }
+          wMap.set(uid, { uid, userName, joinedAt: nowMs });
+          return { httpStatus: 200, body: { success: true, status: 'waitlisted', message: 'Activity is full. You have been added to the waitlist.' } };
+        }
+        return { httpStatus: 409, body: { success: false, code: 'ACTIVITY_FULL', allowWaitlist: act.allowWaitlist === true, message: 'This activity is already full.' } };
+      }
+
+      if (mode === 'request') {
+        let reqMap = inMemoryActivityRequests.get(activityId);
+        if (!reqMap) { reqMap = new Map(); inMemoryActivityRequests.set(activityId, reqMap); }
+        const existingReq = reqMap.get(uid);
+        if (existingReq && existingReq.status === 'pending') {
+          return { httpStatus: 409, body: { success: false, code: 'ALREADY_PENDING', message: 'Your join request is already pending host approval.' } };
+        }
+        reqMap.set(uid, { activityId, uid, status: 'pending', userName, userUsername, userPhotoUrl, requestedAt: nowMs });
+        return { httpStatus: 200, body: { success: true, status: 'pending', message: 'Join request sent to host for approval.' } };
+      }
+
+      if (act.isInviteOnly === true) {
+        return { httpStatus: 403, body: { success: false, code: 'INVITE_ONLY', message: 'This activity requires host approval. Please submit a join request.' } };
+      }
+
+      let pMap = inMemoryActivityParticipants.get(activityId);
+      if (!pMap) { pMap = new Map(); inMemoryActivityParticipants.set(activityId, pMap); }
+      pMap.set(uid, { name: userName, role: 'MEMBER', isHost: false, joinedAt: nowMs });
+      act.participantIds = [...new Set([...(act.participantIds || []), uid])];
+      act.joinedPlayers = joinedPlayers + 1;
+      inMemoryActivitiesStore.set(activityId, act);
+      return { httpStatus: 200, body: { success: true, status: 'joined', message: 'Successfully joined activity.' } };
+    }
+
+    // Firestore Transaction: check user schedule & atomically update activity + user_schedule_locks
+    const db = admin.firestore();
+    const activityRef = db.collection('activities').doc(activityId);
+    const lockRef = db.collection('user_schedule_locks').doc(uid);
+    const participantRef = activityRef.collection('participants').doc(uid);
+    const requestRef = activityRef.collection('requests').doc(uid);
+    const waitlistRef = activityRef.collection('waitlist').doc(uid);
+    const convRef = db.collection('conversations').doc(activityId);
+
+    // Pre-fetch candidate user activities for overlap comparison, then verify inside transaction via lock version + snapshots
+    const preActSnap = await activityRef.get();
+    if (!preActSnap.exists) {
+      return { httpStatus: 404, body: { success: false, code: 'NOT_FOUND', message: 'Activity not found or has been deleted.' } };
+    }
+    const preInterval = resolveActivityIntervalMs(preActSnap.data());
+    const preConflict = await evaluateUserScheduleConflict({
+      uid,
+      targetActivityId: activityId,
+      targetStartMs: preInterval.startMs,
+      targetEndMs: preInterval.endMs,
+      bufferMinutes: effectiveBuffer,
+    });
+    if (preConflict) {
+      return {
+        httpStatus: 409,
+        body: {
+          success: false,
+          code: 'TIME_CONFLICT',
+          message: 'You already have another activity scheduled during this time. Please choose a different activity.',
+          conflictingActivity: preConflict,
+        },
+      };
+    }
+
+    return db.runTransaction(async (tx) => {
+      const [actDoc, lockDoc, reqDoc, waitDoc, convDoc] = await Promise.all([
+        tx.get(activityRef),
+        tx.get(lockRef),
+        tx.get(requestRef),
+        tx.get(waitlistRef),
+        tx.get(convRef),
+      ]);
+
+      if (!actDoc.exists) {
+        return { httpStatus: 404, body: { success: false, code: 'NOT_FOUND', message: 'Activity not found.' } };
+      }
+
+      const act = actDoc.data() || {};
+      const elig = validateTargetActivityEligibility(act, uid, nowMs);
+      if (!elig.ok) {
+        return { httpStatus: elig.status, body: { success: false, code: elig.code, message: elig.message } };
+      }
+
+      if (act.requiresOnlinePayment === true && !paymentVerified && Number(act.pricePerPerson || 0) > 0) {
+        return { httpStatus: 402, body: { success: false, code: 'PAYMENT_REQUIRED', message: 'Payment is required before joining this activity.' } };
+      }
+
+      // Check lockDoc committed intervals inside the transaction so concurrent requests from same user cannot race past overlap check!
+      const lockIntervals = lockDoc.exists ? (lockDoc.data()?.intervals || {}) : {};
+      for (const [lockedActId, iv] of Object.entries(lockIntervals)) {
+        if (lockedActId === activityId || !iv) continue;
+        if (iv.endMs <= nowMs) continue;
+        if (doActivityIntervalsOverlap(elig.startMs, elig.endMs, iv.startMs, iv.endMs, effectiveBuffer)) {
+          return {
+            httpStatus: 409,
+            body: {
+              success: false,
+              code: 'TIME_CONFLICT',
+              message: 'You already have another activity scheduled during this time. Please choose a different activity.',
+              conflictingActivity: { id: lockedActId, title: iv.title || 'Existing Activity', startMs: iv.startMs, endMs: iv.endMs, venueName: iv.venueName || 'Venue' },
+            },
+          };
+        }
+      }
+
+      const totalPlayers = Number(act.totalPlayers || 4);
+      const joinedPlayers = Number(act.joinedPlayers || 1);
+      if (joinedPlayers >= totalPlayers) {
+        if (act.allowWaitlist === true && joinWaitlist) {
+          if (waitDoc.exists) {
+            return { httpStatus: 409, body: { success: false, code: 'ALREADY_WAITLISTED', message: 'You are already on the waitlist for this activity.' } };
+          }
+          tx.set(waitlistRef, { uid, userName, userUsername, userPhotoUrl, createdAt: admin.firestore.FieldValue.serverTimestamp() });
+          return { httpStatus: 200, body: { success: true, status: 'waitlisted', message: 'Activity is full. You have been added to the waitlist.' } };
+        }
+        return { httpStatus: 409, body: { success: false, code: 'ACTIVITY_FULL', allowWaitlist: act.allowWaitlist === true, message: 'This activity is already full.' } };
+      }
+
+      if (mode === 'request') {
+        if (reqDoc.exists && reqDoc.data()?.status === 'pending') {
+          return { httpStatus: 409, body: { success: false, code: 'ALREADY_PENDING', message: 'Your join request is already pending host approval.' } };
+        }
+        tx.set(requestRef, {
+          uid,
+          activityId,
+          status: 'pending',
+          userName,
+          userUsername,
+          userPhotoUrl,
+          requestedAt: admin.firestore.FieldValue.serverTimestamp(),
+        });
+        if (ACTIVITY_SCHEDULE_POLICY.countPendingRequestsInOverlap && elig.startMs != null && elig.endMs != null) {
+          lockIntervals[activityId] = { startMs: elig.startMs, endMs: elig.endMs, title: act.title || 'Activity', venueName: act.venueName || 'Venue', kind: 'pending' };
+          tx.set(lockRef, { intervals: lockIntervals, updatedAt: admin.firestore.FieldValue.serverTimestamp() }, { merge: true });
+        }
+        return { httpStatus: 200, body: { success: true, status: 'pending', hostId: act.hostId, activityTitle: act.title || 'Activity', message: 'Join request sent to host.' } };
+      }
+
+      if (act.isInviteOnly === true) {
+        return { httpStatus: 403, body: { success: false, code: 'INVITE_ONLY', message: 'This activity requires host approval. Please submit a join request.' } };
+      }
+
+      tx.set(participantRef, {
+        name: userName,
+        role: 'MEMBER',
+        skill: 'Intermediate',
+        avatarUrl: userPhotoUrl || null,
+        isHost: false,
+        joinedAt: admin.firestore.FieldValue.serverTimestamp(),
+      });
+      tx.update(activityRef, {
+        joinedPlayers: joinedPlayers + 1,
+        participantIds: admin.firestore.FieldValue.arrayUnion(uid),
+        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+      });
+      if (convDoc.exists) {
+        tx.update(convRef, {
+          participantIds: admin.firestore.FieldValue.arrayUnion(uid),
+        });
+      }
+      if (elig.startMs != null && elig.endMs != null) {
+        lockIntervals[activityId] = { startMs: elig.startMs, endMs: elig.endMs, title: act.title || 'Activity', venueName: act.venueName || 'Venue', kind: 'joined' };
+        tx.set(lockRef, { intervals: lockIntervals, updatedAt: admin.firestore.FieldValue.serverTimestamp() }, { merge: true });
+      }
+      return { httpStatus: 200, body: { success: true, status: 'joined', message: 'Successfully joined activity.' } };
+    });
+  });
+}
+
+app.post('/api/activities/:activityId/join', requireAuthenticatedUser, async (req, res) => {
+  try {
+    const uid = req.authenticatedUid;
+    const { activityId } = req.params;
+    const { userName = 'Player', userUsername = '', userPhotoUrl = null, joinWaitlist = false, paymentVerified = false, travelBufferMinutes } = req.body || {};
+    const result = await processActivityJoinOrRequest({
+      activityId,
+      uid,
+      userName,
+      userUsername,
+      userPhotoUrl,
+      mode: 'join',
+      joinWaitlist: Boolean(joinWaitlist),
+      paymentVerified: Boolean(paymentVerified),
+      travelBufferMinutes,
+    });
+    return res.status(result.httpStatus).json(result.body);
+  } catch (err) {
+    console.error('[ACTIVITY JOIN ERROR]:', err);
+    return res.status(500).json({ success: false, message: 'Server error joining activity.' });
+  }
+});
+
+app.post('/api/activities/:activityId/request-join', requireAuthenticatedUser, async (req, res) => {
+  try {
+    const uid = req.authenticatedUid;
+    const { activityId } = req.params;
+    const { userName = 'Player', userUsername = '', userPhotoUrl = null, travelBufferMinutes } = req.body || {};
+    const result = await processActivityJoinOrRequest({
+      activityId,
+      uid,
+      userName,
+      userUsername,
+      userPhotoUrl,
+      mode: 'request',
+      travelBufferMinutes,
+    });
+
+    if (result.httpStatus === 200 && isFirebaseAdminInitialized && result.body.hostId && result.body.hostId !== uid) {
+      try {
+        await admin.firestore().collection('notifications').doc(`join_${activityId}_${uid}`).set({
+          recipientId: result.body.hostId,
+          type: 'join_request',
+          title: 'New join request',
+          body: `${userName} requested to join ${result.body.activityTitle}`,
+          createdAt: admin.firestore.FieldValue.serverTimestamp(),
+          isRead: false,
+          relatedActivityId: activityId,
+          senderId: uid,
+          senderName: userName,
+          senderPhotoUrl: userPhotoUrl,
+          requestStatus: 'PENDING',
+        });
+      } catch (_) {}
+    }
+
+    return res.status(result.httpStatus).json(result.body);
+  } catch (err) {
+    console.error('[ACTIVITY REQUEST JOIN ERROR]:', err);
+    return res.status(500).json({ success: false, message: 'Server error requesting to join activity.' });
+  }
+});
+
+app.post('/api/activities/:activityId/respond-request', requireAuthenticatedUser, async (req, res) => {
+  try {
+    const hostUid = req.authenticatedUid;
+    const { activityId } = req.params;
+    const { targetUid, accept, userName = 'Player', userPhotoUrl = null } = req.body || {};
+    if (!targetUid) {
+      return res.status(400).json({ success: false, message: 'Missing target user ID.' });
+    }
+
+    const result = await withUserScheduleLock(targetUid, async () => {
+      if (!isFirebaseAdminInitialized) {
+        const act = inMemoryActivitiesStore.get(activityId);
+        if (!act) return { httpStatus: 404, body: { success: false, code: 'NOT_FOUND', message: 'Activity not found.' } };
+        const isCoHost = Array.isArray(act.coHostIds) && act.coHostIds.includes(hostUid);
+        if (act.hostId !== hostUid && !isCoHost) {
+          return { httpStatus: 403, body: { success: false, code: 'FORBIDDEN', message: 'Only the host or co-host can approve or decline requests.' } };
+        }
+        let reqMap = inMemoryActivityRequests.get(activityId);
+        if (!reqMap) { reqMap = new Map(); inMemoryActivityRequests.set(activityId, reqMap); }
+        const reqEntry = reqMap.get(targetUid) || { status: 'pending' };
+        if (!accept) {
+          reqEntry.status = 'rejected';
+          reqMap.set(targetUid, reqEntry);
+          return { httpStatus: 200, body: { success: true, status: 'rejected', message: 'Request declined.' } };
+        }
+        const { startMs, endMs } = resolveActivityIntervalMs(act);
+        const conflict = await evaluateUserScheduleConflict({ uid: targetUid, targetActivityId: activityId, targetStartMs: startMs, targetEndMs: endMs });
+        if (conflict) {
+          return {
+            httpStatus: 409,
+            body: { success: false, code: 'TIME_CONFLICT', message: 'Player already has an overlapping activity during this time.', conflictingActivity: conflict },
+          };
+        }
+        const totalPlayers = Number(act.totalPlayers || 4);
+        const joinedPlayers = Number(act.joinedPlayers || 1);
+        if (joinedPlayers >= totalPlayers) {
+          return { httpStatus: 409, body: { success: false, code: 'ACTIVITY_FULL', message: 'Activity is already full.' } };
+        }
+        reqEntry.status = 'accepted';
+        reqMap.set(targetUid, reqEntry);
+        let pMap = inMemoryActivityParticipants.get(activityId);
+        if (!pMap) { pMap = new Map(); inMemoryActivityParticipants.set(activityId, pMap); }
+        pMap.set(targetUid, { name: userName, role: 'MEMBER', isHost: false, joinedAt: Date.now() });
+        act.participantIds = [...new Set([...(act.participantIds || []), targetUid])];
+        act.joinedPlayers = joinedPlayers + 1;
+        inMemoryActivitiesStore.set(activityId, act);
+        return { httpStatus: 200, body: { success: true, status: 'accepted', message: 'Request approved.' } };
+      }
+
+      const db = admin.firestore();
+      const activityRef = db.collection('activities').doc(activityId);
+      const requestRef = activityRef.collection('requests').doc(targetUid);
+      const participantRef = activityRef.collection('participants').doc(targetUid);
+      const lockRef = db.collection('user_schedule_locks').doc(targetUid);
+      const convRef = db.collection('conversations').doc(activityId);
+
+      const preSnap = await activityRef.get();
+      if (!preSnap.exists) return { httpStatus: 404, body: { success: false, code: 'NOT_FOUND', message: 'Activity not found.' } };
+      const preAct = preSnap.data() || {};
+      const isCoHostPre = Array.isArray(preAct.coHostIds) && preAct.coHostIds.includes(hostUid);
+      if (preAct.hostId !== hostUid && !isCoHostPre) {
+        return { httpStatus: 403, body: { success: false, code: 'FORBIDDEN', message: 'Only the host or co-host can approve or decline requests.' } };
+      }
+
+      if (accept) {
+        const preIv = resolveActivityIntervalMs(preAct);
+        const conflict = await evaluateUserScheduleConflict({ uid: targetUid, targetActivityId: activityId, targetStartMs: preIv.startMs, targetEndMs: preIv.endMs });
+        if (conflict) {
+          return {
+            httpStatus: 409,
+            body: { success: false, code: 'TIME_CONFLICT', message: 'Player already has an overlapping activity during this time.', conflictingActivity: conflict },
+          };
+        }
+      }
+
+      return db.runTransaction(async (tx) => {
+        const [actDoc, lockDoc, convDoc] = await Promise.all([
+          tx.get(activityRef),
+          tx.get(lockRef),
+          tx.get(convRef),
+        ]);
+        if (!actDoc.exists) return { httpStatus: 404, body: { success: false, code: 'NOT_FOUND', message: 'Activity not found.' } };
+        const act = actDoc.data() || {};
+        const lockIntervals = lockDoc.exists ? (lockDoc.data()?.intervals || {}) : {};
+
+        if (!accept) {
+          tx.set(requestRef, { status: 'rejected', updatedAt: admin.firestore.FieldValue.serverTimestamp() }, { merge: true });
+          if (lockIntervals[activityId]) {
+            delete lockIntervals[activityId];
+            tx.set(lockRef, { intervals: lockIntervals, updatedAt: admin.firestore.FieldValue.serverTimestamp() }, { merge: true });
+          }
+          return { httpStatus: 200, body: { success: true, status: 'rejected', activityTitle: act.title || 'Activity', message: 'Request declined.' } };
+        }
+
+        const totalPlayers = Number(act.totalPlayers || 4);
+        const joinedPlayers = Number(act.joinedPlayers || 1);
+        const pIds = Array.isArray(act.participantIds) ? act.participantIds : [];
+        if (pIds.includes(targetUid)) {
+          tx.set(requestRef, { status: 'accepted' }, { merge: true });
+          return { httpStatus: 200, body: { success: true, status: 'accepted', activityTitle: act.title || 'Activity', message: 'Already joined.' } };
+        }
+        if (joinedPlayers >= totalPlayers) {
+          return { httpStatus: 409, body: { success: false, code: 'ACTIVITY_FULL', message: 'Activity is already full.' } };
+        }
+
+        const { startMs, endMs } = resolveActivityIntervalMs(act);
+        const nowMs = Date.now();
+        for (const [lockedActId, iv] of Object.entries(lockIntervals)) {
+          if (lockedActId === activityId || !iv || iv.endMs <= nowMs) continue;
+          if (doActivityIntervalsOverlap(startMs, endMs, iv.startMs, iv.endMs, ACTIVITY_SCHEDULE_POLICY.defaultTravelBufferMinutes)) {
+            return {
+              httpStatus: 409,
+              body: { success: false, code: 'TIME_CONFLICT', message: 'Player already has an overlapping activity during this time.', conflictingActivity: { id: lockedActId, title: iv.title || 'Existing Activity' } },
+            };
+          }
+        }
+
+        tx.set(requestRef, { status: 'accepted', updatedAt: admin.firestore.FieldValue.serverTimestamp() }, { merge: true });
+        tx.set(participantRef, {
+          name: userName,
+          role: 'MEMBER',
+          skill: 'Intermediate',
+          avatarUrl: userPhotoUrl || null,
+          isHost: false,
+          joinedAt: admin.firestore.FieldValue.serverTimestamp(),
+        });
+        tx.update(activityRef, {
+          joinedPlayers: joinedPlayers + 1,
+          participantIds: admin.firestore.FieldValue.arrayUnion(targetUid),
+          updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+        });
+        if (convDoc.exists) {
+          tx.update(convRef, { participantIds: admin.firestore.FieldValue.arrayUnion(targetUid) });
+        }
+        if (startMs != null && endMs != null) {
+          lockIntervals[activityId] = { startMs, endMs, title: act.title || 'Activity', venueName: act.venueName || 'Venue', kind: 'joined' };
+          tx.set(lockRef, { intervals: lockIntervals, updatedAt: admin.firestore.FieldValue.serverTimestamp() }, { merge: true });
+        }
+        return { httpStatus: 200, body: { success: true, status: 'accepted', activityTitle: act.title || 'Activity', message: 'Request approved.' } };
+      });
+    });
+
+    if (result.httpStatus === 200 && isFirebaseAdminInitialized) {
+      try {
+        const actTitle = result.body.activityTitle || 'Activity';
+        await admin.firestore().collection('notifications').add({
+          recipientId: targetUid,
+          type: accept ? 'request_accepted' : 'request_rejected',
+          title: accept ? 'Request accepted!' : 'Request declined',
+          body: accept ? `Your request to join ${actTitle} was accepted.` : `Your request to join ${actTitle} was declined.`,
+          createdAt: admin.firestore.FieldValue.serverTimestamp(),
+          isRead: false,
+          relatedActivityId: activityId,
+          senderId: hostUid,
+          requestStatus: accept ? 'APPROVED' : 'DECLINED',
+        });
+      } catch (_) {}
+    }
+
+    return res.status(result.httpStatus).json(result.body);
+  } catch (err) {
+    console.error('[ACTIVITY RESPOND ERROR]:', err);
+    return res.status(500).json({ success: false, message: 'Server error updating join request.' });
+  }
+});
+
+app.post('/api/activities/:activityId/leave', requireAuthenticatedUser, async (req, res) => {
+  try {
+    const callerUid = req.authenticatedUid;
+    const { activityId } = req.params;
+    const targetUid = (req.body && req.body.targetUid) ? String(req.body.targetUid) : callerUid;
+
+    const result = await withUserScheduleLock(targetUid, async () => {
+      if (!isFirebaseAdminInitialized) {
+        const act = inMemoryActivitiesStore.get(activityId);
+        if (!act) return { httpStatus: 404, body: { success: false, code: 'NOT_FOUND', message: 'Activity not found.' } };
+        const isCoHostCaller = Array.isArray(act.coHostIds) && act.coHostIds.includes(callerUid);
+        if (targetUid !== callerUid && act.hostId !== callerUid && !isCoHostCaller) {
+          return { httpStatus: 403, body: { success: false, code: 'FORBIDDEN', message: 'Unauthorized to remove another player.' } };
+        }
+        if (act.hostId === targetUid) {
+          return { httpStatus: 400, body: { success: false, code: 'HOST_CANNOT_LEAVE', message: 'Host cannot leave their own activity.' } };
+        }
+        const pMap = inMemoryActivityParticipants.get(activityId);
+        if (pMap) pMap.delete(targetUid);
+        const reqMap = inMemoryActivityRequests.get(activityId);
+        if (reqMap && reqMap.has(targetUid)) {
+          reqMap.set(targetUid, { ...reqMap.get(targetUid), status: 'withdrawn' });
+        }
+        const prevCount = Number(act.joinedPlayers || 1);
+        const wasMember = Array.isArray(act.participantIds) && act.participantIds.includes(targetUid);
+        if (wasMember) {
+          act.participantIds = act.participantIds.filter((id) => id !== targetUid);
+          act.joinedPlayers = Math.max(0, prevCount - 1);
+          inMemoryActivitiesStore.set(activityId, act);
+        }
+        return { httpStatus: 200, body: { success: true, message: 'Successfully left activity.' } };
+      }
+
+      const db = admin.firestore();
+      const activityRef = db.collection('activities').doc(activityId);
+      const participantRef = activityRef.collection('participants').doc(targetUid);
+      const requestRef = activityRef.collection('requests').doc(targetUid);
+      const lockRef = db.collection('user_schedule_locks').doc(targetUid);
+      const convRef = db.collection('conversations').doc(activityId);
+
+      return db.runTransaction(async (tx) => {
+        const [actDoc, lockDoc, reqDoc, convDoc] = await Promise.all([
+          tx.get(activityRef),
+          tx.get(lockRef),
+          tx.get(requestRef),
+          tx.get(convRef),
+        ]);
+        if (!actDoc.exists) return { httpStatus: 404, body: { success: false, code: 'NOT_FOUND', message: 'Activity not found.' } };
+        const act = actDoc.data() || {};
+        const isCoHostCaller = Array.isArray(act.coHostIds) && act.coHostIds.includes(callerUid);
+        if (targetUid !== callerUid && act.hostId !== callerUid && !isCoHostCaller) {
+          return { httpStatus: 403, body: { success: false, code: 'FORBIDDEN', message: 'Unauthorized to remove another player.' } };
+        }
+        if (act.hostId === targetUid) {
+          return { httpStatus: 400, body: { success: false, code: 'HOST_CANNOT_LEAVE', message: 'Host cannot leave their own activity.' } };
+        }
+
+        const pIds = Array.isArray(act.participantIds) ? act.participantIds : [];
+        const wasMember = pIds.includes(targetUid);
+        const currentJoined = Number(act.joinedPlayers || 1);
+
+        tx.delete(participantRef);
+        if (reqDoc.exists) {
+          tx.set(requestRef, { status: 'withdrawn', updatedAt: admin.firestore.FieldValue.serverTimestamp() }, { merge: true });
+        }
+        if (wasMember) {
+          tx.update(activityRef, {
+            joinedPlayers: Math.max(0, currentJoined - 1),
+            participantIds: admin.firestore.FieldValue.arrayRemove(targetUid),
+            updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+          });
+        }
+        if (convDoc.exists) {
+          tx.update(convRef, { participantIds: admin.firestore.FieldValue.arrayRemove(targetUid) });
+        }
+        if (lockDoc.exists) {
+          const lockIntervals = lockDoc.data()?.intervals || {};
+          if (lockIntervals[activityId]) {
+            delete lockIntervals[activityId];
+            tx.set(lockRef, { intervals: lockIntervals, updatedAt: admin.firestore.FieldValue.serverTimestamp() }, { merge: true });
+          }
+        }
+        return { httpStatus: 200, body: { success: true, message: 'Successfully left activity.' } };
+      });
+    });
+
+    return res.status(result.httpStatus).json(result.body);
+  } catch (err) {
+    console.error('[ACTIVITY LEAVE ERROR]:', err);
+    return res.status(500).json({ success: false, message: 'Server error leaving activity.' });
+  }
+});
+
 // 1. POST /api/bookings/prepare-payment: Atomically Reserve Interval & Place 10-min Hold
 app.post('/api/bookings/prepare-payment', authenticateOptionalUser, async (req, res) => {
   try {
@@ -2703,7 +3910,7 @@ app.post('/api/bookings/:bookingId/cancel', async (req, res) => {
   }
 });
 
-// Internal booking engine exports for automated test suite
+// Internal booking & activity engine exports for automated test suite
 app._bookingEngine = {
   inMemoryBookingsStore,
   inMemoryBlockedSlots,
@@ -2718,6 +3925,19 @@ app._bookingEngine = {
   zonedWallTimeToEpochMs,
   calculateIntervalPricePaise,
   computeAvailabilityForCourtDate,
+};
+
+app._activityEngine = {
+  inMemoryActivitiesStore,
+  inMemoryActivityParticipants,
+  inMemoryActivityRequests,
+  inMemoryActivityWaitlist,
+  inMemoryShareMetrics,
+  ACTIVITY_SCHEDULE_POLICY,
+  resolveActivityIntervalMs,
+  doActivityIntervalsOverlap,
+  buildPublicActivitySnapshot,
+  evaluateUserScheduleConflict,
 };
 
 const PORT = process.env.PORT || 3000;

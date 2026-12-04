@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:share_plus/share_plus.dart';
 import '../models/activity_model.dart';
+import 'deep_link_service.dart';
 
 /// Centralized Reusable Sharing Service for TOLII App
 class ToliShareService {
@@ -21,30 +22,53 @@ class ToliShareService {
     return '⚽';
   }
 
-  /// 1. Share Activity
-  static Future<void> shareActivity(BuildContext context, ActivityModel activity) async {
-    HapticFeedback.lightImpact();
+  /// Builds formatted invite message using the canonical Render share URL
+  static String buildActivityShareMessage(ActivityModel activity) {
     final parts = activity.subtitle.split(' · ');
-    final dateStr = parts.isNotEmpty ? parts[0] : 'Today';
-    final timeStr = parts.length > 1 ? parts[1] : '6:30 PM';
-    final venue = activity.venueName ?? 'Bhavnagar Arena';
-    final location = activity.venueLocation ?? 'Bhavnagar';
+    final dateStr = parts.isNotEmpty && parts[0].isNotEmpty ? parts[0] : 'Upcoming';
+    final timeStr = parts.length > 1 ? parts[1] : '';
+    final venue = activity.venueName ?? 'Local Arena';
+    final location = activity.venueLocation ?? activity.city;
     final emoji = _getSportEmoji(activity.title);
+    final url = DeepLinkService.buildActivityShareUrl(activity.id);
+    final whenLine = timeStr.isNotEmpty ? '$dateStr · $timeStr' : dateStr;
 
-    final shareText = '''Join me for ${activity.title} on TOLII $emoji
+    return '''Join me for ${activity.title} on TOLII $emoji
 
 ${activity.title}
-$dateStr · $timeStr
+$whenLine
 $venue, $location
 
 Join the activity on TOLII:
-https://tolii.app/activity/${activity.id}''';
+$url''';
+  }
+
+  /// 1. Share Activity via native share sheet (Instagram, Messages, etc.)
+  static Future<void> shareActivity(BuildContext context, ActivityModel activity) async {
+    HapticFeedback.lightImpact();
+    final shareText = buildActivityShareMessage(activity);
 
     await shareTextRaw(
       context,
       text: shareText,
       subject: 'Join me for ${activity.title} on TOLII',
     );
+  }
+
+  /// 1B. Share Activity directly via WhatsApp (falls back to native share sheet if unavailable)
+  static Future<void> shareActivityToWhatsApp(BuildContext context, ActivityModel activity) async {
+    HapticFeedback.lightImpact();
+    final shareText = buildActivityShareMessage(activity);
+    final openedWhatsApp = await DeepLinkService.tryShareViaWhatsApp(shareText);
+    if (!openedWhatsApp && context.mounted) {
+      await shareTextRaw(
+        context,
+        text: shareText,
+        subject: 'Join me for ${activity.title} on TOLII',
+      );
+    } else if (openedWhatsApp && context.mounted) {
+      showSnackBar(context, message: 'Activity shared');
+    }
   }
 
   /// 2. Invite Players to Activity
@@ -58,6 +82,7 @@ https://tolii.app/activity/${activity.id}''';
     final location = activity?.venueLocation ?? 'Bhavnagar';
     final actId = activity?.id ?? '123';
     final emoji = _getSportEmoji(title);
+    final url = DeepLinkService.buildActivityShareUrl(actId);
 
     final inviteText = '''You're invited to join my $title on TOLII! $emoji
 
@@ -65,7 +90,7 @@ $dateStr · $timeStr
 $venue, $location
 
 Join here:
-https://tolii.app/activity/$actId''';
+$url''';
 
     await shareTextRaw(
       context,

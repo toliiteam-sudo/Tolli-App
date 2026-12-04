@@ -7,6 +7,7 @@ import '../constants/app_typography.dart';
 import '../controllers/activities_controller.dart';
 import '../controllers/auth_controller.dart';
 import '../models/activity_model.dart';
+import '../services/deep_link_service.dart';
 import '../utils/app_transitions.dart';
 import '../widgets/custom_bottom_nav_bar.dart';
 import '../widgets/home_google_fit_card.dart';
@@ -60,6 +61,16 @@ class HomeScreen extends StatefulWidget {
 
 class _HomeScreenState extends State<HomeScreen> {
   int _currentIndex = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && DeepLinkService.instance.hasPendingActivity) {
+        DeepLinkService.instance.consumeAndOpenPendingActivity(context, fromLogin: true);
+      }
+    });
+  }
 
   Future<void> _handleRefresh() async {
     try {

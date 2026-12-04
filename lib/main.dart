@@ -3,11 +3,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'constants/app_colors.dart';
+import 'services/deep_link_service.dart';
 import 'views/splash_screen.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await Firebase.initializeApp();
+  await DeepLinkService.instance.init();
   
   // Set status bar icons to dark
   SystemChrome.setSystemUIOverlayStyle(
@@ -28,6 +30,7 @@ class ToliiApp extends StatelessWidget {
   Widget build(BuildContext context) {
     return MaterialApp(
       title: 'Tolii',
+      navigatorKey: DeepLinkService.instance.navigatorKey,
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
         useMaterial3: true,

@@ -723,6 +723,459 @@ async function runBackendTests() {
       '42. Static direct login rejects unauthorized email addresses with 403'
     );
 
+    // ── Activity Sharing Links & Schedule Validation Tests (43–59) ──
+    const actEngine = app._activityEngine;
+    const baseMs = Date.now() + 3 * 24 * 60 * 60 * 1000;
+    const hourMs = 60 * 60 * 1000;
+
+    actEngine.inMemoryActivitiesStore.set('act_open_1', {
+      title: 'Evening Box Cricket',
+      sportCategory: 'boxCricket',
+      hostId: 'host_u1',
+      coHostIds: ['cohost_u1'],
+      hostName: 'Aarav Patel',
+      hostUsername: 'aarav',
+      venueName: 'Turf Arena',
+      city: 'Bhavnagar',
+      startTimestampMs: baseMs,
+      endTimestampMs: baseMs + hourMs,
+      durationMinutes: 60,
+      joinedPlayers: 1,
+      totalPlayers: 4,
+      participantIds: ['host_u1'],
+      isInviteOnly: false,
+      allowWaitlist: false,
+      isPrivate: false,
+      pricePerPerson: 0,
+      status: 'scheduled',
+      privateNotes: 'SECRET_PHONE_9999999999',
+    });
+
+    actEngine.inMemoryActivitiesStore.set('act_cancelled_1', {
+      title: 'Cancelled Match',
+      hostId: 'host_u1',
+      startTimestampMs: baseMs,
+      endTimestampMs: baseMs + hourMs,
+      status: 'cancelled',
+      participantIds: ['host_u1'],
+      joinedPlayers: 1,
+      totalPlayers: 6,
+    });
+
+    actEngine.inMemoryActivitiesStore.set('act_completed_1', {
+      title: 'Completed Match',
+      hostId: 'host_u1',
+      startTimestampMs: baseMs,
+      endTimestampMs: baseMs + hourMs,
+      status: 'completed',
+      participantIds: ['host_u1'],
+      joinedPlayers: 1,
+      totalPlayers: 6,
+    });
+
+    actEngine.inMemoryActivitiesStore.set('act_expired_1', {
+      title: 'Past Match',
+      hostId: 'host_u1',
+      startTimestampMs: Date.now() - 3 * hourMs,
+      endTimestampMs: Date.now() - 2 * hourMs,
+      status: 'scheduled',
+      participantIds: ['host_u1'],
+      joinedPlayers: 1,
+      totalPlayers: 6,
+    });
+
+    actEngine.inMemoryActivitiesStore.set('act_private_1', {
+      title: 'Private Group Match',
+      hostId: 'host_u1',
+      startTimestampMs: baseMs + 5 * hourMs,
+      endTimestampMs: baseMs + 6 * hourMs,
+      isPrivate: true,
+      status: 'scheduled',
+      participantIds: ['host_u1'],
+      joinedPlayers: 1,
+      totalPlayers: 6,
+    });
+
+    // Test 43: Android assetlinks.json well-known endpoint
+    const assetLinksRes = await makeRequest('GET', '/.well-known/assetlinks.json');
+    assert(
+      assetLinksRes.statusCode === 200 &&
+        Array.isArray(assetLinksRes.body) &&
+        assetLinksRes.body[0]?.target?.package_name === 'com.tolli.app' &&
+        assetLinksRes.body[0]?.target?.sha256_cert_fingerprints?.length > 0,
+      '43. /.well-known/assetlinks.json returns valid Android App Links JSON'
+    );
+
+    // Test 44: iOS apple-app-site-association well-known endpoint
+    const aasaRes = await makeRequest('GET', '/.well-known/apple-app-site-association');
+    assert(
+      aasaRes.statusCode === 200 &&
+        aasaRes.body?.applinks?.details?.[0]?.appID?.endsWith('.com.tolli.app') &&
+        aasaRes.body?.applinks?.details?.[0]?.paths?.includes('/activity/*'),
+      '44. /.well-known/apple-app-site-association returns valid Universal Links AASA'
+    );
+
+    // Test 45: Public HTML fallback & JSON API redact private participant lists and internal phones
+    const htmlRes = await makeRequest('GET', '/activity/act_open_1');
+    const jsonPubRes = await makeRequest('GET', '/api/activities/act_open_1/public');
+    assert(
+      htmlRes.statusCode === 200 &&
+        typeof htmlRes.body === 'string' &&
+        htmlRes.body.includes('Evening Box Cricket') &&
+        !htmlRes.body.includes('SECRET_PHONE_9999999999') &&
+        jsonPubRes.statusCode === 200 &&
+        jsonPubRes.body.activity.shareUrl === 'https://tolli-app.onrender.com/activity/act_open_1' &&
+        !jsonPubRes.body.activity.participantIds,
+      '45. /activity/:id HTML fallback and public JSON omit sensitive participant PII'
+    );
+
+    // Test 46: Invalid / cancelled / completed / expired shared links return friendly 404/410 states
+    const invalidPub = await makeRequest('GET', '/api/activities/missing_id_xyz/public');
+    const cancelPub = await makeRequest('GET', '/api/activities/act_cancelled_1/public');
+    const completePub = await makeRequest('GET', '/api/activities/act_completed_1/public');
+    const expiredPub = await makeRequest('GET', '/api/activities/act_expired_1/public');
+    assert(
+      invalidPub.statusCode === 404 &&
+        invalidPub.body.availabilityState === 'NOT_FOUND' &&
+        cancelPub.statusCode === 410 &&
+        cancelPub.body.availabilityState === 'CANCELLED' &&
+        completePub.statusCode === 410 &&
+        completePub.body.availabilityState === 'COMPLETED' &&
+        expiredPub.statusCode === 410 &&
+        expiredPub.body.availabilityState === 'EXPIRED',
+      '46. Invalid, cancelled, completed, and expired links return exact states'
+    );
+
+    // Test 47: Private activity blocks non-members
+    const privPub = await makeRequest('GET', '/api/activities/act_private_1/public');
+    assert(
+      privPub.statusCode === 403 && privPub.body.availabilityState === 'PRIVATE_RESTRICTED',
+      '47. Private activity returns 403 PRIVATE_RESTRICTED to unauthorized viewers'
+    );
+
+    // Test 48: Unauthenticated join rejected with 401
+    const unauthJoin = await makeRequest('POST', '/api/activities/act_open_1/join', {
+      userName: 'Anon',
+      userUsername: 'anon',
+    });
+    assert(
+      unauthJoin.statusCode === 401 && unauthJoin.body.code === 'UNAUTHORIZED',
+      '48. Unauthenticated join request fails with 401 UNAUTHORIZED'
+    );
+
+    // Test 49: Authenticated user joins open activity cleanly
+    const authUser1 = { Authorization: 'Bearer test-uid:player_1' };
+    const join1 = await makeRequest('POST', '/api/activities/act_open_1/join', {
+      userName: 'Player One',
+      userUsername: 'p1',
+    }, authUser1);
+    assert(
+      join1.statusCode === 200 &&
+        join1.body.success === true &&
+        actEngine.inMemoryActivitiesStore.get('act_open_1').joinedPlayers === 2,
+      '49. Valid open activity join succeeds and increments joinedPlayers'
+    );
+
+    // Test 50: Exact overlapping activity BLOCKS with 409 TIME_CONFLICT
+    actEngine.inMemoryActivitiesStore.set('act_exact_overlap', {
+      title: 'Conflicting Badminton',
+      hostId: 'host_u2',
+      startTimestampMs: baseMs,
+      endTimestampMs: baseMs + hourMs,
+      isInviteOnly: false,
+      totalPlayers: 6,
+      joinedPlayers: 1,
+      participantIds: ['host_u2'],
+      status: 'scheduled',
+    });
+    const overlapExact = await makeRequest('POST', '/api/activities/act_exact_overlap/join', {
+      userName: 'Player One',
+      userUsername: 'p1',
+    }, authUser1);
+    assert(
+      overlapExact.statusCode === 409 &&
+        overlapExact.body.code === 'TIME_CONFLICT' &&
+        overlapExact.body.conflictingActivity?.id === 'act_open_1',
+      '50. Exact time overlap blocks join with 409 TIME_CONFLICT and conflicting activity ref'
+    );
+
+    // Test 51: Partial overlapping activity (starts 30 mins into existing 60m activity) BLOCKS
+    actEngine.inMemoryActivitiesStore.set('act_partial_overlap', {
+      title: 'Partial Overlap Football',
+      hostId: 'host_u2',
+      startTimestampMs: baseMs + 30 * 60 * 1000,
+      endTimestampMs: baseMs + 90 * 60 * 1000,
+      isInviteOnly: false,
+      totalPlayers: 6,
+      joinedPlayers: 1,
+      participantIds: ['host_u2'],
+      status: 'scheduled',
+    });
+    const overlapPartial = await makeRequest('POST', '/api/activities/act_partial_overlap/join', {
+      userName: 'Player One',
+      userUsername: 'p1',
+    }, authUser1);
+    assert(
+      overlapPartial.statusCode === 409 && overlapPartial.body.code === 'TIME_CONFLICT',
+      '51. Partial time overlap blocks join with 409 TIME_CONFLICT'
+    );
+
+    // Test 52: Back-to-back allowed with 0 buffer, blocked when travelBufferMinutes > 0
+    actEngine.inMemoryActivitiesStore.set('act_back_to_back', {
+      title: 'Next Hour Pickleball',
+      hostId: 'host_u2',
+      startTimestampMs: baseMs + hourMs,
+      endTimestampMs: baseMs + 2 * hourMs,
+      isInviteOnly: false,
+      totalPlayers: 6,
+      joinedPlayers: 1,
+      participantIds: ['host_u2'],
+      status: 'scheduled',
+    });
+    const backToBackBuffered = await makeRequest('POST', '/api/activities/act_back_to_back/join', {
+      userName: 'Player One',
+      userUsername: 'p1',
+      travelBufferMinutes: 15,
+    }, authUser1);
+    const backToBackAllowed = await makeRequest('POST', '/api/activities/act_back_to_back/join', {
+      userName: 'Player One',
+      userUsername: 'p1',
+      travelBufferMinutes: 0,
+    }, authUser1);
+    assert(
+      backToBackBuffered.statusCode === 409 &&
+        backToBackBuffered.body.code === 'TIME_CONFLICT' &&
+        backToBackAllowed.statusCode === 200 &&
+        backToBackAllowed.body.success === true,
+      '52. Back-to-back activity respects travelBufferMinutes (blocked at 15m, allowed at 0m)'
+    );
+
+    // Test 53: Different date at same hour is ALLOWED
+    actEngine.inMemoryActivitiesStore.set('act_next_day', {
+      title: 'Tomorrow Cricket',
+      hostId: 'host_u2',
+      startTimestampMs: baseMs + 24 * hourMs,
+      endTimestampMs: baseMs + 25 * hourMs,
+      isInviteOnly: false,
+      totalPlayers: 6,
+      joinedPlayers: 1,
+      participantIds: ['host_u2'],
+      status: 'scheduled',
+    });
+    const nextDayJoin = await makeRequest('POST', '/api/activities/act_next_day/join', {
+      userName: 'Player One',
+      userUsername: 'p1',
+    }, authUser1);
+    assert(
+      nextDayJoin.statusCode === 200 && nextDayJoin.body.success === true,
+      '53. Same clock time on different date is allowed'
+    );
+
+    // Test 54: Pending request counts toward schedule conflict; rejected request does NOT block
+    actEngine.inMemoryActivitiesStore.set('act_pending_slot', {
+      title: 'Invite Only Tennis',
+      hostId: 'host_u3',
+      startTimestampMs: baseMs + 10 * hourMs,
+      endTimestampMs: baseMs + 11 * hourMs,
+      isInviteOnly: true,
+      totalPlayers: 4,
+      joinedPlayers: 1,
+      participantIds: ['host_u3'],
+      status: 'scheduled',
+    });
+    actEngine.inMemoryActivitiesStore.set('act_conflict_with_pending', {
+      title: 'Open Tennis Same Slot',
+      hostId: 'host_u4',
+      startTimestampMs: baseMs + 10 * hourMs,
+      endTimestampMs: baseMs + 11 * hourMs,
+      isInviteOnly: false,
+      totalPlayers: 4,
+      joinedPlayers: 1,
+      participantIds: ['host_u4'],
+      status: 'scheduled',
+    });
+    const reqJoin = await makeRequest('POST', '/api/activities/act_pending_slot/request-join', {
+      userName: 'Player One',
+      userUsername: 'p1',
+    }, authUser1);
+    const conflictWhilePending = await makeRequest('POST', '/api/activities/act_conflict_with_pending/join', {
+      userName: 'Player One',
+      userUsername: 'p1',
+    }, authUser1);
+    // Host declines request -> schedule lock released
+    await makeRequest('POST', '/api/activities/act_pending_slot/respond-request', {
+      targetUid: 'player_1',
+      accept: false,
+      userName: 'Player One',
+    }, { Authorization: 'Bearer test-uid:host_u3' });
+    const afterDecline = await makeRequest('POST', '/api/activities/act_conflict_with_pending/join', {
+      userName: 'Player One',
+      userUsername: 'p1',
+    }, authUser1);
+    assert(
+      reqJoin.statusCode === 200 &&
+        conflictWhilePending.statusCode === 409 &&
+        conflictWhilePending.body.code === 'TIME_CONFLICT' &&
+        afterDecline.statusCode === 200,
+      '54. Active pending request blocks overlap; declined request frees time slot'
+    );
+
+    // Test 55: Duplicate join & host/co-host join blocked cleanly
+    const dupJoin = await makeRequest('POST', '/api/activities/act_open_1/join', {
+      userName: 'Player One',
+      userUsername: 'p1',
+    }, authUser1);
+    const hostJoin = await makeRequest('POST', '/api/activities/act_open_1/join', {
+      userName: 'Host',
+      userUsername: 'host',
+    }, { Authorization: 'Bearer test-uid:host_u1' });
+    const coHostJoin = await makeRequest('POST', '/api/activities/act_open_1/join', {
+      userName: 'CoHost',
+      userUsername: 'cohost',
+    }, { Authorization: 'Bearer test-uid:cohost_u1' });
+    assert(
+      dupJoin.statusCode === 409 &&
+        dupJoin.body.code === 'ALREADY_JOINED' &&
+        hostJoin.statusCode === 409 &&
+        hostJoin.body.code === 'HOST_CANNOT_JOIN' &&
+        coHostJoin.statusCode === 409 &&
+        coHostJoin.body.code === 'HOST_CANNOT_JOIN',
+      '55. Duplicate join and host/co-host double-entry are blocked cleanly'
+    );
+
+    // Test 56: Capacity & waitlist enforcement (with no duplicate waitlist entry)
+    actEngine.inMemoryActivitiesStore.set('act_full_waitlist', {
+      title: 'Full Waitlist Game',
+      hostId: 'host_u5',
+      startTimestampMs: baseMs + 14 * hourMs,
+      endTimestampMs: baseMs + 15 * hourMs,
+      isInviteOnly: false,
+      allowWaitlist: true,
+      totalPlayers: 2,
+      joinedPlayers: 2,
+      participantIds: ['host_u5', 'other_u1'],
+      status: 'scheduled',
+    });
+    const fullReject = await makeRequest('POST', '/api/activities/act_full_waitlist/join', {
+      userName: 'Player One',
+      userUsername: 'p1',
+    }, authUser1);
+    const waitJoin = await makeRequest('POST', '/api/activities/act_full_waitlist/join', {
+      userName: 'Player One',
+      userUsername: 'p1',
+      joinWaitlist: true,
+    }, authUser1);
+    const waitDup = await makeRequest('POST', '/api/activities/act_full_waitlist/join', {
+      userName: 'Player One',
+      userUsername: 'p1',
+      joinWaitlist: true,
+    }, authUser1);
+    assert(
+      fullReject.statusCode === 409 &&
+        fullReject.body.code === 'ACTIVITY_FULL' &&
+        fullReject.body.allowWaitlist === true &&
+        waitJoin.statusCode === 200 &&
+        waitJoin.body.status === 'waitlisted' &&
+        waitDup.statusCode === 409 &&
+        waitDup.body.code === 'ALREADY_WAITLISTED',
+      '56. Full activity enforces waitlist opt-in and prevents duplicate waitlist entries'
+    );
+
+    // Test 57: Concurrent overlapping joins for same user & concurrent 1-spot capacity race across users
+    actEngine.inMemoryActivitiesStore.set('act_race_slot_a', {
+      title: 'Race Overlap A',
+      hostId: 'host_r1',
+      startTimestampMs: baseMs + 18 * hourMs,
+      endTimestampMs: baseMs + 19 * hourMs,
+      isInviteOnly: false,
+      totalPlayers: 4,
+      joinedPlayers: 1,
+      participantIds: ['host_r1'],
+      status: 'scheduled',
+    });
+    actEngine.inMemoryActivitiesStore.set('act_race_slot_b', {
+      title: 'Race Overlap B',
+      hostId: 'host_r2',
+      startTimestampMs: baseMs + 18 * hourMs,
+      endTimestampMs: baseMs + 19 * hourMs,
+      isInviteOnly: false,
+      totalPlayers: 4,
+      joinedPlayers: 1,
+      participantIds: ['host_r2'],
+      status: 'scheduled',
+    });
+    const [raceA, raceB] = await Promise.all([
+      makeRequest('POST', '/api/activities/act_race_slot_a/join', { userName: 'P2', userUsername: 'p2' }, { Authorization: 'Bearer test-uid:player_2' }),
+      makeRequest('POST', '/api/activities/act_race_slot_b/join', { userName: 'P2', userUsername: 'p2' }, { Authorization: 'Bearer test-uid:player_2' }),
+    ]);
+    actEngine.inMemoryActivitiesStore.set('act_last_spot', {
+      title: 'Last Spot Race',
+      hostId: 'host_r3',
+      startTimestampMs: baseMs + 20 * hourMs,
+      endTimestampMs: baseMs + 21 * hourMs,
+      isInviteOnly: false,
+      totalPlayers: 2,
+      joinedPlayers: 1,
+      participantIds: ['host_r3'],
+      status: 'scheduled',
+    });
+    const [capA, capB] = await Promise.all([
+      makeRequest('POST', '/api/activities/act_last_spot/join', { userName: 'P3', userUsername: 'p3' }, { Authorization: 'Bearer test-uid:player_3' }),
+      makeRequest('POST', '/api/activities/act_last_spot/join', { userName: 'P4', userUsername: 'p4' }, { Authorization: 'Bearer test-uid:player_4' }),
+    ]);
+    const overlapSuccessCount = [raceA, raceB].filter((r) => r.statusCode === 200).length;
+    const capSuccessCount = [capA, capB].filter((r) => r.statusCode === 200).length;
+    assert(
+      overlapSuccessCount === 1 &&
+        capSuccessCount === 1 &&
+        actEngine.inMemoryActivitiesStore.get('act_last_spot').joinedPlayers === 2,
+      '57. Concurrent overlapping and capacity races admit at most 1 valid winner'
+    );
+
+    // Test 58: Leave releases seat and frees schedule lock for rejoin/conflict slot
+    const leaveRes = await makeRequest('POST', '/api/activities/act_open_1/leave', {}, authUser1);
+    const rejoinExactAfterLeave = await makeRequest('POST', '/api/activities/act_exact_overlap/join', {
+      userName: 'Player One',
+      userUsername: 'p1',
+    }, authUser1);
+    assert(
+      leaveRes.statusCode === 200 &&
+        leaveRes.body.success === true &&
+        actEngine.inMemoryActivitiesStore.get('act_open_1').joinedPlayers === 1 &&
+        rejoinExactAfterLeave.statusCode === 200,
+      '58. Leaving releases seat and frees overlapping schedule lock'
+    );
+
+    // Test 59: Paid activity payment enforcement & share attribution unique visitor deduplication
+    actEngine.inMemoryActivitiesStore.set('act_paid_1', {
+      title: 'Paid Turf Match',
+      hostId: 'host_u6',
+      startTimestampMs: baseMs + 30 * hourMs,
+      endTimestampMs: baseMs + 31 * hourMs,
+      isInviteOnly: false,
+      requiresOnlinePayment: true,
+      pricePerPerson: 250,
+      totalPlayers: 6,
+      joinedPlayers: 1,
+      participantIds: ['host_u6'],
+      status: 'scheduled',
+    });
+    const unpaidJoin = await makeRequest('POST', '/api/activities/act_paid_1/join', {
+      userName: 'Player One',
+      userUsername: 'p1',
+      paymentVerified: false,
+    }, authUser1);
+    await makeRequest('POST', '/api/activities/act_open_1/share-events', { eventType: 'link_opened', visitorId: 'vis_abc' });
+    await makeRequest('POST', '/api/activities/act_open_1/share-events', { eventType: 'link_opened', visitorId: 'vis_abc' });
+    const shareEvRes = await makeRequest('POST', '/api/activities/act_open_1/share-events', { eventType: 'link_opened', visitorId: 'vis_def' });
+    assert(
+      unpaidJoin.statusCode === 402 &&
+        unpaidJoin.body.code === 'PAYMENT_REQUIRED' &&
+        shareEvRes.statusCode === 200 &&
+        shareEvRes.body.summary?.uniqueVisitorCount === 2,
+      '59. Paid activity blocks unpaid join (402) and share attribution deduplicates repeat visitors'
+    );
+
   } catch (err) {
     console.error('❌ Error executing integration test suite:', err);
     failed++;
