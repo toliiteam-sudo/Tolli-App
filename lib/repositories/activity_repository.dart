@@ -503,7 +503,7 @@ class ActivityRepository {
         'requestedAt': FieldValue.serverTimestamp(),
       });
 
-      // Dispatch notification to host
+      // Dispatch deterministic join-request notification to host (prevents duplicates on repeat requests)
       final actTitle = data['title'] as String? ?? 'Activity';
       if (hostId.isNotEmpty && hostId != uid) {
         await NotificationRepository().createNotification(
@@ -521,6 +521,7 @@ class ActivityRepository {
             senderPhotoUrl: userPhotoUrl,
             requestStatus: 'PENDING',
           ),
+          docId: 'join_${activityId}_$uid',
         );
       }
 

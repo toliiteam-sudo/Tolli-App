@@ -59,6 +59,7 @@ class _CommunityChatScreenState extends State<CommunityChatScreen> {
         .watchCommunityMessages(
       communityId: widget.communityId,
       currentUid: currentUid,
+      isActivityGroup: widget.isActivityGroup,
     )
         .listen((realtimeMessages) {
       if (mounted) {
@@ -109,6 +110,7 @@ class _CommunityChatScreenState extends State<CommunityChatScreen> {
         senderName: authState.displayName.isNotEmpty ? authState.displayName : 'You',
         senderPhotoUrl: authState.avatarUrl ?? user.photoURL,
         text: text,
+        isActivityGroup: widget.isActivityGroup,
       );
     }
   }
@@ -149,6 +151,7 @@ class _CommunityChatScreenState extends State<CommunityChatScreen> {
             senderPhotoUrl: authState.avatarUrl ?? user.photoURL,
             imageUrl: downloadUrl,
             text: '📷 Photo',
+            isActivityGroup: widget.isActivityGroup,
           );
         } else if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
@@ -567,33 +570,35 @@ class _CommunityChatScreenState extends State<CommunityChatScreen> {
                 );
               },
             ),
-            const SizedBox(height: 4),
-            const Divider(height: 1, color: Color(0xFFF1F5F9)),
-            const SizedBox(height: 8),
-            ListTile(
-              contentPadding: EdgeInsets.zero,
-              leading: Container(
-                width: 36,
-                height: 36,
-                decoration: BoxDecoration(
-                  color: const Color(0xFFFEE2E2),
-                  borderRadius: BorderRadius.circular(10),
+            if (widget.onLeaveGroup != null) ...[
+              const SizedBox(height: 4),
+              const Divider(height: 1, color: Color(0xFFF1F5F9)),
+              const SizedBox(height: 8),
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: Container(
+                  width: 36,
+                  height: 36,
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFFEE2E2),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: const Icon(Icons.exit_to_app_rounded, color: Color(0xFFDC2626), size: 20),
                 ),
-                child: const Icon(Icons.exit_to_app_rounded, color: Color(0xFFDC2626), size: 20),
-              ),
-              title: const Text(
-                'Leave Group',
-                style: TextStyle(
-                  fontWeight: FontWeight.w700,
-                  fontSize: 14.5,
-                  color: Color(0xFFDC2626),
+                title: const Text(
+                  'Leave Group',
+                  style: TextStyle(
+                    fontWeight: FontWeight.w700,
+                    fontSize: 14.5,
+                    color: Color(0xFFDC2626),
+                  ),
                 ),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _confirmLeaveGroup();
+                },
               ),
-              onTap: () {
-                Navigator.pop(ctx);
-                _confirmLeaveGroup();
-              },
-            ),
+            ],
           ],
         ),
       ),

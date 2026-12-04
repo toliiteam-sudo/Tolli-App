@@ -4,8 +4,13 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:tolii/main.dart';
 import 'package:tolii/constants/app_assets.dart';
 import 'package:tolii/controllers/activities_controller.dart';
+import 'package:tolii/controllers/notification_controller.dart';
+import 'package:tolii/models/activity_model.dart';
+import 'package:tolii/models/notification_model.dart';
+import 'package:tolii/views/community_screen.dart';
 import 'package:tolii/views/home_screen.dart';
 import 'package:tolii/views/nearby_activities_screen.dart';
+import 'package:tolii/views/notifications_screen.dart';
 import 'package:tolii/widgets/custom_bottom_nav_bar.dart';
 import 'package:tolii/widgets/date_picker_bottom_sheet.dart';
 import 'package:tolii/widgets/filters_bottom_sheet.dart';
@@ -272,5 +277,107 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(pickedResult?['date'], DateTime(2026, 12, 10));
+  });
+
+  testWidgets('NotificationController removes approved/declined join request and duplicates from NotificationsScreen',
+      (WidgetTester tester) async {
+    final notifController = NotificationController.instance;
+    notifController.setTestNotifications([
+      NotificationModel(
+        id: 'n1',
+        recipientId: 'host_1',
+        type: 'join_request',
+        title: 'New join request',
+        body: 'kuldip solanki requested to join Box Cricket',
+        createdAt: DateTime.now(),
+        isRead: false,
+        relatedActivityId: 'act_1',
+        senderId: 'user_kuldip',
+        senderName: 'kuldip solanki',
+        requestStatus: 'PENDING',
+      ),
+      NotificationModel(
+        id: 'n2',
+        recipientId: 'host_1',
+        type: 'join_request',
+        title: 'New join request',
+        body: 'kuldip solanki requested to join Box Cricket',
+        createdAt: DateTime.now(),
+        isRead: false,
+        relatedActivityId: 'act_1',
+        senderId: 'user_kuldip',
+        senderName: 'kuldip solanki',
+        requestStatus: 'PENDING',
+      ),
+      NotificationModel(
+        id: 'n3',
+        recipientId: 'host_1',
+        type: 'request_accepted',
+        title: 'Request accepted!',
+        body: 'Your request to join Box Cricket was accepted.',
+        createdAt: DateTime.now(),
+        isRead: true,
+        relatedActivityId: 'act_2',
+      ),
+    ]);
+
+    await tester.pumpWidget(const MaterialApp(home: NotificationsScreen()));
+    await tester.pump();
+
+    expect(find.text('New join request'), findsNWidgets(2));
+    expect(find.text('Request accepted!'), findsOneWidget);
+
+    await notifController.removeJoinRequestNotification(
+      notificationId: 'n1',
+      activityId: 'act_1',
+      senderId: 'user_kuldip',
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('New join request'), findsNothing);
+    expect(find.text('Request accepted!'), findsOneWidget);
+    expect(notifController.unreadCount, 0);
+  });
+
+  testWidgets('CommunityScreen filters search results and shows created activity groups',
+      (WidgetTester tester) async {
+    final activitiesController = ActivitiesController();
+    activitiesController.reset();
+    activitiesController.addActivity(
+      ActivityModel(
+        id: 'act_group_1',
+        title: 'Sunday Box Cricket',
+        subtitle: 'Today · 7:00 PM · Sidsar',
+        iconAsset: AppAssets.actBoxCricket,
+        joinedPlayers: 2,
+        totalPlayers: 8,
+        pricePerPerson: 100,
+        skillLevel: SkillLevel.allLevels,
+        isHost: true,
+        hostId: 'host_1',
+        date: DateTime.now().add(const Duration(hours: 2)),
+      ),
+    );
+
+    await tester.pumpWidget(const MaterialApp(home: CommunityScreen()));
+    await tester.pump();
+
+    // Created activity group appears under Your Communities with Activity badge
+    expect(find.text('Sunday Box Cricket Chat'), findsOneWidget);
+    expect(find.text('Activity'), findsOneWidget);
+
+    // Search filters both Your Communities and Discover Communities
+    await tester.enterText(find.byType(TextField), 'Sports');
+    await tester.pump();
+
+    expect(find.text('Sunday Box Cricket Chat'), findsNothing);
+    expect(find.text('Sports & Games'), findsOneWidget);
+    expect(find.text('Cycling Crew'), findsNothing);
+    expect(find.text('Weekend Out'), findsNothing);
+
+    // Clear search and match the created activity group by name
+    await tester.enterText(find.byType(TextField), 'Sunday');
+    await tester.pump();
+    expect(find.text('Sunday Box Cricket Chat'), findsOneWidget);
   });
 }

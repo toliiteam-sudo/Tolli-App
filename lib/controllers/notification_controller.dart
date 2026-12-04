@@ -21,6 +21,13 @@ class NotificationController extends ChangeNotifier {
   int get unreadCount => _unreadCount;
   bool get hasUnread => _unreadCount > 0;
 
+  @visibleForTesting
+  void setTestNotifications(List<NotificationModel> items) {
+    _notifications = List<NotificationModel>.from(items);
+    _unreadCount = _notifications.where((n) => !n.isRead).length;
+    notifyListeners();
+  }
+
   NotificationController._internal() {
     _initAuthListener();
   }
@@ -77,6 +84,47 @@ class NotificationController extends ChangeNotifier {
     notifyListeners();
 
     await _repository.markAllAsRead(uid);
+  }
+
+  /// Remove a handled join-request notification (and any duplicate requests from the same sender/activity)
+  Future<void> removeJoinRequestNotification({
+    String? notificationId,
+    String? activityId,
+    String? senderId,
+  }) async {
+    _notifications = _notifications.where((n) {
+      if (notificationId != null && notificationId.isNotEmpty && n.id == notificationId) {
+        return false;
+      }
+      if (n.type == 'join_request' &&
+          activityId != null &&
+          activityId.isNotEmpty &&
+          senderId != null &&
+          senderId.isNotEmpty &&
+          n.relatedActivityId == activityId &&
+          n.senderId == senderId) {
+        return false;
+      }
+      return true;
+    }).toList();
+    _unreadCount = _notifications.where((n) => !n.isRead).length;
+    notifyListeners();
+
+    String uid = '';
+    try {
+      uid = FirebaseAuth.instance.currentUser?.uid ?? '';
+    } catch (_) {}
+
+    if (uid.isNotEmpty) {
+      await _repository.deleteJoinRequestNotifications(
+        recipientUid: uid,
+        notificationId: notificationId,
+        activityId: activityId,
+        senderUid: senderId,
+      );
+    } else if (notificationId != null && notificationId.isNotEmpty) {
+      await _repository.deleteNotification(notificationId);
+    }
   }
 
   @override

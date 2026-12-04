@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import '../constants/app_colors.dart';
 import '../constants/app_typography.dart';
 import '../controllers/activities_controller.dart';
+import '../controllers/notification_controller.dart';
 import '../models/activity_model.dart';
 import '../models/activity_request_model.dart';
 import '../repositories/activity_repository.dart';
@@ -100,6 +101,13 @@ class _PlayersScreenState extends State<PlayersScreen> {
       accept: true,
     );
 
+    if (success) {
+      await NotificationController.instance.removeJoinRequestNotification(
+        activityId: widget.activity.id,
+        senderId: req.uid,
+      );
+    }
+
     if (!mounted) return;
     if (success) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -127,11 +135,18 @@ class _PlayersScreenState extends State<PlayersScreen> {
     if (!isHost) return;
 
     HapticFeedback.lightImpact();
-    await ActivityRepository().respondToJoinRequest(
+    final declined = await ActivityRepository().respondToJoinRequest(
       activityId: widget.activity.id,
       request: req,
       accept: false,
     );
+
+    if (declined) {
+      await NotificationController.instance.removeJoinRequestNotification(
+        activityId: widget.activity.id,
+        senderId: req.uid,
+      );
+    }
 
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(

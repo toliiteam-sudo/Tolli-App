@@ -47,18 +47,86 @@ class NotificationRepository {
     });
   }
 
-  /// Create a new notification in Firestore
-  Future<bool> createNotification(NotificationModel notification) async {
+  /// Create a new notification in Firestore (optionally with deterministic document ID to prevent duplicates)
+  Future<bool> createNotification(
+    NotificationModel notification, {
+    String? docId,
+  }) async {
     if (notification.recipientId.isEmpty) return false;
 
     try {
-      final docRef = _firestoreService.db.collection('notifications').doc();
+      final col = _firestoreService.db.collection('notifications');
+      final docRef = (docId != null && docId.isNotEmpty) ? col.doc(docId) : col.doc();
       final data = notification.toFirestore();
       await docRef.set(data);
       debugPrint('Successfully created notification for recipient ${notification.recipientId}');
       return true;
     } catch (e) {
       debugPrint('Error creating notification: $e');
+      return false;
+    }
+  }
+
+  /// Delete a single notification from Firestore
+  Future<bool> deleteNotification(String notificationId) async {
+    if (notificationId.isEmpty) return false;
+
+    try {
+      await _firestoreService.db
+          .collection('notifications')
+          .doc(notificationId)
+          .delete();
+      return true;
+    } catch (e) {
+      debugPrint('Error deleting notification: $e');
+      return false;
+    }
+  }
+
+  /// Delete a join_request notification and any duplicates for the same activity + sender
+  Future<bool> deleteJoinRequestNotifications({
+    required String recipientUid,
+    String? notificationId,
+    String? activityId,
+    String? senderUid,
+  }) async {
+    try {
+      final batch = _firestoreService.db.batch();
+      final Set<String> deletedIds = {};
+
+      if (notificationId != null && notificationId.isNotEmpty) {
+        batch.delete(_firestoreService.db.collection('notifications').doc(notificationId));
+        deletedIds.add(notificationId);
+      }
+
+      if (recipientUid.isNotEmpty &&
+          activityId != null &&
+          activityId.isNotEmpty &&
+          senderUid != null &&
+          senderUid.isNotEmpty) {
+        final snap = await _firestoreService.db
+            .collection('notifications')
+            .where('recipientId', isEqualTo: recipientUid)
+            .where('type', isEqualTo: 'join_request')
+            .get();
+
+        for (final doc in snap.docs) {
+          final data = doc.data();
+          if (data['relatedActivityId'] == activityId &&
+              data['senderId'] == senderUid &&
+              !deletedIds.contains(doc.id)) {
+            batch.delete(doc.reference);
+            deletedIds.add(doc.id);
+          }
+        }
+      }
+
+      if (deletedIds.isNotEmpty) {
+        await batch.commit();
+      }
+      return true;
+    } catch (e) {
+      debugPrint('Error deleting join request notifications: $e');
       return false;
     }
   }

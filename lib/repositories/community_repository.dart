@@ -5,18 +5,102 @@ import 'package:flutter/foundation.dart';
 import '../models/chat_message_model.dart';
 import '../services/firestore_service.dart';
 
+class ActivityConversationSummary {
+  final String id;
+  final String activityId;
+  final String title;
+  final String lastMessage;
+  final DateTime? lastMessageTime;
+  final int participantCount;
+  final bool isActive;
+
+  const ActivityConversationSummary({
+    required this.id,
+    required this.activityId,
+    required this.title,
+    required this.lastMessage,
+    this.lastMessageTime,
+    required this.participantCount,
+    this.isActive = true,
+  });
+
+  factory ActivityConversationSummary.fromFirestore(
+    DocumentSnapshot<Map<String, dynamic>> doc,
+  ) {
+    final data = doc.data() ?? {};
+    final ts = data['lastMessageTime'] ?? data['createdAt'];
+    DateTime? parsedTime;
+    if (ts is Timestamp) {
+      parsedTime = ts.toDate();
+    } else if (ts is String) {
+      parsedTime = DateTime.tryParse(ts);
+    }
+
+    final participantIds = data['participantIds'];
+    final int count = participantIds is List ? participantIds.length : 1;
+
+    return ActivityConversationSummary(
+      id: doc.id,
+      activityId: data['activityId'] as String? ?? doc.id,
+      title: data['title'] as String? ?? 'Activity Chat',
+      lastMessage: data['lastMessage'] as String? ?? 'Tap to open activity group chat',
+      lastMessageTime: parsedTime,
+      participantCount: count,
+      isActive: data['isActive'] as bool? ?? true,
+    );
+  }
+}
+
 class CommunityRepository {
   final FirestoreService _firestoreService = FirestoreService.instance;
 
-  /// Real-time stream of community messages ordered by creation time
+  DocumentReference<Map<String, dynamic>> _chatRoomRef(
+    String roomId,
+    bool isActivityGroup,
+  ) {
+    return (isActivityGroup
+            ? _firestoreService.conversationsCollection
+            : _firestoreService.communityCollection)
+        .doc(roomId);
+  }
+
+  /// Real-time stream of activity group conversations a user participates in
+  Stream<List<ActivityConversationSummary>> watchUserActivityConversations(String uid) {
+    if (uid.isEmpty) return Stream.value([]);
+    try {
+      return _firestoreService.conversationsCollection
+          .where('participantIds', arrayContains: uid)
+          .snapshots()
+          .map((snapshot) {
+        final list = snapshot.docs
+            .map(ActivityConversationSummary.fromFirestore)
+            .where((c) => c.isActive)
+            .toList();
+        list.sort((a, b) {
+          final aMs = a.lastMessageTime?.millisecondsSinceEpoch ?? 0;
+          final bMs = b.lastMessageTime?.millisecondsSinceEpoch ?? 0;
+          return bMs.compareTo(aMs);
+        });
+        return list;
+      }).handleError((error) {
+        debugPrint('Error in watchUserActivityConversations stream: $error');
+        return <ActivityConversationSummary>[];
+      });
+    } catch (e) {
+      debugPrint('[CommunityRepository] watchUserActivityConversations uninitialized: $e');
+      return Stream.value(<ActivityConversationSummary>[]);
+    }
+  }
+
+  /// Real-time stream of community or activity-group messages ordered by creation time
   Stream<List<ChatMessageModel>> watchCommunityMessages({
     String communityId = 'global',
     required String currentUid,
     int limit = 50,
+    bool isActivityGroup = false,
   }) {
     try {
-      return _firestoreService.communityCollection
-          .doc(communityId)
+      return _chatRoomRef(communityId, isActivityGroup)
           .collection('messages')
           .orderBy('createdAt', descending: false)
           .limit(limit)
@@ -35,22 +119,21 @@ class CommunityRepository {
     }
   }
 
-  /// Send a community message
+  /// Send a community or activity-group text message
   Future<bool> sendCommunityMessage({
     String communityId = 'global',
     required String senderId,
     required String senderName,
     String? senderPhotoUrl,
     required String text,
+    bool isActivityGroup = false,
   }) async {
     final trimmed = text.trim();
     if (trimmed.isEmpty) return false;
 
     try {
-      final msgDocRef = _firestoreService.communityCollection
-          .doc(communityId)
-          .collection('messages')
-          .doc();
+      final roomRef = _chatRoomRef(communityId, isActivityGroup);
+      final msgDocRef = roomRef.collection('messages').doc();
 
       await msgDocRef.set({
         'senderId': senderId,
@@ -60,10 +143,17 @@ class CommunityRepository {
         'createdAt': FieldValue.serverTimestamp(),
       });
 
-      debugPrint('Successfully sent community message in "$communityId"');
+      if (isActivityGroup) {
+        await roomRef.update({
+          'lastMessage': '$senderName: $trimmed',
+          'lastMessageTime': FieldValue.serverTimestamp(),
+        }).catchError((_) {});
+      }
+
+      debugPrint('Successfully sent message in "$communityId" (activityGroup=$isActivityGroup)');
       return true;
     } catch (e) {
-      debugPrint('Error sending community message: $e');
+      debugPrint('Error sending message: $e');
       return false;
     }
   }
@@ -102,12 +192,11 @@ class CommunityRepository {
     String? senderPhotoUrl,
     required String imageUrl,
     String text = '📷 Photo',
+    bool isActivityGroup = false,
   }) async {
     try {
-      final msgDocRef = _firestoreService.communityCollection
-          .doc(communityId)
-          .collection('messages')
-          .doc();
+      final roomRef = _chatRoomRef(communityId, isActivityGroup);
+      final msgDocRef = roomRef.collection('messages').doc();
 
       await msgDocRef.set({
         'senderId': senderId,
@@ -119,7 +208,14 @@ class CommunityRepository {
         'createdAt': FieldValue.serverTimestamp(),
       });
 
-      debugPrint('Successfully sent image message in "$communityId"');
+      if (isActivityGroup) {
+        await roomRef.update({
+          'lastMessage': '$senderName: $text',
+          'lastMessageTime': FieldValue.serverTimestamp(),
+        }).catchError((_) {});
+      }
+
+      debugPrint('Successfully sent image message in "$communityId" (activityGroup=$isActivityGroup)');
       return true;
     } catch (e) {
       debugPrint('Error sending image message: $e');

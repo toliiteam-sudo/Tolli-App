@@ -62,8 +62,15 @@ class NotificationItemModel {
   }
 }
 
-class NotificationsScreen extends StatelessWidget {
+class NotificationsScreen extends StatefulWidget {
   const NotificationsScreen({super.key});
+
+  @override
+  State<NotificationsScreen> createState() => _NotificationsScreenState();
+}
+
+class _NotificationsScreenState extends State<NotificationsScreen> {
+  final Set<String> _processingIds = <String>{};
 
   void _markAllAsRead(BuildContext context) async {
     HapticFeedback.lightImpact();
@@ -80,22 +87,38 @@ class NotificationsScreen extends StatelessWidget {
     }
   }
 
-  void _approveRequest(BuildContext context, NotificationModel item) async {
+  Future<void> _approveRequest(BuildContext context, NotificationModel item) async {
+    if (_processingIds.contains(item.id)) return;
     HapticFeedback.lightImpact();
+
+    setState(() => _processingIds.add(item.id));
     bool success = false;
-    if (item.relatedActivityId != null && item.senderId != null) {
-      success = await ActivityRepository().respondToJoinRequest(
-        activityId: item.relatedActivityId!,
-        request: ActivityRequestModel(
-          uid: item.senderId!,
+    try {
+      if (item.relatedActivityId != null && item.senderId != null) {
+        success = await ActivityRepository().respondToJoinRequest(
           activityId: item.relatedActivityId!,
-          userName: item.senderName ?? 'Player',
-          userUsername: '',
-        ),
-        accept: true,
-      );
+          request: ActivityRequestModel(
+            uid: item.senderId!,
+            activityId: item.relatedActivityId!,
+            userName: item.senderName ?? 'Player',
+            userUsername: '',
+          ),
+          accept: true,
+        );
+      }
+
+      if (success) {
+        await NotificationController.instance.removeJoinRequestNotification(
+          notificationId: item.id,
+          activityId: item.relatedActivityId,
+          senderId: item.senderId,
+        );
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _processingIds.remove(item.id));
+      }
     }
-    await NotificationController.instance.markAsRead(item.id);
 
     if (context.mounted) {
       if (success) {
@@ -120,26 +143,47 @@ class NotificationsScreen extends StatelessWidget {
     }
   }
 
-  void _declineRequest(BuildContext context, NotificationModel item) async {
+  Future<void> _declineRequest(BuildContext context, NotificationModel item) async {
+    if (_processingIds.contains(item.id)) return;
     HapticFeedback.lightImpact();
-    if (item.relatedActivityId != null && item.senderId != null) {
-      await ActivityRepository().respondToJoinRequest(
-        activityId: item.relatedActivityId!,
-        request: ActivityRequestModel(
-          uid: item.senderId!,
+
+    setState(() => _processingIds.add(item.id));
+    bool success = true;
+    try {
+      if (item.relatedActivityId != null && item.senderId != null) {
+        success = await ActivityRepository().respondToJoinRequest(
           activityId: item.relatedActivityId!,
-          userName: item.senderName ?? 'Player',
-          userUsername: '',
-        ),
-        accept: false,
-      );
+          request: ActivityRequestModel(
+            uid: item.senderId!,
+            activityId: item.relatedActivityId!,
+            userName: item.senderName ?? 'Player',
+            userUsername: '',
+          ),
+          accept: false,
+        );
+      }
+
+      if (success) {
+        await NotificationController.instance.removeJoinRequestNotification(
+          notificationId: item.id,
+          activityId: item.relatedActivityId,
+          senderId: item.senderId,
+        );
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _processingIds.remove(item.id));
+      }
     }
-    await NotificationController.instance.markAsRead(item.id);
 
     if (context.mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text('Declined ${item.senderName ?? 'player'}\'s request'),
+          content: Text(
+            success
+                ? 'Declined ${item.senderName ?? 'player'}\'s request'
+                : 'Unable to decline request. Please try again.',
+          ),
           behavior: SnackBarBehavior.floating,
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
         ),

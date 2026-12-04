@@ -4,7 +4,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../constants/app_colors.dart';
 import '../constants/app_typography.dart';
+import '../controllers/activities_controller.dart';
 import '../controllers/auth_controller.dart';
+import '../models/activity_model.dart';
+import '../repositories/activity_repository.dart';
 import '../repositories/community_repository.dart';
 import '../utils/app_transitions.dart';
 import 'community_chat_screen.dart';
@@ -23,6 +26,8 @@ class CommunityModel {
   final String avatarInitials;
   final String membersCount;
   final String description;
+  final bool isActivityGroup;
+  final bool isHostGroup;
 
   const CommunityModel({
     required this.id,
@@ -36,6 +41,8 @@ class CommunityModel {
     required this.avatarInitials,
     this.membersCount = '120+ members',
     this.description = 'Connect with local players, share match updates, and organize games in Bhavnagar!',
+    this.isActivityGroup = false,
+    this.isHostGroup = false,
   });
 }
 
@@ -49,9 +56,13 @@ class CommunityScreen extends StatefulWidget {
 class _CommunityScreenState extends State<CommunityScreen> {
   final TextEditingController _searchController = TextEditingController();
 
+  Set<String> _joinedIds = <String>{};
   List<CommunityModel> _communities = [];
-  late List<CommunityModel> _discoverCommunities;
+  List<ActivityConversationSummary> _activityConversations = [];
+  late List<CommunityModel> _discoverCatalog;
+  String _searchQuery = '';
   StreamSubscription<List<String>>? _joinedSubscription;
+  StreamSubscription<List<ActivityConversationSummary>>? _conversationsSubscription;
 
   static final Map<String, CommunityModel> _catalogMap = {
     'comm_1': const CommunityModel(
@@ -144,24 +155,42 @@ class _CommunityScreenState extends State<CommunityScreen> {
   void initState() {
     super.initState();
     _communities = [];
-    _discoverCommunities = [
+    _discoverCatalog = [
       _catalogMap['disc_1']!,
       _catalogMap['disc_2']!,
       _catalogMap['disc_3']!,
     ];
 
+    _searchController.addListener(_onSearchChanged);
     AuthController.instance.addListener(_onAuthChanged);
-    _initJoinedSubscription();
+    ActivitiesController().addListener(_onActivitiesChanged);
+    _initSubscriptions();
+  }
+
+  void _onSearchChanged() {
+    final next = _searchController.text.trim();
+    if (next != _searchQuery && mounted) {
+      setState(() {
+        _searchQuery = next;
+      });
+    }
+  }
+
+  void _onActivitiesChanged() {
+    if (mounted) {
+      setState(() {});
+    }
   }
 
   void _onAuthChanged() {
     if (mounted) {
-      _initJoinedSubscription();
+      _initSubscriptions();
     }
   }
 
-  void _initJoinedSubscription() {
+  void _initSubscriptions() {
     _joinedSubscription?.cancel();
+    _conversationsSubscription?.cancel();
     String uid = '';
     try {
       uid = FirebaseAuth.instance.currentUser?.uid ?? '';
@@ -172,6 +201,7 @@ class _CommunityScreenState extends State<CommunityScreen> {
           .listen((joinedIds) {
         if (mounted) {
           setState(() {
+            _joinedIds = joinedIds.toSet();
             _communities = joinedIds
                 .map((id) => _catalogMap[id] ?? CommunityModel(
                       id: id,
@@ -187,10 +217,22 @@ class _CommunityScreenState extends State<CommunityScreen> {
           });
         }
       });
+
+      _conversationsSubscription = CommunityRepository()
+          .watchUserActivityConversations(uid)
+          .listen((convs) {
+        if (mounted) {
+          setState(() {
+            _activityConversations = convs;
+          });
+        }
+      });
     } else {
       if (mounted) {
         setState(() {
+          _joinedIds = <String>{};
           _communities = [];
+          _activityConversations = [];
         });
       }
     }
@@ -198,14 +240,117 @@ class _CommunityScreenState extends State<CommunityScreen> {
 
   @override
   void dispose() {
+    _searchController.removeListener(_onSearchChanged);
     AuthController.instance.removeListener(_onAuthChanged);
+    ActivitiesController().removeListener(_onActivitiesChanged);
     _joinedSubscription?.cancel();
+    _conversationsSubscription?.cancel();
     _searchController.dispose();
     super.dispose();
   }
 
+  String _formatConvTime(DateTime? dt) {
+    if (dt == null) return '';
+    final diff = DateTime.now().difference(dt);
+    if (diff.inMinutes < 1) return 'Just now';
+    if (diff.inMinutes < 60) return '${diff.inMinutes}m ago';
+    if (diff.inHours < 24) return '${diff.inHours}h ago';
+    return '${dt.day}/${dt.month}';
+  }
+
+  List<CommunityModel> _buildActivityGroupModels() {
+    final userActs = ActivitiesController().userActivities;
+    final Map<String, ActivityModel> actById = {
+      for (final a in userActs)
+        if (a.id.isNotEmpty) a.id: a,
+    };
+
+    String currentUid = '';
+    try {
+      currentUid = FirebaseAuth.instance.currentUser?.uid ?? '';
+    } catch (_) {}
+
+    final Map<String, CommunityModel> groups = {};
+
+    for (final conv in _activityConversations) {
+      final act = actById[conv.activityId];
+      final bool isHost = act != null && (act.isHost || (currentUid.isNotEmpty && act.hostId == currentUid));
+      final cleanTitle = conv.title.isNotEmpty
+          ? conv.title
+          : (act != null ? '${act.title} Group' : 'Activity Chat');
+      final initials = cleanTitle.trim().isNotEmpty
+          ? cleanTitle.trim().substring(0, cleanTitle.trim().length >= 2 ? 2 : 1).toUpperCase()
+          : 'AC';
+
+      groups[conv.activityId] = CommunityModel(
+        id: conv.id,
+        title: cleanTitle,
+        lastMessage: conv.lastMessage,
+        time: _formatConvTime(conv.lastMessageTime),
+        icon: Icons.sports_rounded,
+        iconColor: const Color(0xFF063E9E),
+        iconBgColor: const Color(0xFFE8F0FE),
+        avatarInitials: initials,
+        membersCount: '${act?.joinedPlayers ?? conv.participantCount} players',
+        description: act?.subtitle ?? 'Activity group chat',
+        isActivityGroup: true,
+        isHostGroup: isHost,
+      );
+    }
+
+    // Fallback: ensure hosted or joined upcoming activities appear immediately even before conversation snapshot arrives
+    for (final act in userActs) {
+      if (act.id.isEmpty || groups.containsKey(act.id)) continue;
+      final bool isHost = act.isHost || (currentUid.isNotEmpty && act.hostId == currentUid);
+      final cleanTitle = '${act.title} Chat';
+      final initials = act.title.trim().isNotEmpty
+          ? act.title.trim().substring(0, act.title.trim().length >= 2 ? 2 : 1).toUpperCase()
+          : 'AC';
+
+      groups[act.id] = CommunityModel(
+        id: act.id,
+        title: cleanTitle,
+        lastMessage: act.subtitle.isNotEmpty ? act.subtitle : 'Tap to open activity group chat',
+        time: '',
+        icon: Icons.sports_rounded,
+        iconColor: const Color(0xFF063E9E),
+        iconBgColor: const Color(0xFFE8F0FE),
+        avatarInitials: initials,
+        membersCount: '${act.joinedPlayers} players',
+        description: act.subtitle,
+        isActivityGroup: true,
+        isHostGroup: isHost,
+      );
+    }
+
+    return groups.values.toList();
+  }
+
+  bool _matchesQuery(CommunityModel item, String query) {
+    if (query.isEmpty) return true;
+    final q = query.toLowerCase();
+    return item.title.toLowerCase().contains(q) ||
+        item.lastMessage.toLowerCase().contains(q) ||
+        item.description.toLowerCase().contains(q);
+  }
+
   void _openChat(CommunityModel community) {
     HapticFeedback.lightImpact();
+    final VoidCallback? onLeave = (community.isActivityGroup && community.isHostGroup)
+        ? null
+        : () async {
+            final uid = FirebaseAuth.instance.currentUser?.uid ?? '';
+            if (uid.isEmpty) return;
+            if (community.isActivityGroup) {
+              await ActivityRepository().leaveActivity(community.id, uid);
+            } else {
+              await CommunityRepository().leaveCommunity(
+                communityId: community.id,
+                uid: uid,
+              );
+            }
+          };
+
     Navigator.of(context).push(
       AppTransitions.slidePageRoute(
         CommunityChatScreen(
@@ -213,15 +358,8 @@ class _CommunityScreenState extends State<CommunityScreen> {
           title: community.title,
           membersCount: community.membersCount,
           avatarInitials: community.avatarInitials,
-          onLeaveGroup: () async {
-            final uid = FirebaseAuth.instance.currentUser?.uid ?? '';
-            if (uid.isNotEmpty) {
-              await CommunityRepository().leaveCommunity(
-                communityId: community.id,
-                uid: uid,
-              );
-            }
-          },
+          isActivityGroup: community.isActivityGroup,
+          onLeaveGroup: onLeave,
         ),
       ),
     );
@@ -384,6 +522,18 @@ class _CommunityScreenState extends State<CommunityScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final allYourGroups = <CommunityModel>[
+      ..._buildActivityGroupModels(),
+      ..._communities,
+    ];
+    final filteredYourGroups = allYourGroups
+        .where((item) => _matchesQuery(item, _searchQuery))
+        .toList();
+    final filteredDiscover = _discoverCatalog
+        .where((item) =>
+            !_joinedIds.contains(item.id) && _matchesQuery(item, _searchQuery))
+        .toList();
+
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value: const SystemUiOverlayStyle(
         statusBarColor: Colors.transparent,
@@ -401,9 +551,20 @@ class _CommunityScreenState extends State<CommunityScreen> {
             Container(
               color: const Color(0xFFF8FAFC),
               padding: const EdgeInsets.fromLTRB(16, 14, 16, 8),
-              child: const ToliHeader(
-                title: 'Hey!',
-                subtitle: 'Bhavnagar',
+              child: ListenableBuilder(
+                listenable: AuthController.instance,
+                builder: (context, _) {
+                  final state = AuthController.instance.state;
+                  final firstName = state.firstName.trim();
+                  final title = firstName.isNotEmpty ? 'Hey $firstName!' : 'Hey!';
+                  final city = state.selectedCity.trim().isNotEmpty
+                      ? state.selectedCity.trim()
+                      : 'Bhavnagar';
+                  return ToliHeader(
+                    title: title,
+                    subtitle: city,
+                  );
+                },
               ),
             ),
 
@@ -443,7 +604,7 @@ class _CommunityScreenState extends State<CommunityScreen> {
                           color: const Color(0xFF0F172A),
                         ),
                         decoration: InputDecoration(
-                          hintText: 'Search activities, people or places',
+                          hintText: 'Search communities or activity groups',
                           hintStyle: AppTypography.caption.copyWith(
                             fontSize: 14,
                             color: const Color(0xFF94A3B8),
@@ -456,6 +617,17 @@ class _CommunityScreenState extends State<CommunityScreen> {
                         ),
                       ),
                     ),
+                    if (_searchQuery.isNotEmpty)
+                      GestureDetector(
+                        onTap: () {
+                          _searchController.clear();
+                        },
+                        child: const Icon(
+                          Icons.close_rounded,
+                          size: 18,
+                          color: Color(0xFF94A3B8),
+                        ),
+                      ),
                   ],
                 ),
               ),
@@ -489,8 +661,8 @@ class _CommunityScreenState extends State<CommunityScreen> {
                       ),
                       const SizedBox(height: 14),
 
-              // Communities Card List
-              if (_communities.isEmpty)
+              // Communities & Activity Groups Card List
+              if (filteredYourGroups.isEmpty)
                 Container(
                   width: double.infinity,
                   padding: const EdgeInsets.all(24),
@@ -501,10 +673,17 @@ class _CommunityScreenState extends State<CommunityScreen> {
                   ),
                   child: Column(
                     children: [
-                      const Icon(Icons.groups_outlined, size: 36, color: Color(0xFF94A3B8)),
+                      Icon(
+                        _searchQuery.isNotEmpty ? Icons.search_off_rounded : Icons.groups_outlined,
+                        size: 36,
+                        color: const Color(0xFF94A3B8),
+                      ),
                       const SizedBox(height: 8),
                       Text(
-                        'No joined communities yet',
+                        _searchQuery.isNotEmpty
+                            ? 'No matching communities or groups'
+                            : 'No joined communities or activity groups yet',
+                        textAlign: TextAlign.center,
                         style: AppTypography.titleMedium.copyWith(
                           fontSize: 14,
                           fontWeight: FontWeight.w600,
@@ -513,7 +692,10 @@ class _CommunityScreenState extends State<CommunityScreen> {
                       ),
                       const SizedBox(height: 4),
                       Text(
-                        'Join a community below to start chatting!',
+                        _searchQuery.isNotEmpty
+                            ? 'Try searching a different community or activity name.'
+                            : 'Join a community below or create an activity to start chatting!',
+                        textAlign: TextAlign.center,
                         style: AppTypography.caption.copyWith(
                           fontSize: 12,
                           color: const Color(0xFF94A3B8),
@@ -537,10 +719,10 @@ class _CommunityScreenState extends State<CommunityScreen> {
                     ],
                   ),
                   child: Column(
-                    children: _communities.asMap().entries.map((entry) {
+                    children: filteredYourGroups.asMap().entries.map((entry) {
                       final idx = entry.key;
                       final comm = entry.value;
-                      final isLast = idx == _communities.length - 1;
+                      final isLast = idx == filteredYourGroups.length - 1;
 
                       return Column(
                         children: [
@@ -573,15 +755,39 @@ class _CommunityScreenState extends State<CommunityScreen> {
                                     child: Column(
                                       crossAxisAlignment: CrossAxisAlignment.start,
                                       children: [
-                                        Text(
-                                          comm.title,
-                                          style: AppTypography.titleMedium.copyWith(
-                                            fontSize: 14.5,
-                                            fontWeight: FontWeight.w700,
-                                            color: const Color(0xFF0F172A),
-                                          ),
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
+                                        Row(
+                                          children: [
+                                            Flexible(
+                                              child: Text(
+                                                comm.title,
+                                                style: AppTypography.titleMedium.copyWith(
+                                                  fontSize: 14.5,
+                                                  fontWeight: FontWeight.w700,
+                                                  color: const Color(0xFF0F172A),
+                                                ),
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                              ),
+                                            ),
+                                            if (comm.isActivityGroup) ...[
+                                              const SizedBox(width: 6),
+                                              Container(
+                                                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                                decoration: BoxDecoration(
+                                                  color: const Color(0xFFEFF6FF),
+                                                  borderRadius: BorderRadius.circular(6),
+                                                ),
+                                                child: const Text(
+                                                  'Activity',
+                                                  style: TextStyle(
+                                                    fontSize: 10,
+                                                    fontWeight: FontWeight.w700,
+                                                    color: AppColors.primary,
+                                                  ),
+                                                ),
+                                              ),
+                                            ],
+                                          ],
                                         ),
                                         const SizedBox(height: 2),
                                         Text(
@@ -651,36 +857,44 @@ class _CommunityScreenState extends State<CommunityScreen> {
               const SizedBox(height: 26),
 
               // 4. "Discover Communities" Section
-              Text(
-                'Discover Communities',
-                style: AppTypography.headline.copyWith(
-                  fontSize: 18,
-                  fontWeight: FontWeight.w800,
-                  color: const Color(0xFF0F172A),
+              if (filteredDiscover.isNotEmpty) ...[
+                Text(
+                  'Discover Communities',
+                  style: AppTypography.headline.copyWith(
+                    fontSize: 18,
+                    fontWeight: FontWeight.w800,
+                    color: const Color(0xFF0F172A),
+                  ),
                 ),
-              ),
-              const SizedBox(height: 14),
+                const SizedBox(height: 14),
 
-              Row(
-                children: _discoverCommunities.asMap().entries.map((entry) {
-                  final idx = entry.key;
-                  final comm = entry.value;
-                  final isLast = idx == _discoverCommunities.length - 1;
+                Row(
+                  children: [
+                    ...filteredDiscover.asMap().entries.map((entry) {
+                      final idx = entry.key;
+                      final comm = entry.value;
+                      final isLast = idx == filteredDiscover.length - 1;
 
-                  return Expanded(
-                    child: Padding(
-                      padding: EdgeInsets.only(right: isLast ? 0 : 10),
-                      child: _buildDiscoverCard(
-                        icon: comm.icon,
-                        iconColor: comm.iconColor,
-                        cardBg: comm.iconBgColor,
-                        title: comm.title,
-                        onTap: () => _showJoinCommunityDialog(comm),
-                      ),
-                    ),
-                  );
-                }).toList(),
-              ),
+                      return Expanded(
+                        child: Padding(
+                          padding: EdgeInsets.only(right: isLast ? 0 : 10),
+                          child: _buildDiscoverCard(
+                            icon: comm.icon,
+                            iconColor: comm.iconColor,
+                            cardBg: comm.iconBgColor,
+                            title: comm.title,
+                            onTap: () => _showJoinCommunityDialog(comm),
+                          ),
+                        ),
+                      );
+                    }),
+                    if (filteredDiscover.length == 1)
+                      const Spacer(flex: 2)
+                    else if (filteredDiscover.length == 2)
+                      const Spacer(flex: 1),
+                  ],
+                ),
+              ],
 
               SizedBox(height: MediaQuery.of(context).padding.bottom + 90),
             ],
