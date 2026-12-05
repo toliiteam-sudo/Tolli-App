@@ -99,7 +99,7 @@ class CustomBottomNavBar extends StatelessWidget {
               // 4. Venues (Index 3)
               _buildNavIcon(
                 index: 3,
-                iconData: Icons.stadium_outlined,
+                asset: AppAssets.venuesNavPng,
               ),
 
               // 5. Messages (Index 4)

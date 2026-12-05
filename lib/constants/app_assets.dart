@@ -41,6 +41,7 @@ class AppAssets {
   // Bottom Navigation Icons
   static const String homeNavPng = 'assets/images/HOME_NAV.png';
   static const String activitiesNavPng = 'assets/images/activities_nav.png';
+  static const String venuesNavPng = 'assets/images/venues_nav.png';
   static const String communityNavPng = 'assets/images/community_nav.png';
   static const String profileNavPng = 'assets/images/profile_nav.png';
 
