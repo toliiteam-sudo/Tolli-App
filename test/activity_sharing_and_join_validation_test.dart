@@ -7,6 +7,7 @@ import 'package:tolii/services/deep_link_service.dart';
 import 'package:tolii/services/toli_share_service.dart';
 import 'package:tolii/utils/activity_schedule_validator.dart';
 import 'package:tolii/widgets/activity_share_sheet.dart';
+import 'package:tolii/widgets/invite_players_sheet.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -409,6 +410,41 @@ void main() {
       expect(waitlistResult.success, isTrue);
       expect(waitlistResult.status, equals('waitlisted'));
       expect(waitlistResult.allowWaitlist, isTrue);
+    });
+
+    testWidgets('19. InvitePlayersBottomSheet Copy Link uses canonical Render activity URL instead of legacy tolii.app',
+        (WidgetTester tester) async {
+      String? copiedText;
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        (MethodCall call) async {
+          if (call.method == 'Clipboard.setData') {
+            copiedText = (call.arguments as Map)['text'] as String?;
+          }
+          return null;
+        },
+      );
+      addTearDown(() {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(SystemChannels.platform, null);
+      });
+
+      final activity = buildActivity(id: 'invite_act_77');
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: SingleChildScrollView(
+              child: InvitePlayersBottomSheet(activity: activity),
+            ),
+          ),
+        ),
+      );
+
+      await tester.tap(find.text('Copy Link'));
+      await tester.pumpAndSettle();
+
+      expect(copiedText, equals('https://tolli-app.onrender.com/activity/invite_act_77'));
+      expect(copiedText, isNot(contains('tolii.app')));
     });
   });
 }

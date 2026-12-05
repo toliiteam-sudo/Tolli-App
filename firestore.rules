@@ -18,6 +18,13 @@ service cloud.firestore {
              && get(/databases/$(database)/documents/activities/$(activityId)).data.hostId == request.auth.uid;
     }
 
+    // Post-write host check required when creating activity + host participant doc in the same WriteBatch
+    function isActivityHostAfter(activityId) {
+      return isAuthenticated()
+             && existsAfter(/databases/$(database)/documents/activities/$(activityId))
+             && getAfter(/databases/$(database)/documents/activities/$(activityId)).data.hostId == request.auth.uid;
+    }
+
     // Users Collection Security Rules
     match /users/{userId} {
       allow read: if isAuthenticated();
@@ -75,7 +82,7 @@ service cloud.firestore {
         allow create: if isAuthenticated()
                       && request.auth.uid == participantUid
                       && request.resource.data.isHost == true
-                      && isActivityHost(activityId);
+                      && isActivityHostAfter(activityId);
         allow update, delete: if false;
       }
 

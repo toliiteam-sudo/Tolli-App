@@ -8,6 +8,7 @@ import '../constants/app_typography.dart';
 import '../controllers/auth_controller.dart';
 import '../models/chat_message_model.dart';
 import '../repositories/community_repository.dart';
+import '../services/deep_link_service.dart';
 import '../services/toli_share_service.dart';
 import '../widgets/toli_confirmation_dialog.dart';
 
@@ -363,7 +364,9 @@ class _CommunityChatScreenState extends State<CommunityChatScreen> {
                   const SizedBox(width: 10),
                   Expanded(
                     child: Text(
-                      'https://tolii.app/community/${widget.avatarInitials.toLowerCase()}',
+                      widget.isActivityGroup
+                          ? DeepLinkService.buildActivityShareUrl(widget.communityId)
+                          : '${DeepLinkService.renderBaseUrl}/community/${widget.avatarInitials.toLowerCase()}',
                       style: AppTypography.bodySubtitle.copyWith(
                         fontSize: 13,
                         color: const Color(0xFF0F172A),
@@ -375,11 +378,16 @@ class _CommunityChatScreenState extends State<CommunityChatScreen> {
                   ),
                   GestureDetector(
                     onTap: () {
+                      final shareUrl = widget.isActivityGroup
+                          ? DeepLinkService.buildActivityShareUrl(widget.communityId)
+                          : '${DeepLinkService.renderBaseUrl}/community/${widget.avatarInitials.toLowerCase()}';
                       Navigator.pop(ctx);
                       ToliShareService.copyLink(
                         context,
-                        url: 'https://tolii.app/community/${widget.avatarInitials.toLowerCase()}',
-                        message: 'Community invite link copied!',
+                        url: shareUrl,
+                        message: widget.isActivityGroup
+                            ? 'Activity invite link copied!'
+                            : 'Community invite link copied!',
                       );
                     },
                     child: Container(
