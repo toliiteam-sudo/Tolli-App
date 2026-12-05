@@ -56,7 +56,12 @@ void main() {
     expect(find.text('Nearby activities'), findsOneWidget);
 
     // Tap on Venues Icon (4th tab icon)
-    final venuesIcon = find.byIcon(Icons.stadium_outlined);
+    final venuesIcon = find.byWidgetPredicate(
+      (widget) =>
+          widget is Image &&
+          widget.image is AssetImage &&
+          (widget.image as AssetImage).assetName == AppAssets.venuesNavPng,
+    );
     expect(venuesIcon, findsOneWidget);
     await tester.tap(venuesIcon);
     await tester.pump(const Duration(milliseconds: 500));
@@ -200,6 +205,17 @@ void main() {
 
     final addIcon = tester.widget<Icon>(find.byIcon(Icons.add_rounded));
     expect(addIcon.size, greaterThanOrEqualTo(30));
+
+    final venuesImg = tester.widget<Image>(
+      find.byWidgetPredicate(
+        (widget) =>
+            widget is Image &&
+            widget.image is AssetImage &&
+            (widget.image as AssetImage).assetName == AppAssets.venuesNavPng,
+      ),
+    );
+    expect(venuesImg.width, equals(24));
+    expect(venuesImg.height, equals(24));
   });
 
   testWidgets('HomeScreen Popular Near You redirects to Venues tab',

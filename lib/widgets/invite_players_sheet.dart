@@ -4,6 +4,7 @@ import '../constants/app_colors.dart';
 import '../constants/app_typography.dart';
 import '../controllers/activities_controller.dart';
 import '../models/activity_model.dart';
+import '../services/deep_link_service.dart';
 import '../services/toli_share_service.dart';
 
 class InvitePlayersBottomSheet extends StatefulWidget {
@@ -60,7 +61,10 @@ class _InvitePlayersBottomSheetState extends State<InvitePlayersBottomSheet> {
         if (widget.activity != null) {
           ToliShareService.shareActivity(context, widget.activity!);
         } else {
-          ToliShareService.shareTextRaw(context, text: 'Check out activities on TOLII! https://tolii.app');
+          ToliShareService.shareTextRaw(
+            context,
+            text: 'Check out activities on TOLII! ${DeepLinkService.renderBaseUrl}',
+          );
         }
         break;
       case 'squads':
@@ -71,7 +75,9 @@ class _InvitePlayersBottomSheetState extends State<InvitePlayersBottomSheet> {
         );
         break;
       case 'copy':
-        final url = 'https://tolii.app/activity/${widget.activity?.id ?? '123'}';
+        final url = widget.activity != null && widget.activity!.id.isNotEmpty
+            ? DeepLinkService.buildActivityShareUrl(widget.activity!.id)
+            : DeepLinkService.renderBaseUrl;
         ToliShareService.copyLink(context, url: url, message: 'Invite link copied to clipboard!');
         break;
       case 'external':

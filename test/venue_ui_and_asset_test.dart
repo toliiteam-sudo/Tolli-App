@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:tolii/constants/app_assets.dart';
 import 'package:tolii/repositories/venue_repository.dart';
 import 'package:tolii/views/venues_landing_screen.dart';
 import 'package:tolii/views/select_court_date_slot_screen.dart';
@@ -88,7 +89,7 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('CustomBottomNavBar uses Icons.stadium_outlined and renders without error', (tester) async {
+    testWidgets('CustomBottomNavBar uses AppAssets.venuesNavPng and renders without error', (tester) async {
       await tester.pumpWidget(
         MaterialApp(
           home: Scaffold(
@@ -101,7 +102,16 @@ void main() {
       );
 
       await tester.pumpAndSettle();
-      expect(find.byIcon(Icons.stadium_outlined), findsOneWidget);
+      final venuesFinder = find.byWidgetPredicate(
+        (widget) =>
+            widget is Image &&
+            widget.image is AssetImage &&
+            (widget.image as AssetImage).assetName == AppAssets.venuesNavPng,
+      );
+      expect(venuesFinder, findsOneWidget);
+      final venuesImg = tester.widget<Image>(venuesFinder);
+      expect(venuesImg.width, equals(24));
+      expect(venuesImg.height, equals(24));
       expect(tester.takeException(), isNull);
     });
   });

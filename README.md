@@ -1,7 +1,7 @@
 # TOLII — Master Architecture, Engineering Rules & Maintainer Guide
 
 > **Repository:** `tolii` (Base Branch: `dev`)  
-> **Last Updated:** December 4, 2026  
+> **Last Updated:** December 5, 2026  
 > **Stack:** Flutter (Android / iOS), Node.js Express Backend (Render), Cloud Firestore, Firebase Auth, Firebase Storage, Razorpay (Test Mode)  
 
 This is the **single maintained project & rules document** for the TOLII repository. All redundant `.md` docs and old root report `.txt` files have been consolidated here to keep the Git repository clean and strictly limited to working source code, configuration, tests, and this maintainer guide.
@@ -169,6 +169,15 @@ dart tools/benchmark_otp.dart
 ---
 
 ## 6. Developer Work Log
+
+### December 5, 2026 (`fix/activity-create-rules-share-2026-12-05`)
+- **Firestore Batch Rule Fix (`firestore.rules`):**
+  - Fixed `[cloud_firestore/permission-denied]` when creating new activities (`ActivityRepository.createActivity` `WriteBatch` creates `activities/{id}`, `participants/{hostUid}`, and `conversations/{id}` atomically): added `isActivityHostAfter(activityId)` using `existsAfter`/`getAfter` for `participants/{uid}` `allow create` because pre-batch `get()` failed before the parent activity document was committed.
+- **Removed Remaining `tolii.app` Share URLs:**
+  - Updated `InvitePlayersBottomSheet` (Add Players -> Copy Link & public share), `ToliShareService` (`shareProfile`, `shareCommunity`, `shareVenue`), and `CommunityChatScreen` copy/share links to use `DeepLinkService.buildActivityShareUrl` / `DeepLinkService.renderBaseUrl` (`https://tolli-app.onrender.com/...`) so WhatsApp & Copy Link open TOLII via verified Android App Links.
+- **Venues Navigation Bar Icon:**
+  - Normalized uploaded building+pin icon to `assets/images/venues_nav.png` (`88x88` transparent ARGB, `82x74` visible content matching `community_nav.png`/`activities_nav.png`/`HOME_NAV.png`), registered `AppAssets.venuesNavPng`, and wired `CustomBottomNavBar` (`24x24` `BoxFit.contain` with uniform active `#063E9E` / inactive `#94A3B8` tinting).
+- **Verification:** `flutter analyze --no-pub` (`0 issues`), `flutter test --no-pub` (`153/153 passed`), `flutter build apk --debug --no-pub` passed.
 
 ### December 4, 2026 (`fix/notifications-community-groups-2026-12-04`)
 - **Activity Share Links, App/Universal Links & Web Fallback:**
