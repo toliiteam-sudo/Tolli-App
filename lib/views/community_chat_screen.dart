@@ -16,6 +16,7 @@ import '../modules/chat/widgets/chat_message_ticks.dart';
 import '../modules/chat/widgets/chat_poll_bubble.dart';
 import '../modules/chat/widgets/chat_system_pill.dart';
 import '../modules/chat/widgets/create_poll_sheet.dart';
+import '../services/deep_link_service.dart';
 import '../services/toli_share_service.dart';
 import '../widgets/toli_confirmation_dialog.dart';
 
@@ -137,7 +138,7 @@ class _CommunityChatScreenState extends State<CommunityChatScreen> {
     final picked = await ChatLocationPickerScreen.pickLocation(
       context,
       initialCenter: initial,
-      defaultLabel: act?.venueName ?? 'Meetup Spot',
+      defaultLabel: 'Current Location',
     );
     if (picked != null) {
       await _presenter.sendLocation(picked);
@@ -698,6 +699,11 @@ class _CommunityChatScreenState extends State<CommunityChatScreen> {
         location: msg.locationData!,
         isMe: isMe,
         onTap: () => ChatLocationPickerScreen.viewLocation(context, msg.locationData!),
+        onOpenGoogleMaps: () => DeepLinkService.openInGoogleMaps(
+          latitude: msg.locationData!.latitude,
+          longitude: msg.locationData!.longitude,
+          label: msg.locationData!.name,
+        ),
       );
     } else if (msg.isImage || msg.isVideo) {
       content = ChatMediaBubble(message: msg);

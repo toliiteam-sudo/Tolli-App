@@ -1,8 +1,12 @@
 import 'dart:async';
+import 'dart:convert';
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_storage/firebase_storage.dart';
 import 'package:flutter/foundation.dart';
+import 'package:http/http.dart' as http;
 import '../models/chat_message_model.dart';
+import '../services/activity_backend_service.dart';
 import '../services/firestore_service.dart';
 
 class ActivityConversationSummary {
@@ -102,11 +106,11 @@ class CommunityRepository {
     try {
       return _chatRoomRef(communityId, isActivityGroup)
           .collection('messages')
-          .orderBy('createdAt', descending: false)
+          .orderBy('createdAt', descending: true)
           .limit(limit)
           .snapshots()
           .map((snapshot) {
-        return snapshot.docs.map((doc) {
+        return snapshot.docs.reversed.map((doc) {
           return ChatMessageModel.fromFirestore(doc, currentUid);
         }).toList();
       }).handleError((error) {
@@ -196,32 +200,74 @@ class CommunityRepository {
     }
   }
 
-  /// Upload image or video media to Firebase Storage and return download URL
+  /// Upload image or video media to Firebase Storage, falling back cleanly when Storage is unavailable.
   Future<String?> uploadChatMedia({
     required String communityId,
     required dynamic mediaFile, // XFile
     bool isVideo = false,
   }) async {
+    final Uint8List bytes;
     try {
-      final fileName = '${DateTime.now().millisecondsSinceEpoch}_${mediaFile.name}';
-      final folder = isVideo ? 'chat_videos' : 'chat_images';
-      final contentType = isVideo ? 'video/mp4' : 'image/jpeg';
+      bytes = await mediaFile.readAsBytes();
+    } catch (e) {
+      debugPrint('Error reading chat media bytes: $e');
+      return null;
+    }
+
+    final fileName = '${DateTime.now().millisecondsSinceEpoch}_${mediaFile.name}';
+    final folder = isVideo ? 'chat_videos' : 'chat_images';
+    final contentType = isVideo ? 'video/mp4' : 'image/jpeg';
+
+    try {
       final ref = FirebaseStorage.instance
           .ref()
           .child(folder)
           .child(communityId)
           .child(fileName);
-
-      final bytes = await mediaFile.readAsBytes();
       final uploadTask = await ref.putData(
         bytes,
         SettableMetadata(contentType: contentType),
       );
       return await uploadTask.ref.getDownloadURL();
     } catch (e) {
-      debugPrint('Error uploading chat media: $e');
+      debugPrint('Firebase Storage unavailable ($e); attempting Render media fallback...');
+    }
+
+    if (isVideo || bytes.length > 680 * 1024) {
+      debugPrint('Media fallback skipped (video=$isVideo, size=${bytes.length} bytes).');
       return null;
     }
+
+    final b64 = base64Encode(bytes);
+    try {
+      final token = await FirebaseAuth.instance.currentUser?.getIdToken();
+      if (token != null && token.isNotEmpty) {
+        final resp = await http
+            .post(
+              Uri.parse('${ActivityBackendService.baseUrl}/api/chat-media/upload'),
+              headers: {
+                'Content-Type': 'application/json',
+                'Authorization': 'Bearer $token',
+              },
+              body: jsonEncode({
+                'communityId': communityId,
+                'contentType': contentType,
+                'dataBase64': b64,
+              }),
+            )
+            .timeout(const Duration(seconds: 12));
+        if (resp.statusCode == 200) {
+          final parsed = jsonDecode(resp.body) as Map<String, dynamic>;
+          final url = parsed['url'] as String?;
+          if (url != null && url.isNotEmpty) return url;
+        }
+      }
+    } catch (e) {
+      debugPrint('Render media upload fallback skipped: $e');
+    }
+
+    // Immediate offline/pre-deploy fallback for compact JPEG photos (<650 KB)
+    return 'data:$contentType;base64,$b64';
   }
 
   /// Upload image to Firebase Storage and return download URL

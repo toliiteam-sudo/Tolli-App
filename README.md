@@ -183,6 +183,9 @@ dart tools/benchmark_otp.dart
 - **Single System Share & Link Approval Guard:**
   - Simplified activity & chat sharing to invoke only the regular OS share popup (`ToliShareService.shareActivity` / `Share.share`), removing the multi-option custom sheet from `ActivityDetailScreen` and `CommunityChatScreen`.
   - Enforced host approval for any join arriving from a shared activity link (`ActivityDetailScreen` `openedFromShareLink` + backend `/join` `viaShareLink` check).
+- **Resilient Chat Photo Sharing & Exact GPS / Google Maps:**
+  - Added backend media upload/serve endpoints (`POST /api/chat-media/upload`, `GET /api/chat-media/:mediaId` backed by `chat_media/{mediaId}` in Firestore + `firestore.rules` read rule) and inline `data:image/...;base64,...` fallback (`CommunityRepository.uploadChatMedia`, `ChatMediaBubble` `Image.memory`) so photos send even without a provisioned Firebase Storage bucket.
+  - Upgraded `ChatLocationPickerScreen` to `LocationAccuracy.best` (`getLastKnownPosition` warm-up + live GPS status pill + `Current Location` default) and added native `openGoogleMaps` deep-linking (`DeepLinkService.openInGoogleMaps`, `MainActivity.kt`, `AppDelegate.swift`, `AndroidManifest.xml`) accessible directly from `ChatLocationBubble` (`Open in Google Maps`) and the map viewer.
 
 ### December 5, 2026 (`fix/activity-create-rules-share-2026-12-05`)
 - **Firestore Batch Rule Fix (`firestore.rules`):**

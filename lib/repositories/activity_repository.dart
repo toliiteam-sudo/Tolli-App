@@ -432,6 +432,18 @@ class ActivityRepository {
     );
 
     if (backendResult.code != 'ENDPOINT_UNAVAILABLE') {
+      if (backendResult.success &&
+          backendResult.status == 'joined' &&
+          !backendResult.chatSystemEventLogged) {
+        await _ensureActivityJoinSystemMessage(
+          activityId: activity.id,
+          joinedUid: uid,
+          joinedName: userName,
+          actorUid: uid,
+          fallbackTitle: activity.title,
+          seedParticipantIds: activity.participantIds,
+        );
+      }
       return backendResult;
     }
 
@@ -640,18 +652,36 @@ class ActivityRepository {
             'lastMessage': '$userName joined the group',
             'lastMessageTime': FieldValue.serverTimestamp(),
           });
-          final sysMsgRef = conversationRef.collection('messages').doc();
-          transaction.set(sysMsgRef, {
-            'senderId': uid,
-            'senderName': 'System',
-            'text': '$userName joined the group',
-            'type': 'system',
-            'eventType': 'user_joined',
-            'deliveredTo': [uid],
-            'readBy': [uid],
-            'createdAt': FieldValue.serverTimestamp(),
-          });
+        } else {
+          final mergedPIds = <String>{...participantIds, uid}.toList();
+          transaction.set(
+            conversationRef,
+            {
+              'id': activityId,
+              'activityId': activityId,
+              'title': '${(data['title'] as String? ?? 'Activity')} Chat',
+              'type': 'activity_group',
+              'participantIds': mergedPIds,
+              'lastMessage': '$userName joined the group',
+              'lastMessageTime': FieldValue.serverTimestamp(),
+              'createdAt': FieldValue.serverTimestamp(),
+              'isActive': true,
+            },
+            SetOptions(merge: true),
+          );
         }
+        final sysMsgRef = conversationRef.collection('messages').doc();
+        transaction.set(sysMsgRef, {
+          'senderId': uid,
+          'senderName': 'System',
+          'text': '$userName joined the group',
+          'type': 'system',
+          'eventType': 'user_joined',
+          'targetUid': uid,
+          'deliveredTo': [uid],
+          'readBy': [uid],
+          'createdAt': FieldValue.serverTimestamp(),
+        });
 
         return true;
       });
@@ -858,6 +888,14 @@ class ActivityRepository {
       );
       if (backendResult.code != 'ENDPOINT_UNAVAILABLE') {
         if (backendResult.success) {
+          if (accept && !backendResult.chatSystemEventLogged) {
+            await _ensureActivityJoinSystemMessage(
+              activityId: activityId,
+              joinedUid: request.uid,
+              joinedName: request.userName,
+              actorUid: FirebaseAuth.instance.currentUser?.uid ?? request.uid,
+            );
+          }
           final activityDoc = await _firestoreService.activitiesCollection.doc(activityId).get();
           final actTitle = activityDoc.data()?['title'] as String? ?? 'Activity';
           await NotificationRepository().createNotification(
@@ -947,25 +985,43 @@ class ActivityRepository {
           'updatedAt': FieldValue.serverTimestamp(),
         });
 
+        final hostActor = FirebaseAuth.instance.currentUser?.uid ?? request.uid;
         if (convDoc.exists) {
           transaction.update(conversationRef, {
             'participantIds': FieldValue.arrayUnion([request.uid]),
             'lastMessage': '${request.userName} joined the group',
             'lastMessageTime': FieldValue.serverTimestamp(),
           });
-          final hostActor = FirebaseAuth.instance.currentUser?.uid ?? request.uid;
-          final sysMsgRef = conversationRef.collection('messages').doc();
-          transaction.set(sysMsgRef, {
-            'senderId': hostActor,
-            'senderName': 'System',
-            'text': '${request.userName} joined the group',
-            'type': 'system',
-            'eventType': 'user_joined',
-            'deliveredTo': [hostActor],
-            'readBy': [hostActor],
-            'createdAt': FieldValue.serverTimestamp(),
-          });
+        } else {
+          final mergedPIds = <String>{...participantIds, request.uid, hostActor}.toList();
+          transaction.set(
+            conversationRef,
+            {
+              'id': activityId,
+              'activityId': activityId,
+              'title': '${(data['title'] as String? ?? 'Activity')} Chat',
+              'type': 'activity_group',
+              'participantIds': mergedPIds,
+              'lastMessage': '${request.userName} joined the group',
+              'lastMessageTime': FieldValue.serverTimestamp(),
+              'createdAt': FieldValue.serverTimestamp(),
+              'isActive': true,
+            },
+            SetOptions(merge: true),
+          );
         }
+        final sysMsgRef = conversationRef.collection('messages').doc();
+        transaction.set(sysMsgRef, {
+          'senderId': hostActor,
+          'senderName': 'System',
+          'text': '${request.userName} joined the group',
+          'type': 'system',
+          'eventType': 'user_joined',
+          'targetUid': request.uid,
+          'deliveredTo': [hostActor],
+          'readBy': [hostActor],
+          'createdAt': FieldValue.serverTimestamp(),
+        });
         return true;
       });
 
@@ -1132,6 +1188,111 @@ class ActivityRepository {
     } catch (e) {
       debugPrint('Error deleting activity from Firestore: $e');
       return false;
+    }
+  }
+
+  /// Ensures a centered "`<name>` joined the group" system pill is written once into
+  /// the activity's group conversation even if the remote backend has not yet deployed it.
+  Future<void> _ensureActivityJoinSystemMessage({
+    required String activityId,
+    required String joinedUid,
+    required String joinedName,
+    required String actorUid,
+    String? fallbackTitle,
+    List<String>? seedParticipantIds,
+  }) async {
+    if (activityId.isEmpty || joinedUid.isEmpty || actorUid.isEmpty) return;
+    try {
+      var displayName = joinedName.trim();
+      if (displayName.isEmpty ||
+          displayName.toLowerCase() == 'user' ||
+          displayName.toLowerCase() == 'player') {
+        final userDoc = await _firestoreService.usersCollection.doc(joinedUid).get();
+        final fetchedName = (userDoc.data()?['name'] as String?) ??
+            (userDoc.data()?['displayName'] as String?) ??
+            '';
+        if (fetchedName.trim().isNotEmpty) {
+          displayName = fetchedName.trim();
+        } else if (displayName.isEmpty) {
+          displayName = 'A player';
+        }
+      }
+
+      final systemText = '$displayName joined the group';
+      final conversationRef = _firestoreService.conversationsCollection.doc(activityId);
+      final convDoc = await conversationRef.get();
+
+      if (!convDoc.exists) {
+        String title = (fallbackTitle ?? '').trim();
+        final pIds = <String>{...?seedParticipantIds, joinedUid, actorUid};
+        if (title.isEmpty || seedParticipantIds == null) {
+          final actDoc = await _firestoreService.activitiesCollection.doc(activityId).get();
+          final actData = actDoc.data() ?? {};
+          if (title.isEmpty) {
+            title = (actData['title'] as String? ?? 'Activity').trim();
+          }
+          final rawIds = actData['participantIds'];
+          if (rawIds is List) {
+            for (final id in rawIds) {
+              if (id is String && id.isNotEmpty) pIds.add(id);
+            }
+          }
+        }
+        await conversationRef.set(
+          {
+            'id': activityId,
+            'activityId': activityId,
+            'title': '${title.isEmpty ? 'Activity' : title} Chat',
+            'type': 'activity_group',
+            'participantIds': pIds.toList(),
+            'lastMessage': systemText,
+            'lastMessageTime': FieldValue.serverTimestamp(),
+            'createdAt': FieldValue.serverTimestamp(),
+            'isActive': true,
+          },
+          SetOptions(merge: true),
+        );
+      } else {
+        await conversationRef.update({
+          'participantIds': FieldValue.arrayUnion([joinedUid, actorUid]),
+          'lastMessage': systemText,
+          'lastMessageTime': FieldValue.serverTimestamp(),
+        });
+      }
+
+      final recentSnap = await conversationRef
+          .collection('messages')
+          .orderBy('createdAt', descending: true)
+          .limit(10)
+          .get();
+      final now = DateTime.now();
+      for (final doc in recentSnap.docs) {
+        final data = doc.data();
+        if (data['type'] == 'system' && data['eventType'] == 'user_joined') {
+          final sameTarget =
+              data['targetUid'] == joinedUid || data['text'] == systemText;
+          if (!sameTarget) continue;
+          final ts = data['createdAt'];
+          if (ts is Timestamp &&
+              now.difference(ts.toDate()).inSeconds.abs() <= 60) {
+            return;
+          }
+        }
+      }
+
+      await conversationRef.collection('messages').add({
+        'senderId': actorUid,
+        'senderName': 'System',
+        'text': systemText,
+        'type': 'system',
+        'eventType': 'user_joined',
+        'targetUid': joinedUid,
+        'deliveredTo': [actorUid],
+        'readBy': [actorUid],
+        'createdAt': FieldValue.serverTimestamp(),
+      });
+    } catch (e) {
+      debugPrint('Failed to ensure activity join system message: $e');
     }
   }
 

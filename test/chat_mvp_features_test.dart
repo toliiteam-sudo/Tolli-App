@@ -7,6 +7,7 @@ import 'package:tolii/modules/chat/presenters/chat_hub_presenter.dart';
 import 'package:tolii/modules/chat/views/activity_group_detail_screen.dart';
 import 'package:tolii/modules/chat/widgets/chat_attachment_sheet.dart';
 import 'package:tolii/modules/chat/widgets/chat_location_bubble.dart';
+import 'package:tolii/modules/chat/widgets/chat_media_bubble.dart';
 import 'package:tolii/modules/chat/widgets/chat_message_ticks.dart';
 import 'package:tolii/modules/chat/widgets/chat_poll_bubble.dart';
 import 'package:tolii/modules/chat/widgets/chat_system_pill.dart';
@@ -230,6 +231,7 @@ void main() {
     testWidgets('7. ChatLocationBubble and ChatAttachmentSheet render location, media, and poll actions',
         (WidgetTester tester) async {
       var openedMap = false;
+      var openedGoogleMaps = false;
       var tappedVideo = false;
       var tappedPoll = false;
       var tappedLocation = false;
@@ -248,6 +250,7 @@ void main() {
                   ),
                   isMe: false,
                   onTap: () => openedMap = true,
+                  onOpenGoogleMaps: () => openedGoogleMaps = true,
                 ),
                 ChatAttachmentSheet(
                   onCameraPhoto: () {},
@@ -263,18 +266,20 @@ void main() {
       );
 
       expect(find.text('Sidsar Turf'), findsOneWidget);
-      expect(find.text('Tap to open map'), findsOneWidget);
+      expect(find.text('Open in Google Maps'), findsOneWidget);
       expect(find.text('Poll (Vote)'), findsOneWidget);
       expect(find.text('Location'), findsOneWidget);
       expect(find.text('Video'), findsOneWidget);
 
       await tester.tap(find.text('Sidsar Turf'));
+      await tester.tap(find.text('Open in Google Maps'));
       await tester.tap(find.text('Video'));
       await tester.tap(find.text('Poll (Vote)'));
       await tester.tap(find.text('Location'));
       await tester.pump();
 
       expect(openedMap, isTrue);
+      expect(openedGoogleMaps, isTrue);
       expect(tappedVideo, isTrue);
       expect(tappedPoll, isTrue);
       expect(tappedLocation, isTrue);
@@ -333,6 +338,37 @@ void main() {
       expect(find.text('Host approval required for shared link joins'), findsOneWidget);
       expect(find.text('Aarav'), findsOneWidget);
       expect(find.text('Kuldip'), findsOneWidget);
+    });
+
+    testWidgets('9. ChatMediaBubble decodes data:image base64 URIs via Image.memory fallback',
+        (WidgetTester tester) async {
+      const tinyPngDataUri =
+          'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+
+      const msg = ChatMessageModel(
+        id: 'msg_media_1',
+        sender: 'Aarav',
+        text: 'Photo',
+        time: '5:30 PM',
+        isMe: true,
+        type: 'image',
+        mediaUrl: tinyPngDataUri,
+        imageUrl: tinyPngDataUri,
+        mediaMimeType: 'image/png',
+        mediaName: 'photo.png',
+      );
+
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: Scaffold(
+            body: ChatMediaBubble(message: msg),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      final imageWidget = tester.widget<Image>(find.byType(Image));
+      expect(imageWidget.image, isA<MemoryImage>());
     });
   });
 }

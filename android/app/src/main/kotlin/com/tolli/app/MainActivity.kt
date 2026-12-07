@@ -72,6 +72,36 @@ class MainActivity : FlutterFragmentActivity() {
                             result.success(false)
                         }
                     }
+                    "openGoogleMaps" -> {
+                        val lat = call.argument<Double>("lat")
+                        val lng = call.argument<Double>("lng")
+                        val label = call.argument<String>("label") ?: "Shared Location"
+                        if (lat == null || lng == null) {
+                            result.success(false)
+                            return@setMethodCallHandler
+                        }
+                        val encodedLabel = Uri.encode(label)
+                        val geoUri = Uri.parse("geo:$lat,$lng?q=$lat,$lng($encodedLabel)")
+                        val mapsIntent = Intent(Intent.ACTION_VIEW, geoUri).apply {
+                            setPackage("com.google.android.apps.maps")
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        }
+                        try {
+                            startActivity(mapsIntent)
+                            result.success(true)
+                        } catch (_: Exception) {
+                            try {
+                                val fallbackUri = Uri.parse("https://www.google.com/maps/search/?api=1&query=$lat,$lng")
+                                val webIntent = Intent(Intent.ACTION_VIEW, fallbackUri).apply {
+                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                }
+                                startActivity(webIntent)
+                                result.success(true)
+                            } catch (_: Exception) {
+                                result.success(false)
+                            }
+                        }
+                    }
                     else -> result.notImplemented()
                 }
             }

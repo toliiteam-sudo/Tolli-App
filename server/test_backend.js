@@ -1199,6 +1199,26 @@ async function runBackendTests() {
       '60. Shared link direct join is blocked (403 INVITE_ONLY) until host approves request'
     );
 
+    // Test 61: Chat media fallback upload and binary image retrieval
+    const sampleB64 = Buffer.from('fake-jpeg-bytes-for-test').toString('base64');
+    const uploadRes = await makeRequest('POST', '/api/chat-media/upload', {
+      communityId: 'act_open_1',
+      contentType: 'image/jpeg',
+      dataBase64: sampleB64,
+    }, authUser1);
+    const uploadedId = uploadRes.body?.mediaId;
+    const fetchMediaRes = uploadedId
+      ? await makeRequest('GET', `/api/chat-media/${uploadedId}`)
+      : { statusCode: 404, body: '' };
+    assert(
+      uploadRes.statusCode === 200 &&
+        uploadRes.body.success === true &&
+        uploadRes.body.url?.includes('/api/chat-media/') &&
+        fetchMediaRes.statusCode === 200 &&
+        fetchMediaRes.body === 'fake-jpeg-bytes-for-test',
+      '61. Chat media fallback endpoint uploads and serves photo bytes'
+    );
+
   } catch (err) {
     console.error('❌ Error executing integration test suite:', err);
     failed++;

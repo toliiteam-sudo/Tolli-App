@@ -37,6 +37,7 @@ const app = express();
 
 // Capture raw body buffer for precise HMAC signature verification (Webhooks)
 app.use(express.json({
+  limit: '2mb',
   verify: (req, res, buf) => {
     req.rawBody = buf;
   }
@@ -2631,22 +2632,36 @@ async function processActivityJoinOrRequest({ activityId, uid, userName, userUse
           lastMessage: `${userName} joined the group`,
           lastMessageTime: admin.firestore.FieldValue.serverTimestamp(),
         });
-        tx.set(convRef.collection('messages').doc(), {
-          senderId: uid,
-          senderName: 'System',
-          text: `${userName} joined the group`,
-          type: 'system',
-          eventType: 'user_joined',
-          deliveredTo: [uid],
-          readBy: [uid],
+      } else {
+        const mergedPIds = Array.from(new Set([...(Array.isArray(act.participantIds) ? act.participantIds : []), uid]));
+        tx.set(convRef, {
+          id: activityId,
+          activityId,
+          title: `${act.title || 'Activity'} Chat`,
+          type: 'activity_group',
+          participantIds: mergedPIds,
+          lastMessage: `${userName} joined the group`,
+          lastMessageTime: admin.firestore.FieldValue.serverTimestamp(),
           createdAt: admin.firestore.FieldValue.serverTimestamp(),
-        });
+          isActive: true,
+        }, { merge: true });
       }
+      tx.set(convRef.collection('messages').doc(), {
+        senderId: uid,
+        senderName: 'System',
+        text: `${userName} joined the group`,
+        type: 'system',
+        eventType: 'user_joined',
+        targetUid: uid,
+        deliveredTo: [uid],
+        readBy: [uid],
+        createdAt: admin.firestore.FieldValue.serverTimestamp(),
+      });
       if (elig.startMs != null && elig.endMs != null) {
         lockIntervals[activityId] = { startMs: elig.startMs, endMs: elig.endMs, title: act.title || 'Activity', venueName: act.venueName || 'Venue', kind: 'joined' };
         tx.set(lockRef, { intervals: lockIntervals, updatedAt: admin.firestore.FieldValue.serverTimestamp() }, { merge: true });
       }
-      return { httpStatus: 200, body: { success: true, status: 'joined', message: 'Successfully joined activity.' } };
+      return { httpStatus: 200, body: { success: true, status: 'joined', chatSystemEventLogged: true, message: 'Successfully joined activity.' } };
     });
   });
 }
@@ -2852,22 +2867,36 @@ app.post('/api/activities/:activityId/respond-request', requireAuthenticatedUser
             lastMessage: `${userName} joined the group`,
             lastMessageTime: admin.firestore.FieldValue.serverTimestamp(),
           });
-          tx.set(convRef.collection('messages').doc(), {
-            senderId: hostUid,
-            senderName: 'System',
-            text: `${userName} joined the group`,
-            type: 'system',
-            eventType: 'user_joined',
-            deliveredTo: [hostUid],
-            readBy: [hostUid],
+        } else {
+          const mergedPIds = Array.from(new Set([...(Array.isArray(act.participantIds) ? act.participantIds : []), targetUid]));
+          tx.set(convRef, {
+            id: activityId,
+            activityId,
+            title: `${act.title || 'Activity'} Chat`,
+            type: 'activity_group',
+            participantIds: mergedPIds,
+            lastMessage: `${userName} joined the group`,
+            lastMessageTime: admin.firestore.FieldValue.serverTimestamp(),
             createdAt: admin.firestore.FieldValue.serverTimestamp(),
-          });
+            isActive: true,
+          }, { merge: true });
         }
+        tx.set(convRef.collection('messages').doc(), {
+          senderId: hostUid,
+          senderName: 'System',
+          text: `${userName} joined the group`,
+          type: 'system',
+          eventType: 'user_joined',
+          targetUid,
+          deliveredTo: [hostUid],
+          readBy: [hostUid],
+          createdAt: admin.firestore.FieldValue.serverTimestamp(),
+        });
         if (startMs != null && endMs != null) {
           lockIntervals[activityId] = { startMs, endMs, title: act.title || 'Activity', venueName: act.venueName || 'Venue', kind: 'joined' };
           tx.set(lockRef, { intervals: lockIntervals, updatedAt: admin.firestore.FieldValue.serverTimestamp() }, { merge: true });
         }
-        return { httpStatus: 200, body: { success: true, status: 'accepted', activityTitle: act.title || 'Activity', message: 'Request approved.' } };
+        return { httpStatus: 200, body: { success: true, status: 'accepted', chatSystemEventLogged: true, activityTitle: act.title || 'Activity', message: 'Request approved.' } };
       });
     });
 
@@ -2981,6 +3010,7 @@ app.post('/api/activities/:activityId/leave', requireAuthenticatedUser, async (r
             text: `${targetName} left the group`,
             type: 'system',
             eventType: 'user_left',
+            targetUid,
             deliveredTo: [callerUid],
             readBy: [callerUid],
             createdAt: admin.firestore.FieldValue.serverTimestamp(),
@@ -2993,7 +3023,7 @@ app.post('/api/activities/:activityId/leave', requireAuthenticatedUser, async (r
             tx.set(lockRef, { intervals: lockIntervals, updatedAt: admin.firestore.FieldValue.serverTimestamp() }, { merge: true });
           }
         }
-        return { httpStatus: 200, body: { success: true, message: 'Successfully left activity.' } };
+        return { httpStatus: 200, body: { success: true, chatSystemEventLogged: Boolean(convDoc.exists), message: 'Successfully left activity.' } };
       });
     });
 
@@ -3001,6 +3031,75 @@ app.post('/api/activities/:activityId/leave', requireAuthenticatedUser, async (r
   } catch (err) {
     console.error('[ACTIVITY LEAVE ERROR]:', err);
     return res.status(500).json({ success: false, message: 'Server error leaving activity.' });
+  }
+});
+
+// ── Chat Media Fallback Storage (Used when Firebase Storage bucket is not provisioned) ──
+const inMemoryChatMedia = new Map();
+
+app.post('/api/chat-media/upload', requireAuthenticatedUser, async (req, res) => {
+  try {
+    const uid = req.authenticatedUid;
+    const { communityId = 'global', dataBase64, contentType = 'image/jpeg' } = req.body || {};
+    if (!dataBase64 || typeof dataBase64 !== 'string') {
+      return res.status(400).json({ success: false, message: 'Missing media payload.' });
+    }
+    const allowedTypes = new Set(['image/jpeg', 'image/png', 'image/webp', 'video/mp4']);
+    const mime = allowedTypes.has(contentType) ? contentType : 'image/jpeg';
+    const buffer = Buffer.from(dataBase64, 'base64');
+    if (!buffer.length || buffer.length > 750 * 1024) {
+      return res.status(413).json({ success: false, message: 'Media exceeds 750 KB limit.' });
+    }
+
+    const mediaId = `cm_${Date.now()}_${crypto.randomBytes(6).toString('hex')}`;
+    if (!isFirebaseAdminInitialized) {
+      inMemoryChatMedia.set(mediaId, {
+        uid,
+        communityId,
+        contentType: mime,
+        dataBase64,
+        createdAt: Date.now(),
+      });
+    } else {
+      await admin.firestore().collection('chat_media').doc(mediaId).set({
+        uid,
+        communityId,
+        contentType: mime,
+        dataBase64,
+        createdAt: admin.firestore.FieldValue.serverTimestamp(),
+      });
+    }
+
+    return res.json({
+      success: true,
+      mediaId,
+      url: `${PUBLIC_RENDER_ORIGIN}/api/chat-media/${encodeURIComponent(mediaId)}`,
+    });
+  } catch (err) {
+    console.error('[CHAT MEDIA UPLOAD ERROR]:', err);
+    return res.status(500).json({ success: false, message: 'Failed to store chat media.' });
+  }
+});
+
+app.get('/api/chat-media/:mediaId', async (req, res) => {
+  try {
+    const { mediaId } = req.params;
+    let docData = null;
+    if (!isFirebaseAdminInitialized) {
+      docData = inMemoryChatMedia.get(mediaId) || null;
+    } else {
+      const snap = await admin.firestore().collection('chat_media').doc(mediaId).get();
+      docData = snap.exists ? snap.data() : null;
+    }
+    if (!docData || !docData.dataBase64) {
+      return res.status(404).json({ success: false, message: 'Media not found.' });
+    }
+    const buf = Buffer.from(docData.dataBase64, 'base64');
+    res.setHeader('Content-Type', docData.contentType || 'image/jpeg');
+    res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+    return res.status(200).send(buf);
+  } catch (err) {
+    return res.status(500).json({ success: false, message: 'Error loading chat media.' });
   }
 });
 

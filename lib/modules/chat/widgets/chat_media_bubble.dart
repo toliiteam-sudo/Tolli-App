@@ -1,10 +1,12 @@
+import 'dart:convert';
+import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:share_plus/share_plus.dart';
 import '../../../constants/app_colors.dart';
 import '../../../constants/app_typography.dart';
 import '../models/chat_module_models.dart';
 
-/// Photo & Video media attachment bubble inside chat.
+/// Photo & Video media attachment bubble supporting HTTPS URLs and base64 fallback URIs.
 class ChatMediaBubble extends StatelessWidget {
   final ChatMessageModel message;
 
@@ -13,6 +15,17 @@ class ChatMediaBubble extends StatelessWidget {
     required this.message,
   });
 
+  Uint8List? _tryDecodeDataUri(String url) {
+    if (!url.startsWith('data:')) return null;
+    final commaIdx = url.indexOf(',');
+    if (commaIdx < 0 || commaIdx + 1 >= url.length) return null;
+    try {
+      return base64Decode(url.substring(commaIdx + 1));
+    } catch (_) {
+      return null;
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final url = message.mediaUrl ?? message.imageUrl ?? '';
@@ -20,6 +33,48 @@ class ChatMediaBubble extends StatelessWidget {
       return _buildVideoCard(context, url);
     }
     return _buildImageCard(context, url);
+  }
+
+  Widget _buildImageWidget(String url, {required BoxFit fit}) {
+    final memoryBytes = _tryDecodeDataUri(url);
+    if (memoryBytes != null) {
+      return Image.memory(
+        memoryBytes,
+        fit: fit,
+        errorBuilder: (context, error, stackTrace) => _brokenImagePlaceholder(),
+      );
+    }
+    return Image.network(
+      url,
+      fit: fit,
+      loadingBuilder: (context, child, loadingProgress) {
+        if (loadingProgress == null) return child;
+        return Container(
+          height: 180,
+          color: const Color(0xFFF1F5F9),
+          child: const Center(
+            child: CircularProgressIndicator(strokeWidth: 2, color: AppColors.primary),
+          ),
+        );
+      },
+      errorBuilder: (context, error, stackTrace) => _brokenImagePlaceholder(),
+    );
+  }
+
+  Widget _brokenImagePlaceholder() {
+    return Container(
+      height: 140,
+      color: const Color(0xFFF1F5F9),
+      alignment: Alignment.center,
+      child: const Row(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Icon(Icons.broken_image_rounded, color: Color(0xFF94A3B8)),
+          SizedBox(width: 6),
+          Text('Failed to load image', style: TextStyle(color: Color(0xFF64748B), fontSize: 13)),
+        ],
+      ),
+    );
   }
 
   Widget _buildImageCard(BuildContext context, String url) {
@@ -37,15 +92,7 @@ class ChatMediaBubble extends StatelessWidget {
               ),
               body: Center(
                 child: InteractiveViewer(
-                  child: Image.network(
-                    url,
-                    fit: BoxFit.contain,
-                    errorBuilder: (ctx, err, stack) => const Icon(
-                      Icons.broken_image_rounded,
-                      color: Colors.white54,
-                      size: 64,
-                    ),
-                  ),
+                  child: _buildImageWidget(url, fit: BoxFit.contain),
                 ),
               ),
             ),
@@ -63,33 +110,7 @@ class ChatMediaBubble extends StatelessWidget {
         ),
         child: ClipRRect(
           borderRadius: BorderRadius.circular(15),
-          child: Image.network(
-            url,
-            fit: BoxFit.cover,
-            loadingBuilder: (context, child, loadingProgress) {
-              if (loadingProgress == null) return child;
-              return Container(
-                height: 180,
-                color: const Color(0xFFF1F5F9),
-                child: const Center(
-                  child: CircularProgressIndicator(strokeWidth: 2, color: AppColors.primary),
-                ),
-              );
-            },
-            errorBuilder: (context, error, stackTrace) => Container(
-              height: 140,
-              color: const Color(0xFFF1F5F9),
-              alignment: Alignment.center,
-              child: const Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Icon(Icons.broken_image_rounded, color: Color(0xFF94A3B8)),
-                  SizedBox(width: 6),
-                  Text('Failed to load image', style: TextStyle(color: Color(0xFF64748B), fontSize: 13)),
-                ],
-              ),
-            ),
-          ),
+          child: _buildImageWidget(url, fit: BoxFit.cover),
         ),
       ),
     );

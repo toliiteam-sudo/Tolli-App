@@ -139,8 +139,9 @@ class ChatRoomPresenter extends ChangeNotifier {
       final picker = ImagePicker();
       final XFile? file = await picker.pickImage(
         source: source,
-        imageQuality: 82,
-        maxWidth: 1600,
+        imageQuality: 65,
+        maxWidth: 1080,
+        maxHeight: 1080,
       );
       if (file == null) return null;
 
