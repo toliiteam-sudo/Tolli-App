@@ -72,7 +72,16 @@ class NotificationRepository {
               payload['eventKey'].toString().isEmpty)) {
         payload['eventKey'] = effectiveDocId;
       }
-      await docRef.set(payload, SetOptions(merge: true));
+      try {
+        await docRef.set(payload, SetOptions(merge: true));
+      } catch (writeErr) {
+        // Fallback if updating an existing deterministic doc is rejected by older live rules
+        if (effectiveDocId != null) {
+          await col.doc().set(payload);
+        } else {
+          rethrow;
+        }
+      }
       debugPrint('Successfully created notification for recipient ${notification.recipientId}');
       return true;
     } catch (e) {
@@ -157,8 +166,35 @@ class NotificationRepository {
       });
       return true;
     } catch (e) {
-      debugPrint('Error upserting coalesced chat notification: $e');
-      return false;
+      debugPrint('Coalesced chat notification transaction fallback ($e); creating fresh doc');
+      try {
+        final title = roomTitle.isNotEmpty
+            ? roomTitle
+            : (isActivityGroup ? 'Activity Chat' : 'Community Chat');
+        await _firestoreService.db.collection('notifications').doc().set({
+          'recipientId': recipientId,
+          'type': notifType,
+          'title': title,
+          'body': '$senderName: $messagePreview',
+          'createdAt': FieldValue.serverTimestamp(),
+          'isRead': false,
+          'relatedActivityId': isActivityGroup ? roomId : null,
+          'relatedCommunityId': !isActivityGroup ? roomId : null,
+          'relatedChatRoomId': roomId,
+          'chatRoomTitle': roomTitle,
+          'isActivityGroup': isActivityGroup,
+          'actionType': notifType,
+          'senderId': senderId,
+          'senderName': senderName,
+          'senderPhotoUrl': senderPhotoUrl,
+          'eventKey': eventKey,
+          'messageCount': 1,
+        });
+        return true;
+      } catch (fallbackErr) {
+        debugPrint('Error upserting coalesced chat notification: $fallbackErr');
+        return false;
+      }
     }
   }
 
@@ -282,6 +318,31 @@ class NotificationRepository {
     } catch (e) {
       debugPrint('Error marking notification as read: $e');
       return await ActivityBackendService().markNotificationReadRemote(notificationId);
+    }
+  }
+
+  /// Delete all notifications for [recipientUid]
+  Future<bool> clearAllNotifications(String recipientUid) async {
+    if (recipientUid.isEmpty) return false;
+
+    try {
+      final query = await _firestoreService.db
+          .collection('notifications')
+          .where('recipientId', isEqualTo: recipientUid)
+          .get();
+
+      if (query.docs.isNotEmpty) {
+        final batch = _firestoreService.db.batch();
+        for (final doc in query.docs) {
+          batch.delete(doc.reference);
+        }
+        await batch.commit();
+      }
+      unawaited(ActivityBackendService().clearAllNotificationsRemote());
+      return true;
+    } catch (e) {
+      debugPrint('Error clearing all notifications: $e');
+      return await ActivityBackendService().clearAllNotificationsRemote();
     }
   }
 

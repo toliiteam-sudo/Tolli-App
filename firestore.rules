@@ -60,6 +60,10 @@ service cloud.firestore {
       match /chat_read_state/{roomId} {
         allow read, write: if isOwner(userId);
       }
+
+      match /fcmTokens/{tokenId} {
+        allow read, write: if isOwner(userId);
+      }
     }
 
     // Usernames Collection Security Rules (Atomic Global Uniqueness & Immutability)

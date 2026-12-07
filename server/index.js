@@ -1833,6 +1833,102 @@ const inMemoryActivityWaitlist = new Map(); // activityId -> Map(uid -> data)
 const inMemoryShareMetrics = new Map(); // activityId -> { linkOpenedCount, uniqueVisitorHashes: Set, loginCompletedUids: Set, joinInitiatedUids: Set, joinSucceededUids: Set }
 const inMemoryNotificationsStore = new Map(); // notificationId -> doc
 const inMemoryChatRoomsStore = new Map(); // roomId -> { participantIds: Set/Array, title, isActivityGroup }
+const inMemoryUserFcmTokens = new Map(); // uid -> Set<token>
+
+async function sendFcmPushForNotification(notification) {
+  if (!isFirebaseAdminInitialized || !notification || !notification.recipientId) {
+    return { sent: 0 };
+  }
+  try {
+    const db = admin.firestore();
+    const userRef = db.collection('users').doc(notification.recipientId);
+    const [userSnap, tokensSnap] = await Promise.all([
+      userRef.get(),
+      userRef.collection('fcmTokens').get().catch(() => ({ docs: [] })),
+    ]);
+
+    const tokensSet = new Set();
+    if (userSnap.exists) {
+      const arr = userSnap.data()?.fcmTokens;
+      if (Array.isArray(arr)) {
+        for (const t of arr) {
+          if (typeof t === 'string' && t.trim()) tokensSet.add(t.trim());
+        }
+      }
+    }
+    for (const tDoc of tokensSnap.docs) {
+      const tok = tDoc.data()?.token || tDoc.id;
+      if (typeof tok === 'string' && tok.trim()) tokensSet.add(tok.trim());
+    }
+
+    const tokens = Array.from(tokensSet);
+    if (tokens.length === 0) return { sent: 0 };
+
+    const message = {
+      tokens,
+      notification: {
+        title: String(notification.title || 'TOLII'),
+        body: String(notification.body || ''),
+      },
+      android: {
+        priority: 'high',
+        notification: {
+          channelId: 'tolii_high_importance_channel',
+          sound: 'default',
+          color: '#063E9E',
+          tag: notification.relatedChatRoomId
+            ? `chat_${notification.relatedChatRoomId}`
+            : String(notification.id || notification.type || 'tolii'),
+        },
+      },
+      apns: {
+        payload: {
+          aps: {
+            sound: 'default',
+            badge: 1,
+          },
+        },
+      },
+      data: {
+        notificationId: String(notification.id || ''),
+        type: String(notification.type || 'general'),
+        title: String(notification.title || 'TOLII'),
+        body: String(notification.body || ''),
+        relatedActivityId: String(notification.relatedActivityId || ''),
+        relatedCommunityId: String(notification.relatedCommunityId || ''),
+        relatedChatRoomId: String(notification.relatedChatRoomId || ''),
+        chatRoomTitle: String(notification.chatRoomTitle || ''),
+        isActivityGroup: notification.isActivityGroup ? 'true' : 'false',
+      },
+    };
+
+    const response = await admin.messaging().sendEachForMulticast(message);
+    const deadTokens = [];
+    response.responses.forEach((resp, idx) => {
+      if (!resp.success && resp.error) {
+        const code = resp.error.code || '';
+        if (
+          code === 'messaging/registration-token-not-registered' ||
+          code === 'messaging/invalid-registration-token'
+        ) {
+          deadTokens.push(tokens[idx]);
+        }
+      }
+    });
+    if (deadTokens.length > 0) {
+      await userRef.update({
+        fcmTokens: admin.firestore.FieldValue.arrayRemove(...deadTokens),
+      }).catch(() => {});
+      for (const dt of deadTokens) {
+        await userRef.collection('fcmTokens').doc(dt).delete().catch(() => {});
+      }
+    }
+    return { sent: response.successCount };
+  } catch (err) {
+    console.warn('[FCM PUSH WARN]:', err.message);
+    return { sent: 0 };
+  }
+}
 
 async function dispatchNotification({
   docId = null,
@@ -1982,8 +2078,17 @@ async function dispatchNotification({
     };
 
     tx.set(docRef, payload, { merge: true });
-    return { created: true, coalesced: Boolean(coalesceUnreadRoom && existing), id: effectiveDocId };
+    return {
+      created: true,
+      coalesced: Boolean(coalesceUnreadRoom && existing),
+      id: effectiveDocId,
+      notification: { id: effectiveDocId, ...payload },
+    };
   });
+
+  if (res.created && res.notification) {
+    sendFcmPushForNotification(res.notification).catch(() => {});
+  }
 
   return res;
 }
@@ -3630,6 +3735,68 @@ app.post('/api/notifications/:notificationId/read', requireAuthenticatedUser, as
   }
 });
 
+app.post('/api/notifications/register-token', requireAuthenticatedUser, async (req, res) => {
+  try {
+    const uid = req.authenticatedUid;
+    const token = (req.body && req.body.token) ? String(req.body.token).trim() : '';
+    const platform = (req.body && req.body.platform) ? String(req.body.platform).trim() : 'android';
+    if (!token) {
+      return res.status(400).json({ success: false, message: 'Missing FCM token.' });
+    }
+    if (!isFirebaseAdminInitialized) {
+      let set = inMemoryUserFcmTokens.get(uid);
+      if (!set) { set = new Set(); inMemoryUserFcmTokens.set(uid, set); }
+      set.add(token);
+      return res.json({ success: true });
+    }
+    const db = admin.firestore();
+    const userRef = db.collection('users').doc(uid);
+    await userRef.set({
+      uid,
+      fcmTokens: admin.firestore.FieldValue.arrayUnion(token),
+      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+    }, { merge: true });
+    await userRef.collection('fcmTokens').doc(token).set({
+      token,
+      platform,
+      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+    }, { merge: true });
+    return res.json({ success: true });
+  } catch (err) {
+    console.error('[FCM TOKEN REGISTER ERROR]:', err);
+    return res.status(500).json({ success: false, message: 'Server error registering token.' });
+  }
+});
+
+app.delete('/api/notifications/clear-all', requireAuthenticatedUser, async (req, res) => {
+  try {
+    const uid = req.authenticatedUid;
+    if (!isFirebaseAdminInitialized) {
+      let deleted = 0;
+      for (const [id, n] of Array.from(inMemoryNotificationsStore.entries())) {
+        if (n.recipientId === uid) {
+          inMemoryNotificationsStore.delete(id);
+          deleted++;
+        }
+      }
+      return res.json({ success: true, deleted });
+    }
+    const db = admin.firestore();
+    const snap = await db.collection('notifications').where('recipientId', '==', uid).get();
+    if (!snap.empty) {
+      const batch = db.batch();
+      for (const doc of snap.docs) {
+        batch.delete(doc.reference);
+      }
+      await batch.commit();
+    }
+    return res.json({ success: true, deleted: snap.size });
+  } catch (err) {
+    console.error('[NOTIFICATIONS CLEAR ALL ERROR]:', err);
+    return res.status(500).json({ success: false, message: 'Server error clearing notifications.' });
+  }
+});
+
 app.delete('/api/notifications/:notificationId', requireAuthenticatedUser, async (req, res) => {
   try {
     const uid = req.authenticatedUid;
@@ -4710,6 +4877,7 @@ app._activityEngine = {
 app._notificationEngine = {
   inMemoryNotificationsStore,
   inMemoryChatRoomsStore,
+  inMemoryUserFcmTokens,
   dispatchNotification,
   resolveJoinRequestNotification,
 };

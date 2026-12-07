@@ -546,4 +546,67 @@ void main() {
       expect(find.text('6'), findsOneWidget); // bottom nav total unread chats (4+2=6)
     });
   });
+
+  group('5. Clear All, Swipe Dismiss & Filter Pills', () {
+    testWidgets('NotificationsScreen filters by Unread/Chats and clears all notifications',
+        (WidgetTester tester) async {
+      final ctrl = NotificationController.instance;
+      ctrl.setTestNotifications([
+        NotificationModel(
+          id: 'f1',
+          recipientId: 'u1',
+          type: NotificationTypes.chatMessage,
+          title: 'Cricket Chat',
+          body: 'See you at 7!',
+          createdAt: DateTime.now(),
+          isRead: false,
+          relatedActivityId: 'act_f1',
+          relatedChatRoomId: 'act_f1',
+          isActivityGroup: true,
+        ),
+        NotificationModel(
+          id: 'f2',
+          recipientId: 'u1',
+          type: NotificationTypes.activityUpdated,
+          title: 'Badminton Updated',
+          body: 'Venue changed',
+          createdAt: DateTime.now().subtract(const Duration(minutes: 10)),
+          isRead: true,
+          relatedActivityId: 'act_f2',
+        ),
+      ]);
+
+      await tester.pumpWidget(const MaterialApp(home: NotificationsScreen()));
+      await tester.pump();
+
+      expect(find.text('Cricket Chat'), findsOneWidget);
+      expect(find.text('Badminton Updated'), findsOneWidget);
+      expect(find.text('Clear all'), findsOneWidget);
+
+      // Filter to Chats only
+      await tester.tap(find.text('Chats'));
+      await tester.pump();
+      expect(find.text('Cricket Chat'), findsOneWidget);
+      expect(find.text('Badminton Updated'), findsNothing);
+
+      // Back to All
+      await tester.tap(find.text('All'));
+      await tester.pump();
+      expect(find.text('Badminton Updated'), findsOneWidget);
+
+      // Clear all via confirmation dialog
+      await tester.tap(find.text('Clear all'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 250));
+      expect(find.text('Clear All Notifications?'), findsOneWidget);
+
+      await tester.tap(find.text('Clear All'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      expect(ctrl.notifications, isEmpty);
+      expect(ctrl.unreadCount, equals(0));
+      expect(find.text('No notifications yet'), findsOneWidget);
+    });
+  });
 }

@@ -655,8 +655,14 @@ class AuthController extends ChangeNotifier {
     notifyListeners();
   }
 
+  static const String _googleWebClientId =
+      '993511560623-mhbbgab25khlo2f3cn6dsj9iggitp9pq.apps.googleusercontent.com';
+
   FirebaseAuth get _auth => FirebaseAuth.instance;
-  final GoogleSignIn _googleSignIn = GoogleSignIn();
+  final GoogleSignIn _googleSignIn = GoogleSignIn(
+    scopes: const ['email', 'profile'],
+    serverClientId: _googleWebClientId,
+  );
 
   AuthController._internal() {
     _initAuthListener();
@@ -1006,6 +1012,15 @@ class AuthController extends ChangeNotifier {
 
       // 2. Fetch auth tokens from Google account
       final GoogleSignInAuthentication googleAuth = await googleUser.authentication;
+
+      if ((googleAuth.idToken == null || googleAuth.idToken!.isEmpty) &&
+          (googleAuth.accessToken == null || googleAuth.accessToken!.isEmpty)) {
+        _state.authError =
+            'Google Sign-In did not return a valid token. Please ensure SHA-1 is registered in Firebase Console.';
+        _state.isGoogleLoading = false;
+        notifyListeners();
+        return false;
+      }
 
       // 3. Create Firebase auth credential
       final OAuthCredential credential = GoogleAuthProvider.credential(

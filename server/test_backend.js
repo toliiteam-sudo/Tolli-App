@@ -1388,6 +1388,26 @@ async function runBackendTests() {
       '66. Chat notifications coalesce & exclude sender; activity update & cancel notify participants'
     );
 
+    // Test 67: FCM token registration & Clear All notifications endpoint
+    const regTokenUnauth = await makeRequest('POST', '/api/notifications/register-token', {
+      token: 'fcm_tok_123',
+    });
+    const regTokenOk = await makeRequest('POST', '/api/notifications/register-token', {
+      token: 'fcm_tok_123',
+      platform: 'android',
+    }, reqUserAuth);
+    const clearAllOk = await makeRequest('DELETE', '/api/notifications/clear-all', null, reqUserAuth);
+    const listAfterClear = await makeRequest('GET', '/api/notifications', null, reqUserAuth);
+    assert(
+      regTokenUnauth.statusCode === 401 &&
+        regTokenOk.statusCode === 200 &&
+        notifEngine.inMemoryUserFcmTokens.get('player_notif_1')?.has('fcm_tok_123') &&
+        clearAllOk.statusCode === 200 &&
+        listAfterClear.body.notifications.length === 0 &&
+        listAfterClear.body.unreadCount === 0,
+      '67. FCM token registration & Clear All notifications endpoint work with auth checks'
+    );
+
   } catch (err) {
     console.error('❌ Error executing integration test suite:', err);
     failed++;

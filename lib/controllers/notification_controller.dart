@@ -3,6 +3,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart';
 import '../models/notification_model.dart';
 import '../repositories/notification_repository.dart';
+import '../services/push_notification_service.dart';
 
 class NotificationController extends ChangeNotifier {
   static final NotificationController _instance = NotificationController._internal();
@@ -22,6 +23,8 @@ class NotificationController extends ChangeNotifier {
   String? _activeChatRoomId;
   bool _activeChatIsActivityGroup = false;
   VoidCallback? _testRetryHandler;
+  bool _hasHydratedInitialStream = false;
+  final Set<String> _shownLocalPushKeys = <String>{};
 
   List<NotificationModel> get notifications => _notifications;
   int get unreadCount => _unreadCount;
@@ -133,7 +136,9 @@ class NotificationController extends ChangeNotifier {
       _notificationsSubscription = _repository.watchNotifications(uid).listen((items) {
         _isLoading = false;
         _errorMessage = null;
-        _applyNotifications(items);
+        final isFirstSnapshot = !_hasHydratedInitialStream;
+        _hasHydratedInitialStream = true;
+        _applyNotifications(items, triggerOsAlert: !isFirstSnapshot);
       }, onError: (error) {
         _isLoading = false;
         _errorMessage = 'Could not load notifications. Please try again.';
@@ -143,6 +148,8 @@ class NotificationController extends ChangeNotifier {
     } else {
       _isLoading = false;
       _errorMessage = null;
+      _hasHydratedInitialStream = false;
+      _shownLocalPushKeys.clear();
       _notifications = [];
       _unreadCount = 0;
       notifyListeners();
@@ -176,7 +183,10 @@ class NotificationController extends ChangeNotifier {
     }
   }
 
-  void _applyNotifications(List<NotificationModel> rawItems) {
+  void _applyNotifications(
+    List<NotificationModel> rawItems, {
+    bool triggerOsAlert = false,
+  }) {
     final sorted = List<NotificationModel>.from(rawItems)
       ..sort((a, b) {
         final aTime = a.createdAt ?? DateTime.fromMillisecondsSinceEpoch(0);
@@ -189,6 +199,7 @@ class NotificationController extends ChangeNotifier {
     final Set<String> seenEventKeys = {};
     final List<NotificationModel> deduped = [];
     final List<String> autoReadIds = [];
+    final List<NotificationModel> newAlertsToDisplay = [];
 
     for (var item in sorted) {
       if (item.id.isNotEmpty && !seenIds.add(item.id)) {
@@ -210,6 +221,11 @@ class NotificationController extends ChangeNotifier {
         item = item.copyWith(isRead: true);
       }
 
+      final pushKey = '${item.deduplicationKey}_${item.messageCount}';
+      if (!item.isRead && _shownLocalPushKeys.add(pushKey) && triggerOsAlert) {
+        newAlertsToDisplay.add(item);
+      }
+
       deduped.add(item);
     }
 
@@ -219,6 +235,9 @@ class NotificationController extends ChangeNotifier {
 
     for (final id in autoReadIds) {
       unawaited(_repository.markAsRead(id));
+    }
+    for (final alert in newAlertsToDisplay) {
+      unawaited(PushNotificationService.instance.showForNotificationModel(alert));
     }
   }
 
@@ -247,6 +266,28 @@ class NotificationController extends ChangeNotifier {
     if (uid.isNotEmpty) {
       await _repository.markAllAsRead(uid);
     }
+  }
+
+  Future<void> clearAllNotifications() async {
+    _notifications = [];
+    _unreadCount = 0;
+    notifyListeners();
+
+    String uid = '';
+    try {
+      uid = FirebaseAuth.instance.currentUser?.uid ?? '';
+    } catch (_) {}
+    if (uid.isNotEmpty) {
+      await _repository.clearAllNotifications(uid);
+    }
+  }
+
+  Future<void> deleteNotificationById(String notificationId) async {
+    if (notificationId.isEmpty) return;
+    _notifications = _notifications.where((n) => n.id != notificationId).toList();
+    _unreadCount = _notifications.where((n) => !n.isRead).length;
+    notifyListeners();
+    await _repository.deleteNotification(notificationId);
   }
 
   Future<void> markRoomNotificationsAsRead(

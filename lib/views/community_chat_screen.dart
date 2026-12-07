@@ -52,10 +52,14 @@ class _CommunityChatScreenState extends State<CommunityChatScreen> {
   late final ChatRoomPresenter _presenter;
   bool _isAttachmentMenuOpen = false;
   int _lastMsgCount = 0;
+  bool _hasDoneInitialScroll = false;
+  bool _isAtBottom = true;
+  int _unreadNewMessagesCount = 0;
 
   @override
   void initState() {
     super.initState();
+    _scrollController.addListener(_onScrollChanged);
     _presenter = ChatRoomPresenter(
       roomId: widget.communityId,
       isActivityGroup: widget.isActivityGroup,
@@ -65,28 +69,76 @@ class _CommunityChatScreenState extends State<CommunityChatScreen> {
     _presenter.addListener(_onPresenterUpdated);
   }
 
-  void _onPresenterUpdated() {
-    final nextCount = _presenter.messages.length;
-    if (nextCount != _lastMsgCount) {
-      _lastMsgCount = nextCount;
-      Future.delayed(const Duration(milliseconds: 100), () {
-        if (_scrollController.hasClients) {
-          final maxScroll = _scrollController.position.maxScrollExtent;
-          final currentScroll = _scrollController.offset;
-          if (maxScroll - currentScroll <= 220 || currentScroll == 0) {
-            _scrollController.animateTo(
-              maxScroll,
-              duration: const Duration(milliseconds: 220),
-              curve: Curves.easeOut,
-            );
-          }
+  void _onScrollChanged() {
+    if (!_scrollController.hasClients) return;
+    final maxScroll = _scrollController.position.maxScrollExtent;
+    final currentScroll = _scrollController.offset;
+    final nearBottom = (maxScroll - currentScroll) <= 120;
+    if (nearBottom != _isAtBottom || (nearBottom && _unreadNewMessagesCount > 0)) {
+      setState(() {
+        _isAtBottom = nearBottom;
+        if (nearBottom) {
+          _unreadNewMessagesCount = 0;
         }
       });
     }
   }
 
+  void _scrollToBottom({bool animated = true}) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_scrollController.hasClients) return;
+      final target = _scrollController.position.maxScrollExtent;
+      if (animated) {
+        _scrollController.animateTo(
+          target,
+          duration: const Duration(milliseconds: 260),
+          curve: Curves.easeOutCubic,
+        );
+      } else {
+        _scrollController.jumpTo(target);
+      }
+      if (mounted && (_unreadNewMessagesCount > 0 || !_isAtBottom)) {
+        setState(() {
+          _isAtBottom = true;
+          _unreadNewMessagesCount = 0;
+        });
+      }
+    });
+  }
+
+  void _onPresenterUpdated() {
+    final msgs = _presenter.messages;
+    final nextCount = msgs.length;
+
+    if (!_hasDoneInitialScroll && nextCount > 0) {
+      _hasDoneInitialScroll = true;
+      _lastMsgCount = nextCount;
+      _scrollToBottom(animated: false);
+      return;
+    }
+
+    if (nextCount > _lastMsgCount) {
+      final delta = nextCount - _lastMsgCount;
+      final newMsgs = msgs.sublist(_lastMsgCount);
+      _lastMsgCount = nextCount;
+
+      final sentByMe = newMsgs.any((m) => m.isMe);
+      if (sentByMe || _isAtBottom) {
+        _scrollToBottom(animated: true);
+      } else {
+        final incomingCount = newMsgs.where((m) => !m.isMe && !m.isSystem).length;
+        setState(() {
+          _unreadNewMessagesCount += incomingCount > 0 ? incomingCount : delta;
+        });
+      }
+    } else {
+      _lastMsgCount = nextCount;
+    }
+  }
+
   @override
   void dispose() {
+    _scrollController.removeListener(_onScrollChanged);
     _presenter.removeListener(_onPresenterUpdated);
     _presenter.dispose();
     _messageController.dispose();
@@ -100,10 +152,12 @@ class _CommunityChatScreenState extends State<CommunityChatScreen> {
     HapticFeedback.lightImpact();
     _messageController.clear();
     await _presenter.sendText(text);
+    _scrollToBottom(animated: true);
   }
 
   Future<void> _pickImage(ImageSource source) async {
     final err = await _presenter.pickAndSendImage(source);
+    if (err == null) _scrollToBottom(animated: true);
     if (err != null && mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(err), behavior: SnackBarBehavior.floating),
@@ -113,6 +167,7 @@ class _CommunityChatScreenState extends State<CommunityChatScreen> {
 
   Future<void> _pickVideo() async {
     final err = await _presenter.pickAndSendVideo();
+    if (err == null) _scrollToBottom(animated: true);
     if (err != null && mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(err), behavior: SnackBarBehavior.floating),
@@ -123,11 +178,12 @@ class _CommunityChatScreenState extends State<CommunityChatScreen> {
   Future<void> _openPollComposer() async {
     final draft = await CreatePollSheet.show(context);
     if (draft == null) return;
-    await _presenter.createPoll(
+    final ok = await _presenter.createPoll(
       question: draft.question,
       options: draft.options,
       allowMultiple: draft.allowMultiple,
     );
+    if (ok) _scrollToBottom(animated: true);
   }
 
   Future<void> _openLocationPicker() async {
@@ -142,7 +198,8 @@ class _CommunityChatScreenState extends State<CommunityChatScreen> {
       defaultLabel: 'Current Location',
     );
     if (picked != null) {
-      await _presenter.sendLocation(picked);
+      final ok = await _presenter.sendLocation(picked);
+      if (ok) _scrollToBottom(animated: true);
     }
   }
 
@@ -570,6 +627,14 @@ class _CommunityChatScreenState extends State<CommunityChatScreen> {
                                         counterText: '',
                                         contentPadding: const EdgeInsets.symmetric(vertical: 12),
                                       ),
+                                      onTap: () {
+                                        if (_isAtBottom) {
+                                          Future.delayed(
+                                            const Duration(milliseconds: 280),
+                                            () => _scrollToBottom(animated: true),
+                                          );
+                                        }
+                                      },
                                       onSubmitted: (_) => _sendMessage(),
                                     ),
                                   ),
@@ -603,6 +668,15 @@ class _CommunityChatScreenState extends State<CommunityChatScreen> {
                           ),
                   ],
                 ),
+
+                // WhatsApp-style floating scroll-to-bottom + unread message count bubble
+                if ((!_isAtBottom || _unreadNewMessagesCount > 0) &&
+                    !_isAttachmentMenuOpen)
+                  Positioned(
+                    right: 16,
+                    bottom: bottomInset + 74,
+                    child: _buildScrollToBottomBubble(),
+                  ),
 
                 // Attachment Menu Overlay
                 if (_isAttachmentMenuOpen) ...[
@@ -644,6 +718,77 @@ class _CommunityChatScreenState extends State<CommunityChatScreen> {
             );
           },
         ),
+      ),
+    );
+  }
+
+  Widget _buildScrollToBottomBubble() {
+    final hasUnread = _unreadNewMessagesCount > 0;
+    return GestureDetector(
+      key: const ValueKey('chat_scroll_to_bottom_bubble'),
+      onTap: () {
+        HapticFeedback.lightImpact();
+        _scrollToBottom(animated: true);
+      },
+      child: Stack(
+        clipBehavior: Clip.none,
+        alignment: Alignment.center,
+        children: [
+          Container(
+            padding: EdgeInsets.symmetric(
+              horizontal: hasUnread ? 12 : 0,
+              vertical: hasUnread ? 8 : 0,
+            ),
+            width: hasUnread ? null : 42,
+            height: hasUnread ? 40 : 42,
+            decoration: BoxDecoration(
+              color: hasUnread ? AppColors.primary : Colors.white,
+              borderRadius: BorderRadius.circular(22),
+              border: hasUnread
+                  ? null
+                  : Border.all(color: const Color(0xFFE2E8F0)),
+              boxShadow: [
+                BoxShadow(
+                  color: (hasUnread ? AppColors.primary : Colors.black)
+                      .withValues(alpha: hasUnread ? 0.30 : 0.10),
+                  blurRadius: 12,
+                  offset: const Offset(0, 4),
+                ),
+              ],
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (hasUnread) ...[
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 6,
+                      vertical: 2,
+                    ),
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Text(
+                      '$_unreadNewMessagesCount',
+                      style: const TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w800,
+                        color: AppColors.primary,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 5),
+                ],
+                Icon(
+                  Icons.keyboard_arrow_down_rounded,
+                  color: hasUnread ? Colors.white : const Color(0xFF475569),
+                  size: 24,
+                ),
+              ],
+            ),
+          ),
+        ],
       ),
     );
   }

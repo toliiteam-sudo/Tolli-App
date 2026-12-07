@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import '../../../constants/app_colors.dart';
@@ -19,6 +20,10 @@ class ChatHubPresenter extends ChangeNotifier {
   String _searchQuery = '';
   Set<String> _joinedCommunityIds = <String>{};
   List<ActivityConversationSummary> _activityConversations = [];
+  final Map<String, int> _messageUnreadByRoom = {};
+  final Map<String, String> _latestPreviewByRoom = {};
+  final Map<String, String> _latestTimeByRoom = {};
+  final Map<String, StreamSubscription<List<ChatMessageModel>>> _roomMsgSubs = {};
   StreamSubscription<List<String>>? _joinedSubscription;
   StreamSubscription<List<ActivityConversationSummary>>? _conversationsSubscription;
 
@@ -129,7 +134,15 @@ class ChatHubPresenter extends ChangeNotifier {
     NotificationController.instance.removeListener(_onNotificationsChanged);
     _joinedSubscription?.cancel();
     _conversationsSubscription?.cancel();
+    _clearRoomMessageSubs();
     super.dispose();
+  }
+
+  void _clearRoomMessageSubs() {
+    for (final sub in _roomMsgSubs.values) {
+      sub.cancel();
+    }
+    _roomMsgSubs.clear();
   }
 
   void selectTab(ChatFilterTab tab) {
@@ -151,7 +164,10 @@ class ChatHubPresenter extends ChangeNotifier {
   }
 
   void _onAuthChanged() => _bindStreams();
-  void _onActivitiesChanged() => notifyListeners();
+  void _onActivitiesChanged() {
+    _syncRoomUnreadWatchers();
+    notifyListeners();
+  }
   void _onNotificationsChanged() => notifyListeners();
 
   String _currentUid() {
@@ -165,6 +181,8 @@ class ChatHubPresenter extends ChangeNotifier {
   void _bindStreams() {
     _joinedSubscription?.cancel();
     _conversationsSubscription?.cancel();
+    _clearRoomMessageSubs();
+    _messageUnreadByRoom.clear();
     final uid = _currentUid();
 
     if (uid.isEmpty) {
@@ -176,13 +194,75 @@ class ChatHubPresenter extends ChangeNotifier {
 
     _joinedSubscription = _communityRepo.watchJoinedCommunityIds(uid).listen((ids) {
       _joinedCommunityIds = ids.toSet();
+      _syncRoomUnreadWatchers();
       notifyListeners();
     });
 
     _conversationsSubscription = _communityRepo.watchUserActivityConversations(uid).listen((convs) {
       _activityConversations = convs;
+      _syncRoomUnreadWatchers();
       notifyListeners();
     });
+    _syncRoomUnreadWatchers();
+  }
+
+  void _syncRoomUnreadWatchers() {
+    final uid = _currentUid();
+    if (uid.isEmpty) return;
+
+    final desired = <String, bool>{};
+    for (final id in _joinedCommunityIds) {
+      desired['comm:$id'] = false;
+    }
+    for (final act in _activitiesController.userActivities) {
+      if (isActivityActive(act)) {
+        desired['act:${act.id}'] = true;
+      }
+    }
+    for (final conv in _activityConversations) {
+      if (conv.isActive) {
+        desired['act:${conv.id}'] = true;
+      }
+    }
+
+    for (final staleKey in _roomMsgSubs.keys.where((k) => !desired.containsKey(k)).toList()) {
+      _roomMsgSubs.remove(staleKey)?.cancel();
+      _messageUnreadByRoom.remove(staleKey);
+    }
+
+    for (final entry in desired.entries) {
+      final key = entry.key;
+      if (_roomMsgSubs.containsKey(key)) continue;
+      final isGroup = entry.value;
+      final roomId = key.substring(key.indexOf(':') + 1);
+      _roomMsgSubs[key] = _communityRepo
+          .watchCommunityMessages(
+        communityId: roomId,
+        currentUid: uid,
+        limit: 40,
+        isActivityGroup: isGroup,
+      )
+          .listen((msgs) {
+        int unread = 0;
+        ChatMessageModel? lastNonSystem;
+        for (final m in msgs) {
+          if (!m.isSystem) {
+            lastNonSystem = m;
+            if (m.senderId != uid && !m.readBy.contains(uid)) {
+              unread++;
+            }
+          }
+        }
+        _messageUnreadByRoom[key] = unread;
+        if (lastNonSystem != null) {
+          _latestPreviewByRoom[key] = lastNonSystem.isMe
+              ? 'You: ${lastNonSystem.text}'
+              : '${lastNonSystem.sender}: ${lastNonSystem.text}';
+          _latestTimeByRoom[key] = lastNonSystem.time;
+        }
+        notifyListeners();
+      });
+    }
   }
 
   static bool isActivityActive(ActivityModel act) {
@@ -284,20 +364,30 @@ class ChatHubPresenter extends ChangeNotifier {
         item.description.toLowerCase().contains(q);
   }
 
+  Map<String, int> get _mergedUnreadByRoom {
+    final notifCounts = NotificationController.instance.unreadChatCountsByRoom;
+    final merged = <String, int>{...notifCounts};
+    for (final entry in _messageUnreadByRoom.entries) {
+      merged[entry.key] = math.max(merged[entry.key] ?? 0, entry.value);
+    }
+    return merged;
+  }
+
   List<ChatGroupItem> get allActiveActivityGroups => buildActiveActivityGroups(
         activeUserActivities: _activitiesController.userActivities,
         conversations: _activityConversations,
         currentUid: _currentUid(),
-        unreadByRoom: NotificationController.instance.unreadChatCountsByRoom,
+        unreadByRoom: _mergedUnreadByRoom,
       );
 
   List<ChatGroupItem> get filteredActivityGroups =>
       allActiveActivityGroups.where(_matchesQuery).toList();
 
   List<ChatGroupItem> get allJoinedCommunities {
-    final unreadMap = NotificationController.instance.unreadChatCountsByRoom;
+    final unreadMap = _mergedUnreadByRoom;
     return _joinedCommunityIds.map((id) {
-      final unread = unreadMap['comm:$id'] ?? 0;
+      final key = 'comm:$id';
+      final unread = unreadMap[key] ?? 0;
       final base = discoverAndLocalCatalog[id] ??
           ChatGroupItem(
             id: id,
@@ -309,7 +399,11 @@ class ChatHubPresenter extends ChangeNotifier {
             iconBgColor: const Color(0xFFE0F2FE),
             avatarInitials: id.length >= 2 ? id.substring(0, 2).toUpperCase() : 'CM',
           );
-      return unread > 0 ? base.copyWith(unreadCount: unread) : base;
+      return base.copyWith(
+        unreadCount: unread,
+        lastMessage: _latestPreviewByRoom[key] ?? base.lastMessage,
+        time: _latestTimeByRoom[key] ?? base.time,
+      );
     }).toList();
   }
 

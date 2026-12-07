@@ -524,6 +524,32 @@ class ActivityRepository {
     );
 
     if (backendResult.code != 'ENDPOINT_UNAVAILABLE') {
+      if (backendResult.success && !backendResult.notificationDispatched) {
+        if (activity.hostId != null &&
+            activity.hostId!.isNotEmpty &&
+            activity.hostId != uid) {
+          await NotificationRepository().createNotification(
+            NotificationModel(
+              id: '',
+              recipientId: activity.hostId!,
+              type: NotificationTypes.joinRequest,
+              title: 'New join request',
+              body: '$userName requested to join ${activity.title}',
+              createdAt: DateTime.now(),
+              isRead: false,
+              relatedActivityId: activity.id,
+              relatedUserId: uid,
+              actionType: NotificationTypes.joinRequest,
+              senderId: uid,
+              senderName: userName,
+              senderPhotoUrl: userPhotoUrl,
+              requestStatus: 'PENDING',
+              eventKey: 'join_${activity.id}_$uid',
+            ),
+            docId: 'join_${activity.id}_$uid',
+          );
+        }
+      }
       return backendResult;
     }
 
@@ -931,7 +957,7 @@ class ActivityRepository {
           .doc(request.uid);
 
       if (!accept) {
-        await reqDocRef.update({'status': 'rejected'});
+        await reqDocRef.set({'status': 'rejected'}, SetOptions(merge: true));
         final activityDoc = await _firestoreService.activitiesCollection.doc(activityId).get();
         final actTitle = activityDoc.data()?['title'] as String? ?? 'Activity';
         final outcomeKey = 'resp_${activityId}_${request.uid}_rejected';
@@ -971,7 +997,7 @@ class ActivityRepository {
         final joinedPlayers = data['joinedPlayers'] as int? ?? 1;
 
         if (participantIds.contains(request.uid)) {
-          transaction.update(reqDocRef, {'status': 'accepted'});
+          transaction.set(reqDocRef, {'status': 'accepted'}, SetOptions(merge: true));
           return true;
         }
 
@@ -982,7 +1008,7 @@ class ActivityRepository {
 
         final convDoc = await transaction.get(conversationRef);
 
-        transaction.update(reqDocRef, {'status': 'accepted'});
+        transaction.set(reqDocRef, {'status': 'accepted'}, SetOptions(merge: true));
         transaction.set(participantRef, {
           'name': request.userName,
           'role': 'MEMBER',

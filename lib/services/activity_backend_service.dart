@@ -344,6 +344,21 @@ class ActivityBackendService {
     }
   }
 
+  Future<bool> clearAllNotificationsRemote() async {
+    try {
+      final headers = await _buildHeaders();
+      final response = await http
+          .delete(
+            Uri.parse('$baseUrl/api/notifications/clear-all'),
+            headers: headers,
+          )
+          .timeout(const Duration(seconds: 6));
+      return response.statusCode == 200;
+    } catch (_) {
+      return false;
+    }
+  }
+
   Future<ActivityActionResult> _postJoinOrRequest({
     required String path,
     required Map<String, dynamic> body,
