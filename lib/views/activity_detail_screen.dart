@@ -41,43 +41,56 @@ class _ActivityDetailScreenState extends State<ActivityDetailScreen> {
   StreamSubscription<List<PlayerModel>>? _participantsSubscription;
   StreamSubscription<ActivityMembershipStatus>? _membershipSubscription;
 
+  String get _safeCurrentUid {
+    try {
+      return FirebaseAuth.instance.currentUser?.uid ?? '';
+    } catch (_) {
+      return '';
+    }
+  }
+
   @override
   void initState() {
     super.initState();
     _activity = widget.activity;
 
-    final currentUid = FirebaseAuth.instance.currentUser?.uid ?? '';
-    _activitySubscription = ActivityRepository()
-        .watchActivityDetail(_activity.id, currentUid: currentUid)
-        .listen((liveActivity) {
-      if (liveActivity != null && mounted) {
-        setState(() {
-          _activity = liveActivity;
-        });
-      }
-    });
-
-    _participantsSubscription = ActivityRepository()
-        .watchActivityParticipants(_activity.id)
-        .listen((participants) {
-      if (mounted) {
-        setState(() {
-          _activity = _activity.copyWith(players: participants);
-        });
-      }
-    });
-
-    if (currentUid.isNotEmpty) {
-      _membershipSubscription = ActivityRepository()
-          .watchActivityMembershipStatus(_activity.id, currentUid)
-          .listen((status) {
-        if (mounted) {
+    final currentUid = _safeCurrentUid;
+    try {
+      _activitySubscription = ActivityRepository()
+          .watchActivityDetail(_activity.id, currentUid: currentUid)
+          .listen((liveActivity) {
+        if (liveActivity != null && mounted) {
           setState(() {
-            _membershipStatus = status;
+            _activity = liveActivity;
           });
         }
       });
-    } else {
+
+      _participantsSubscription = ActivityRepository()
+          .watchActivityParticipants(_activity.id)
+          .listen((participants) {
+        if (mounted) {
+          setState(() {
+            _activity = _activity.copyWith(players: participants);
+          });
+        }
+      });
+
+      if (currentUid.isNotEmpty) {
+        _membershipSubscription = ActivityRepository()
+            .watchActivityMembershipStatus(_activity.id, currentUid)
+            .listen((status) {
+          if (mounted) {
+            setState(() {
+              _membershipStatus = status;
+            });
+          }
+        });
+      } else {
+        _membershipStatus = ActivityMembershipStatus.notJoined;
+      }
+    } catch (e) {
+      debugPrint('ActivityDetailScreen streams omitted in non-Firebase test environment: $e');
       _membershipStatus = ActivityMembershipStatus.notJoined;
     }
   }
@@ -205,7 +218,7 @@ class _ActivityDetailScreenState extends State<ActivityDetailScreen> {
                       ),
                       onPressed: () async {
                         Navigator.of(dialogContext).pop();
-                        final currentUid = FirebaseAuth.instance.currentUser?.uid ?? '';
+                        final currentUid = _safeCurrentUid;
                         if (currentUid.isNotEmpty && _activity.hostId != currentUid && !_activity.isHost) {
                           messenger.showSnackBar(
                             const SnackBar(
@@ -287,7 +300,7 @@ class _ActivityDetailScreenState extends State<ActivityDetailScreen> {
 
   void _showLeaveConfirmationModal(BuildContext context, ActivityModel activity) {
     HapticFeedback.mediumImpact();
-    final currentUid = FirebaseAuth.instance.currentUser?.uid ?? '';
+    final currentUid = _safeCurrentUid;
     if (currentUid.isEmpty) return;
 
     if (currentUid == activity.hostId || activity.isHost) {
@@ -899,7 +912,7 @@ class _ActivityDetailScreenState extends State<ActivityDetailScreen> {
   // 5. PLAYERS SECTION (Screenshots 1 & 2: Real Firestore players + Host Manage button)
   // ─────────────────────────────────────────
   Widget _buildPlayersSection(ActivityModel activity) {
-    final currentUid = FirebaseAuth.instance.currentUser?.uid ?? '';
+    final currentUid = _safeCurrentUid;
     final isHostUser = _membershipStatus == ActivityMembershipStatus.host || activity.hostId == currentUid;
 
     final players = (activity.players != null && activity.players!.isNotEmpty)
@@ -1151,7 +1164,7 @@ class _ActivityDetailScreenState extends State<ActivityDetailScreen> {
   // 7. QUESTIONS
   // ─────────────────────────────────────────
   Widget _buildQuestions() {
-    final currentUid = FirebaseAuth.instance.currentUser?.uid ?? '';
+    final currentUid = _safeCurrentUid;
     final isApprovedOrHost = _membershipStatus == ActivityMembershipStatus.host ||
         _membershipStatus == ActivityMembershipStatus.joined ||
         _activity.hostId == currentUid ||
@@ -1414,7 +1427,7 @@ class _ActivityDetailScreenState extends State<ActivityDetailScreen> {
   // STICKY BOTTOM CTA
   // ─────────────────────────────────────────
   Widget _buildBottomCTA(BuildContext context, ActivityModel activity, int spotsLeft) {
-    final currentUid = FirebaseAuth.instance.currentUser?.uid ?? '';
+    final currentUid = _safeCurrentUid;
     final isHostUser = _membershipStatus == ActivityMembershipStatus.host || activity.hostId == currentUid;
 
     // HOST CTA BAR (Screenshot 1: Edit & Delete buttons)

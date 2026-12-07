@@ -41,4 +41,28 @@ class ChatGroupItem {
     this.isHostGroup = false,
     this.activity,
   });
+
+  ChatGroupItem copyWith({
+    String? lastMessage,
+    String? time,
+    int? unreadCount,
+  }) {
+    return ChatGroupItem(
+      id: id,
+      activityId: activityId,
+      title: title,
+      lastMessage: lastMessage ?? this.lastMessage,
+      time: time ?? this.time,
+      unreadCount: unreadCount ?? this.unreadCount,
+      icon: icon,
+      iconColor: iconColor,
+      iconBgColor: iconBgColor,
+      avatarInitials: avatarInitials,
+      membersCount: membersCount,
+      description: description,
+      isActivityGroup: isActivityGroup,
+      isHostGroup: isHostGroup,
+      activity: activity,
+    );
+  }
 }

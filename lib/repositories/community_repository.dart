@@ -6,6 +6,8 @@ import 'package:firebase_storage/firebase_storage.dart';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import '../models/chat_message_model.dart';
+import '../modules/chat/presenters/chat_hub_presenter.dart';
+import '../repositories/notification_repository.dart';
 import '../services/activity_backend_service.dart';
 import '../services/firestore_service.dart';
 
@@ -131,6 +133,7 @@ class CommunityRepository {
     String? senderPhotoUrl,
     required String text,
     bool isActivityGroup = false,
+    String? roomTitle,
   }) async {
     final trimmed = text.trim();
     if (trimmed.isEmpty) return false;
@@ -156,6 +159,18 @@ class CommunityRepository {
           'lastMessageTime': FieldValue.serverTimestamp(),
         }).catchError((_) {});
       }
+
+      unawaited(_dispatchChatMessageNotification(
+        roomId: communityId,
+        isActivityGroup: isActivityGroup,
+        senderId: senderId,
+        senderName: senderName,
+        senderPhotoUrl: senderPhotoUrl,
+        messagePreview: trimmed,
+        messageType: 'text',
+        messageId: msgDocRef.id,
+        roomTitle: roomTitle,
+      ));
 
       debugPrint('Successfully sent message in "$communityId" (activityGroup=$isActivityGroup)');
       return true;
@@ -287,6 +302,7 @@ class CommunityRepository {
     required String imageUrl,
     String text = '📷 Photo',
     bool isActivityGroup = false,
+    String? roomTitle,
   }) async {
     try {
       final roomRef = _chatRoomRef(communityId, isActivityGroup);
@@ -312,6 +328,18 @@ class CommunityRepository {
         }).catchError((_) {});
       }
 
+      unawaited(_dispatchChatMessageNotification(
+        roomId: communityId,
+        isActivityGroup: isActivityGroup,
+        senderId: senderId,
+        senderName: senderName,
+        senderPhotoUrl: senderPhotoUrl,
+        messagePreview: text,
+        messageType: 'image',
+        messageId: msgDocRef.id,
+        roomTitle: roomTitle,
+      ));
+
       debugPrint('Successfully sent image message in "$communityId" (activityGroup=$isActivityGroup)');
       return true;
     } catch (e) {
@@ -329,6 +357,7 @@ class CommunityRepository {
     required String mediaUrl,
     String? mediaName,
     bool isActivityGroup = false,
+    String? roomTitle,
   }) async {
     try {
       final roomRef = _chatRoomRef(communityId, isActivityGroup);
@@ -355,6 +384,18 @@ class CommunityRepository {
           'lastMessageTime': FieldValue.serverTimestamp(),
         }).catchError((_) {});
       }
+
+      unawaited(_dispatchChatMessageNotification(
+        roomId: communityId,
+        isActivityGroup: isActivityGroup,
+        senderId: senderId,
+        senderName: senderName,
+        senderPhotoUrl: senderPhotoUrl,
+        messagePreview: summaryText,
+        messageType: 'video',
+        messageId: msgDocRef.id,
+        roomTitle: roomTitle,
+      ));
       return true;
     } catch (e) {
       debugPrint('Error sending video message: $e');
@@ -370,6 +411,7 @@ class CommunityRepository {
     String? senderPhotoUrl,
     required ChatLocationData location,
     bool isActivityGroup = false,
+    String? roomTitle,
   }) async {
     try {
       final roomRef = _chatRoomRef(communityId, isActivityGroup);
@@ -394,6 +436,18 @@ class CommunityRepository {
           'lastMessageTime': FieldValue.serverTimestamp(),
         }).catchError((_) {});
       }
+
+      unawaited(_dispatchChatMessageNotification(
+        roomId: communityId,
+        isActivityGroup: isActivityGroup,
+        senderId: senderId,
+        senderName: senderName,
+        senderPhotoUrl: senderPhotoUrl,
+        messagePreview: summaryText,
+        messageType: 'location',
+        messageId: msgDocRef.id,
+        roomTitle: roomTitle,
+      ));
       return true;
     } catch (e) {
       debugPrint('Error sending location message: $e');
@@ -411,6 +465,7 @@ class CommunityRepository {
     required List<String> options,
     bool allowMultiple = false,
     bool isActivityGroup = false,
+    String? roomTitle,
   }) async {
     final cleanQ = question.trim();
     final cleanOpts = options.map((e) => e.trim()).where((e) => e.isNotEmpty).toList();
@@ -445,10 +500,127 @@ class CommunityRepository {
           'lastMessageTime': FieldValue.serverTimestamp(),
         }).catchError((_) {});
       }
+
+      unawaited(_dispatchChatMessageNotification(
+        roomId: communityId,
+        isActivityGroup: isActivityGroup,
+        senderId: senderId,
+        senderName: senderName,
+        senderPhotoUrl: senderPhotoUrl,
+        messagePreview: '📊 $cleanQ',
+        messageType: 'poll',
+        messageId: msgDocRef.id,
+        roomTitle: roomTitle,
+      ));
       return true;
     } catch (e) {
       debugPrint('Error sending poll message: $e');
       return false;
+    }
+  }
+
+  Future<void> _dispatchChatMessageNotification({
+    required String roomId,
+    required bool isActivityGroup,
+    required String senderId,
+    required String senderName,
+    String? senderPhotoUrl,
+    required String messagePreview,
+    required String messageType,
+    required String messageId,
+    String? roomTitle,
+  }) async {
+    try {
+      String resolvedTitle = (roomTitle ?? '').trim();
+      final recipients = <String>{};
+
+      if (isActivityGroup) {
+        final convSnap = await _firestoreService.conversationsCollection.doc(roomId).get();
+        if (convSnap.exists) {
+          final cData = convSnap.data() ?? {};
+          if (resolvedTitle.isEmpty && cData['title'] is String) {
+            resolvedTitle = (cData['title'] as String).trim();
+          }
+          final pIds = cData['participantIds'];
+          if (pIds is List) {
+            for (final id in pIds) {
+              if (id is String && id.isNotEmpty) recipients.add(id);
+            }
+          }
+        }
+        if (recipients.isEmpty || resolvedTitle.isEmpty) {
+          final actSnap = await _firestoreService.activitiesCollection.doc(roomId).get();
+          if (actSnap.exists) {
+            final aData = actSnap.data() ?? {};
+            if (resolvedTitle.isEmpty && aData['title'] is String) {
+              resolvedTitle = '${(aData['title'] as String).trim()} Chat';
+            }
+            if (aData['hostId'] is String && (aData['hostId'] as String).isNotEmpty) {
+              recipients.add(aData['hostId'] as String);
+            }
+            final pIds = aData['participantIds'];
+            if (pIds is List) {
+              for (final id in pIds) {
+                if (id is String && id.isNotEmpty) recipients.add(id);
+              }
+            }
+          }
+        }
+      } else {
+        if (resolvedTitle.isEmpty) {
+          resolvedTitle = ChatHubPresenter.discoverAndLocalCatalog[roomId]?.title ?? '';
+        }
+        if (resolvedTitle.isEmpty) {
+          final commSnap = await _firestoreService.communityCollection.doc(roomId).get();
+          if (commSnap.exists && commSnap.data()?['title'] is String) {
+            resolvedTitle = (commSnap.data()!['title'] as String).trim();
+          }
+        }
+        final membersSnap = await _firestoreService.communityCollection
+            .doc(roomId)
+            .collection('members')
+            .get();
+        for (final m in membersSnap.docs) {
+          if (m.id.isNotEmpty) recipients.add(m.id);
+        }
+      }
+
+      if (resolvedTitle.isEmpty) {
+        resolvedTitle = isActivityGroup ? 'Activity Chat' : 'Community Chat';
+      }
+
+      recipients.remove(senderId);
+      if (recipients.isEmpty) return;
+
+      final backendSent = await ActivityBackendService().notifyChatMessage(
+        roomId: roomId,
+        isActivityGroup: isActivityGroup,
+        roomTitle: resolvedTitle,
+        senderName: senderName,
+        senderPhotoUrl: senderPhotoUrl,
+        messagePreview: messagePreview,
+        messageType: messageType,
+        messageId: messageId,
+        recipientIds: recipients.toList(),
+      );
+      if (backendSent) return;
+
+      final notifRepo = NotificationRepository();
+      for (final recipientId in recipients) {
+        await notifRepo.upsertCoalescedChatNotification(
+          recipientId: recipientId,
+          roomId: roomId,
+          isActivityGroup: isActivityGroup,
+          roomTitle: resolvedTitle,
+          senderId: senderId,
+          senderName: senderName,
+          senderPhotoUrl: senderPhotoUrl,
+          messagePreview: messagePreview,
+          messageId: messageId,
+        );
+      }
+    } catch (e) {
+      debugPrint('Chat notification dispatch skipped: $e');
     }
   }
 

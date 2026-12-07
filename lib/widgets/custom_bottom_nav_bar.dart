@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../constants/app_assets.dart';
 import '../constants/app_colors.dart';
+import '../controllers/notification_controller.dart';
 
 class CustomBottomNavBar extends StatelessWidget {
   final int currentIndex;
@@ -102,10 +103,18 @@ class CustomBottomNavBar extends StatelessWidget {
                 asset: AppAssets.venuesNavPng,
               ),
 
-              // 5. Messages (Index 4)
-              _buildNavIcon(
-                index: 4,
-                asset: AppAssets.communityNavPng,
+              // 5. Messages (Index 4) with live unread chat badge
+              Expanded(
+                child: ListenableBuilder(
+                  listenable: NotificationController.instance,
+                  builder: (context, _) {
+                    return _buildNavIconCell(
+                      index: 4,
+                      asset: AppAssets.communityNavPng,
+                      badgeCount: NotificationController.instance.totalUnreadChatCount,
+                    );
+                  },
+                ),
               ),
             ],
           ),
@@ -118,6 +127,21 @@ class CustomBottomNavBar extends StatelessWidget {
     required int index,
     String? asset,
     IconData? iconData,
+  }) {
+    return Expanded(
+      child: _buildNavIconCell(
+        index: index,
+        asset: asset,
+        iconData: iconData,
+      ),
+    );
+  }
+
+  Widget _buildNavIconCell({
+    required int index,
+    String? asset,
+    IconData? iconData,
+    int badgeCount = 0,
   }) {
     final isSelected = currentIndex == index;
     final color = isSelected ? AppColors.primary : const Color(0xFF94A3B8);
@@ -137,38 +161,67 @@ class CustomBottomNavBar extends StatelessWidget {
       }
     }
 
-    return Expanded(
-      child: GestureDetector(
-        onTap: () => onTap(index),
-        behavior: HitTestBehavior.opaque,
-        child: Center(
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 200),
-            width: 42,
-            height: 42,
-            decoration: BoxDecoration(
-              color: isSelected ? const Color(0xFFEFF6FF) : Colors.transparent,
-              borderRadius: BorderRadius.circular(12),
+    final Widget iconWidget = iconData != null
+        ? Icon(
+            iconData,
+            size: 24,
+            color: color,
+          )
+        : Image.asset(
+            asset!,
+            width: 24,
+            height: 24,
+            fit: BoxFit.contain,
+            color: color,
+            errorBuilder: (ctx, err, stack) => Icon(
+              fallbackIconForIndex(index),
+              size: 22,
+              color: color,
             ),
-            alignment: Alignment.center,
-            child: iconData != null
-                ? Icon(
-                    iconData,
-                    size: 24,
-                    color: color,
-                  )
-                : Image.asset(
-                    asset!,
-                    width: 24,
-                    height: 24,
-                    fit: BoxFit.contain,
-                    color: color,
-                    errorBuilder: (ctx, err, stack) => Icon(
-                      fallbackIconForIndex(index),
-                      size: 22,
-                      color: color,
+          );
+
+    return GestureDetector(
+      onTap: () => onTap(index),
+      behavior: HitTestBehavior.opaque,
+      child: Center(
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 200),
+          width: 42,
+          height: 42,
+          decoration: BoxDecoration(
+            color: isSelected ? const Color(0xFFEFF6FF) : Colors.transparent,
+            borderRadius: BorderRadius.circular(12),
+          ),
+          alignment: Alignment.center,
+          child: Stack(
+            clipBehavior: Clip.none,
+            children: [
+              iconWidget,
+              if (badgeCount > 0)
+                Positioned(
+                  top: -5,
+                  right: -7,
+                  child: Container(
+                    constraints: const BoxConstraints(minWidth: 16, minHeight: 16),
+                    padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFEF4444),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: Colors.white, width: 1.2),
+                    ),
+                    alignment: Alignment.center,
+                    child: Text(
+                      badgeCount > 9 ? '9+' : '$badgeCount',
+                      style: const TextStyle(
+                        fontSize: 9,
+                        fontWeight: FontWeight.w800,
+                        color: Colors.white,
+                        height: 1.0,
+                      ),
                     ),
                   ),
+                ),
+            ],
           ),
         ),
       ),

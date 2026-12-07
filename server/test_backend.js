@@ -1219,6 +1219,175 @@ async function runBackendTests() {
       '61. Chat media fallback endpoint uploads and serves photo bytes'
     );
 
+    // ── Notification Module Tests (62-66) ──
+    const notifEngine = app._notificationEngine;
+    const hostAuth = { Authorization: 'Bearer test-uid:host_notif_1' };
+    const reqUserAuth = { Authorization: 'Bearer test-uid:player_notif_1' };
+    const otherUserAuth = { Authorization: 'Bearer test-uid:player_notif_2' };
+
+    actEngine.inMemoryActivitiesStore.set('act_notif_1', {
+      title: 'Night Pickleball',
+      hostId: 'host_notif_1',
+      startTimestampMs: baseMs + 48 * hourMs,
+      endTimestampMs: baseMs + 49 * hourMs,
+      isInviteOnly: true,
+      totalPlayers: 4,
+      joinedPlayers: 1,
+      participantIds: ['host_notif_1'],
+      status: 'scheduled',
+    });
+
+    // Test 62: Join Request -> Host receives deterministic join_request notification
+    const reqJoinNotif = await makeRequest('POST', '/api/activities/act_notif_1/request-join', {
+      userName: 'Vatsal',
+      userUsername: 'vatsal',
+    }, reqUserAuth);
+    const hostNotifsAfterReq = await makeRequest('GET', '/api/notifications', null, hostAuth);
+    assert(
+      reqJoinNotif.statusCode === 200 &&
+        hostNotifsAfterReq.statusCode === 200 &&
+        hostNotifsAfterReq.body.notifications.some(
+          (n) =>
+            n.type === 'join_request' &&
+            n.recipientId === 'host_notif_1' &&
+            n.relatedActivityId === 'act_notif_1' &&
+            n.senderId === 'player_notif_1'
+        ),
+      '62. Join request creates join_request notification for host (recipientId == hostId)'
+    );
+
+    // Test 63: Unauthorized non-host respond returns 403; host approve notifies requester & clears pending
+    const unauthRespond = await makeRequest('POST', '/api/activities/act_notif_1/respond-request', {
+      targetUid: 'player_notif_1',
+      accept: true,
+      userName: 'Vatsal',
+    }, otherUserAuth);
+    const hostApprove = await makeRequest('POST', '/api/activities/act_notif_1/respond-request', {
+      targetUid: 'player_notif_1',
+      accept: true,
+      userName: 'Vatsal',
+    }, hostAuth);
+    const hostNotifsAfterApprove = await makeRequest('GET', '/api/notifications', null, hostAuth);
+    const playerNotifsAfterApprove = await makeRequest('GET', '/api/notifications', null, reqUserAuth);
+    assert(
+      unauthRespond.statusCode === 403 &&
+        hostApprove.statusCode === 200 &&
+        !hostNotifsAfterApprove.body.notifications.some((n) => n.id === 'join_act_notif_1_player_notif_1') &&
+        playerNotifsAfterApprove.body.notifications.filter(
+          (n) => n.type === 'request_accepted' && n.relatedActivityId === 'act_notif_1'
+        ).length === 1,
+      '63. Non-host respond returns 403; host approval removes stale request & notifies requester once'
+    );
+
+    // Test 64: Transaction failure rollback (409 full / conflict) creates ZERO notifications
+    actEngine.inMemoryActivitiesStore.set('act_full_notif', {
+      title: 'Full Game',
+      hostId: 'host_notif_full',
+      startTimestampMs: baseMs + 52 * hourMs,
+      endTimestampMs: baseMs + 53 * hourMs,
+      isInviteOnly: true,
+      totalPlayers: 2,
+      joinedPlayers: 2,
+      participantIds: ['host_notif_full', 'p_existing'],
+      status: 'scheduled',
+    });
+    const beforeFailCount = notifEngine.inMemoryNotificationsStore.size;
+    const failedFullReq = await makeRequest('POST', '/api/activities/act_full_notif/request-join', {
+      userName: 'Blocked Player',
+      userUsername: 'blocked',
+    }, otherUserAuth);
+    const afterFailCount = notifEngine.inMemoryNotificationsStore.size;
+    assert(
+      failedFullReq.statusCode === 409 && beforeFailCount === afterFailCount,
+      '64. Failed transaction (409 ACTIVITY_FULL) does NOT create any notification'
+    );
+
+    // Test 65: Notification Auth & Ownership Check (401 unauth, 403 cross-user, 200 owner read/delete)
+    const unauthNotifList = await makeRequest('GET', '/api/notifications');
+    const createdNotifId = playerNotifsAfterApprove.body.notifications[0]?.id;
+    const crossRead = await makeRequest('POST', `/api/notifications/${createdNotifId}/read`, {}, otherUserAuth);
+    const crossDelete = await makeRequest('DELETE', `/api/notifications/${createdNotifId}`, null, otherUserAuth);
+    const ownerRead = await makeRequest('POST', `/api/notifications/${createdNotifId}/read`, {}, reqUserAuth);
+    const ownerListAfterRead = await makeRequest('GET', '/api/notifications', null, reqUserAuth);
+    const ownerDelete = await makeRequest('DELETE', `/api/notifications/${createdNotifId}`, null, reqUserAuth);
+    assert(
+      unauthNotifList.statusCode === 401 &&
+        crossRead.statusCode === 403 &&
+        crossDelete.statusCode === 403 &&
+        ownerRead.statusCode === 200 &&
+        ownerListAfterRead.body.unreadCount === 0 &&
+        ownerDelete.statusCode === 200,
+      '65. Notification endpoints enforce 401 unauth, 403 ownership, and 200 owner read/delete'
+    );
+
+    // Test 66: Chat notification coalescing, sender exclusion, and activity update/cancel notifications
+    const chatNotify1 = await makeRequest('POST', '/api/chat/notify', {
+      roomId: 'act_notif_1',
+      isActivityGroup: true,
+      roomTitle: 'Night Pickleball Chat',
+      senderName: 'Host',
+      messagePreview: 'Bringing rackets!',
+      messageType: 'text',
+      messageId: 'msg_1',
+    }, hostAuth);
+    const chatNotify2 = await makeRequest('POST', '/api/chat/notify', {
+      roomId: 'act_notif_1',
+      isActivityGroup: true,
+      roomTitle: 'Night Pickleball Chat',
+      senderName: 'Host',
+      messagePreview: 'Also bringing shuttlecocks',
+      messageType: 'text',
+      messageId: 'msg_2',
+    }, hostAuth);
+    // Duplicate messageId retry must be idempotent
+    const chatNotify2Dup = await makeRequest('POST', '/api/chat/notify', {
+      roomId: 'act_notif_1',
+      isActivityGroup: true,
+      roomTitle: 'Night Pickleball Chat',
+      senderName: 'Host',
+      messagePreview: 'Also bringing shuttlecocks',
+      messageType: 'text',
+      messageId: 'msg_2',
+    }, hostAuth);
+
+    const playerChatNotifs = (await makeRequest('GET', '/api/notifications', null, reqUserAuth))
+      .body.notifications.filter((n) => n.type === 'chat_message' && n.relatedChatRoomId === 'act_notif_1');
+    const hostSelfChatNotifs = (await makeRequest('GET', '/api/notifications', null, hostAuth))
+      .body.notifications.filter((n) => n.type === 'chat_message' && n.relatedChatRoomId === 'act_notif_1');
+
+    // Activity update + cancel notifications
+    const nonHostUpdate = await makeRequest('POST', '/api/activities/act_notif_1/notify-update', {
+      changedFields: ['venue'],
+      summary: 'Venue changed to Sidsar',
+    }, reqUserAuth);
+    const hostUpdate = await makeRequest('POST', '/api/activities/act_notif_1/notify-update', {
+      changedFields: ['venue'],
+      summary: 'Venue changed to Sidsar',
+      updateVersion: 'v_1',
+    }, hostAuth);
+    const hostCancel = await makeRequest('POST', '/api/activities/act_notif_1/cancel', {
+      reason: 'Heavy rain',
+    }, hostAuth);
+    const playerAllNotifs = (await makeRequest('GET', '/api/notifications', null, reqUserAuth)).body.notifications;
+
+    assert(
+      chatNotify1.statusCode === 200 &&
+        chatNotify2.statusCode === 200 &&
+        chatNotify2Dup.statusCode === 200 &&
+        chatNotify2Dup.body.deduplicated === 1 &&
+        hostSelfChatNotifs.length === 0 &&
+        playerChatNotifs.length === 1 &&
+        playerChatNotifs[0].messageCount === 2 &&
+        nonHostUpdate.statusCode === 403 &&
+        hostUpdate.statusCode === 200 &&
+        hostUpdate.body.notifiedCount === 1 &&
+        hostCancel.statusCode === 200 &&
+        hostCancel.body.notifiedCount === 1 &&
+        playerAllNotifs.some((n) => n.type === 'activity_updated') &&
+        playerAllNotifs.some((n) => n.type === 'activity_cancelled'),
+      '66. Chat notifications coalesce & exclude sender; activity update & cancel notify participants'
+    );
+
   } catch (err) {
     console.error('❌ Error executing integration test suite:', err);
     failed++;

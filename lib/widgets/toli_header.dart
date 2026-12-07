@@ -42,8 +42,9 @@ class ToliHeader extends StatelessWidget {
         NotificationController.instance,
       ]),
       builder: (context, _) {
+        final unreadCount = NotificationController.instance.unreadCount;
         final effectiveHasUnread =
-            hasUnreadNotification ?? NotificationController.instance.hasUnread;
+            hasUnreadNotification ?? (unreadCount > 0);
         final authState = AuthController.instance.state;
         final userDisplayName = authState.displayName;
         final userFirstName = authState.firstName.isNotEmpty
@@ -172,16 +173,45 @@ class ToliHeader extends StatelessWidget {
                               ),
                               if (effectiveHasUnread)
                                 Positioned(
-                                  top: 0,
-                                  right: 1,
-                                  child: Container(
-                                    width: 7,
-                                    height: 7,
-                                    decoration: const BoxDecoration(
-                                      color: Color(0xFFEF4444),
-                                      shape: BoxShape.circle,
-                                    ),
-                                  ),
+                                  top: -4,
+                                  right: -5,
+                                  child: unreadCount > 0
+                                      ? Container(
+                                          constraints: const BoxConstraints(
+                                            minWidth: 16,
+                                            minHeight: 16,
+                                          ),
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 4,
+                                            vertical: 1,
+                                          ),
+                                          decoration: BoxDecoration(
+                                            color: const Color(0xFFEF4444),
+                                            borderRadius: BorderRadius.circular(10),
+                                            border: Border.all(
+                                              color: Colors.white,
+                                              width: 1.2,
+                                            ),
+                                          ),
+                                          alignment: Alignment.center,
+                                          child: Text(
+                                            unreadCount > 9 ? '9+' : '$unreadCount',
+                                            style: const TextStyle(
+                                              fontSize: 9,
+                                              fontWeight: FontWeight.w800,
+                                              color: Colors.white,
+                                              height: 1.0,
+                                            ),
+                                          ),
+                                        )
+                                      : Container(
+                                          width: 8,
+                                          height: 8,
+                                          decoration: const BoxDecoration(
+                                            color: Color(0xFFEF4444),
+                                            shape: BoxShape.circle,
+                                          ),
+                                        ),
                                 ),
                             ],
                           ),

@@ -896,24 +896,31 @@ class ActivityRepository {
               actorUid: FirebaseAuth.instance.currentUser?.uid ?? request.uid,
             );
           }
-          final activityDoc = await _firestoreService.activitiesCollection.doc(activityId).get();
-          final actTitle = activityDoc.data()?['title'] as String? ?? 'Activity';
-          await NotificationRepository().createNotification(
-            NotificationModel(
-              id: '',
-              recipientId: request.uid,
-              type: accept ? 'request_accepted' : 'request_rejected',
-              title: accept ? 'Request accepted!' : 'Request declined',
-              body: accept
-                  ? 'Your request to join $actTitle was accepted.'
-                  : 'Your request to join $actTitle was declined.',
-              createdAt: DateTime.now(),
-              isRead: false,
-              relatedActivityId: activityId,
-              senderId: FirebaseAuth.instance.currentUser?.uid,
-              requestStatus: accept ? 'APPROVED' : 'DECLINED',
-            ),
-          );
+          if (!backendResult.notificationDispatched) {
+            final activityDoc = await _firestoreService.activitiesCollection.doc(activityId).get();
+            final actTitle = activityDoc.data()?['title'] as String? ?? 'Activity';
+            final outcomeKey = 'resp_${activityId}_${request.uid}_${accept ? 'accepted' : 'rejected'}';
+            await NotificationRepository().createNotification(
+              NotificationModel(
+                id: '',
+                recipientId: request.uid,
+                type: accept ? NotificationTypes.requestAccepted : NotificationTypes.requestRejected,
+                title: accept ? 'Request accepted!' : 'Request declined',
+                body: accept
+                    ? 'Your request to join $actTitle was accepted.'
+                    : 'Your request to join $actTitle was declined.',
+                createdAt: DateTime.now(),
+                isRead: false,
+                relatedActivityId: activityId,
+                relatedUserId: request.uid,
+                actionType: accept ? NotificationTypes.requestAccepted : NotificationTypes.requestRejected,
+                senderId: FirebaseAuth.instance.currentUser?.uid,
+                requestStatus: accept ? 'APPROVED' : 'DECLINED',
+                eventKey: outcomeKey,
+              ),
+              docId: outcomeKey,
+            );
+          }
         }
         return backendResult.success;
       }
@@ -927,20 +934,25 @@ class ActivityRepository {
         await reqDocRef.update({'status': 'rejected'});
         final activityDoc = await _firestoreService.activitiesCollection.doc(activityId).get();
         final actTitle = activityDoc.data()?['title'] as String? ?? 'Activity';
+        final outcomeKey = 'resp_${activityId}_${request.uid}_rejected';
 
         await NotificationRepository().createNotification(
           NotificationModel(
             id: '',
             recipientId: request.uid,
-            type: 'request_rejected',
+            type: NotificationTypes.requestRejected,
             title: 'Request declined',
             body: 'Your request to join $actTitle was declined.',
             createdAt: DateTime.now(),
             isRead: false,
             relatedActivityId: activityId,
+            relatedUserId: request.uid,
+            actionType: NotificationTypes.requestRejected,
             senderId: FirebaseAuth.instance.currentUser?.uid,
             requestStatus: 'DECLINED',
+            eventKey: outcomeKey,
           ),
+          docId: outcomeKey,
         );
         return true;
       }
@@ -1028,20 +1040,25 @@ class ActivityRepository {
       if (accepted) {
         final activityDoc = await _firestoreService.activitiesCollection.doc(activityId).get();
         final actTitle = activityDoc.data()?['title'] as String? ?? 'Activity';
+        final outcomeKey = 'resp_${activityId}_${request.uid}_accepted';
 
         await NotificationRepository().createNotification(
           NotificationModel(
             id: '',
             recipientId: request.uid,
-            type: 'request_accepted',
+            type: NotificationTypes.requestAccepted,
             title: 'Request accepted!',
             body: 'Your request to join $actTitle was accepted.',
             createdAt: DateTime.now(),
             isRead: false,
             relatedActivityId: activityId,
+            relatedUserId: request.uid,
+            actionType: NotificationTypes.requestAccepted,
             senderId: FirebaseAuth.instance.currentUser?.uid,
             requestStatus: 'APPROVED',
+            eventKey: outcomeKey,
           ),
+          docId: outcomeKey,
         );
       }
 
@@ -1157,30 +1174,44 @@ class ActivityRepository {
         return false;
       }
 
-      // Notify non-host participants before deletion
+      // Notify non-host participants before deletion (deterministic IDs prevent duplicates)
       final participantIds = List<String>.from(data['participantIds'] ?? []);
       final title = data['title'] as String? ?? 'Activity';
       for (final pId in participantIds) {
         if (pId.isNotEmpty && pId != hostId) {
           try {
+            final cancelKey = 'cancel_${activityId}_$pId';
             await NotificationRepository().createNotification(
               NotificationModel(
                 id: '',
                 recipientId: pId,
-                type: 'activity_cancelled',
+                type: NotificationTypes.activityCancelled,
                 title: 'Activity Cancelled',
                 body: '$title has been cancelled by the host.',
                 createdAt: DateTime.now(),
                 isRead: false,
                 relatedActivityId: activityId,
-                senderId: hostId,
+                actionType: NotificationTypes.activityCancelled,
+                senderId: hostId.isNotEmpty ? hostId : currentUid,
+                eventKey: cancelKey,
               ),
+              docId: cancelKey,
             );
           } catch (notifErr) {
             debugPrint('Failed to dispatch cancellation notification to $pId: $notifErr');
           }
         }
       }
+
+      // Close associated activity group chat cleanly
+      await _firestoreService.conversationsCollection
+          .doc(activityId)
+          .update({
+            'isActive': false,
+            'lastMessage': '$title was cancelled by the host',
+            'lastMessageTime': FieldValue.serverTimestamp(),
+          })
+          .catchError((_) {});
 
       await docRef.delete();
       debugPrint('Successfully deleted activity "$activityId" from Firestore');
@@ -1296,17 +1327,120 @@ class ActivityRepository {
     }
   }
 
-  /// Update an existing activity document in Firestore
-  Future<bool> updateActivity(ActivityModel activity) async {
+  /// Update an existing activity document in Firestore and notify joined participants of key changes
+  Future<bool> updateActivity(
+    ActivityModel activity, {
+    ActivityModel? previousActivity,
+  }) async {
     try {
-      await _firestoreService.activitiesCollection
-          .doc(activity.id)
-          .update(activity.toFirestore());
+      final docRef = _firestoreService.activitiesCollection.doc(activity.id);
+      ActivityModel? prev = previousActivity;
+      List<String> participantIds = List<String>.from(activity.participantIds ?? const []);
+      String hostId = activity.hostId ?? '';
+
+      if (prev == null || participantIds.isEmpty) {
+        final existingSnap = await docRef.get();
+        if (existingSnap.exists) {
+          final existingModel = ActivityModel.fromFirestore(
+            existingSnap,
+            currentUid: FirebaseAuth.instance.currentUser?.uid,
+          );
+          prev ??= existingModel;
+          if (participantIds.isEmpty) {
+            participantIds = List<String>.from(existingModel.participantIds ?? const []);
+          }
+          if (hostId.isEmpty) {
+            hostId = existingModel.hostId ?? '';
+          }
+        }
+      }
+
+      await docRef.update(activity.toFirestore());
       debugPrint('Successfully updated activity "${activity.id}" in Firestore');
+
+      final changedFields = <String>[];
+      if (prev != null) {
+        if (prev.date != activity.date ||
+            prev.durationMinutes != activity.durationMinutes ||
+            prev.subtitle != activity.subtitle) {
+          changedFields.add('schedule');
+        }
+        if ((prev.venueName ?? '') != (activity.venueName ?? '') ||
+            (prev.venueLocation ?? '') != (activity.venueLocation ?? '')) {
+          changedFields.add('venue');
+        }
+        if (prev.pricePerPerson != activity.pricePerPerson) {
+          changedFields.add('price');
+        }
+        if (prev.note.trim() != activity.note.trim()) {
+          changedFields.add('note');
+        }
+        if (prev.title.trim() != activity.title.trim()) {
+          changedFields.add('title');
+        }
+      }
+
+      if (changedFields.isNotEmpty) {
+        final actorUid = FirebaseAuth.instance.currentUser?.uid ?? hostId;
+        final recipients = participantIds
+            .where((id) => id.isNotEmpty && id != actorUid && id != hostId)
+            .toSet()
+            .toList();
+
+        if (recipients.isNotEmpty) {
+          final summary = _formatUpdateSummary(changedFields, activity);
+          final versionKey = DateTime.now().millisecondsSinceEpoch.toString();
+          final backendOk = await ActivityBackendService().notifyActivityUpdated(
+            activityId: activity.id,
+            changedFields: changedFields,
+            summary: summary,
+            title: activity.title,
+            updateVersion: versionKey,
+            participantIds: recipients,
+          );
+
+          if (!backendOk) {
+            for (final pId in recipients) {
+              final docId = 'upd_${activity.id}_${versionKey}_$pId';
+              await NotificationRepository().createNotification(
+                NotificationModel(
+                  id: '',
+                  recipientId: pId,
+                  type: NotificationTypes.activityUpdated,
+                  title: '${activity.title} updated',
+                  body: summary,
+                  createdAt: DateTime.now(),
+                  isRead: false,
+                  relatedActivityId: activity.id,
+                  actionType: NotificationTypes.activityUpdated,
+                  senderId: actorUid,
+                  eventKey: docId,
+                ),
+                docId: docId,
+              );
+            }
+          }
+        }
+      }
+
       return true;
     } catch (e) {
       debugPrint('Error updating activity in Firestore: $e');
       return false;
     }
+  }
+
+  String _formatUpdateSummary(List<String> changedFields, ActivityModel activity) {
+    final labels = <String>[];
+    if (changedFields.contains('schedule')) labels.add('date & time');
+    if (changedFields.contains('venue')) labels.add('venue');
+    if (changedFields.contains('price')) labels.add('price');
+    if (changedFields.contains('note')) labels.add('note');
+    if (changedFields.contains('title')) labels.add('details');
+    final joined = labels.isEmpty ? 'details' : labels.join(', ');
+    final venueSuffix = (activity.venueName != null && activity.venueName!.isNotEmpty)
+        ? ' · ${activity.venueName}'
+        : '';
+    return 'Host updated $joined for ${activity.title}$venueSuffix.';
   }
 }

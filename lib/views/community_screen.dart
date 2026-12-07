@@ -359,6 +359,8 @@ class _CommunityScreenState extends State<CommunityScreen> {
                       selectedTab: _presenter.selectedTab,
                       activityCount: _presenter.allActiveActivityGroups.length,
                       communityCount: _presenter.allJoinedCommunities.length,
+                      activityUnreadCount: _presenter.totalUnreadActivityChats,
+                      communityUnreadCount: _presenter.totalUnreadCommunityChats,
                       onTabChanged: _presenter.selectTab,
                     ),
                   ),

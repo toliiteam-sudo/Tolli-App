@@ -59,6 +59,7 @@ class _CommunityChatScreenState extends State<CommunityChatScreen> {
     _presenter = ChatRoomPresenter(
       roomId: widget.communityId,
       isActivityGroup: widget.isActivityGroup,
+      roomTitle: widget.title,
       initialActivity: widget.initialActivity,
     )..init();
     _presenter.addListener(_onPresenterUpdated);
