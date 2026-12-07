@@ -1831,6 +1831,174 @@ const inMemoryActivityParticipants = new Map(); // activityId -> Map(uid -> data
 const inMemoryActivityRequests = new Map(); // activityId -> Map(uid -> data)
 const inMemoryActivityWaitlist = new Map(); // activityId -> Map(uid -> data)
 const inMemoryShareMetrics = new Map(); // activityId -> { linkOpenedCount, uniqueVisitorHashes: Set, loginCompletedUids: Set, joinInitiatedUids: Set, joinSucceededUids: Set }
+const inMemoryNotificationsStore = new Map(); // notificationId -> doc
+const inMemoryChatRoomsStore = new Map(); // roomId -> { participantIds: Set/Array, title, isActivityGroup }
+
+async function dispatchNotification({
+  docId = null,
+  recipientId,
+  type,
+  title,
+  body,
+  relatedActivityId = null,
+  relatedCommunityId = null,
+  relatedUserId = null,
+  relatedChatRoomId = null,
+  chatRoomTitle = null,
+  isActivityGroup = false,
+  actionType = null,
+  senderId = null,
+  senderName = null,
+  senderPhotoUrl = null,
+  requestStatus = null,
+  eventKey = null,
+  coalesceUnreadRoom = false,
+}) {
+  if (!recipientId || typeof recipientId !== 'string') {
+    return { created: false, reason: 'missing_recipient' };
+  }
+  if (senderId && senderId === recipientId) {
+    return { created: false, reason: 'self_excluded' };
+  }
+
+  const normalizedRoomId = relatedChatRoomId || (type === 'chat_message' ? relatedActivityId : relatedCommunityId) || null;
+  const effectiveDocId = coalesceUnreadRoom && normalizedRoomId
+    ? (docId || `chat_${isActivityGroup ? 'act' : 'comm'}_${normalizedRoomId}_${recipientId}`)
+    : (docId || eventKey || `notif_${Date.now()}_${crypto.randomBytes(6).toString('hex')}`);
+  const effectiveEventKey = eventKey || effectiveDocId;
+  const nowMs = Date.now();
+
+  if (!isFirebaseAdminInitialized) {
+    const existing = inMemoryNotificationsStore.get(effectiveDocId);
+    if (existing) {
+      if (effectiveEventKey && existing.eventKey === effectiveEventKey && type !== 'join_request') {
+        return { created: false, deduplicated: true, id: effectiveDocId };
+      }
+      if (coalesceUnreadRoom) {
+        const nextCount = existing.isRead === false ? Number(existing.messageCount || 1) + 1 : 1;
+        const updated = {
+          ...existing,
+          type,
+          title: nextCount > 1 && chatRoomTitle ? `${chatRoomTitle} (${nextCount} new messages)` : title,
+          body,
+          createdAtMs: nowMs,
+          createdAt: new Date(nowMs).toISOString(),
+          isRead: false,
+          relatedActivityId,
+          relatedCommunityId,
+          relatedUserId,
+          relatedChatRoomId: normalizedRoomId,
+          chatRoomTitle,
+          isActivityGroup: Boolean(isActivityGroup),
+          actionType,
+          senderId,
+          senderName,
+          senderPhotoUrl,
+          requestStatus,
+          eventKey: effectiveEventKey,
+          messageCount: nextCount,
+        };
+        inMemoryNotificationsStore.set(effectiveDocId, updated);
+        return { created: true, coalesced: true, id: effectiveDocId, notification: updated };
+      }
+    }
+
+    if (effectiveEventKey) {
+      for (const item of inMemoryNotificationsStore.values()) {
+        if (item.recipientId === recipientId && item.eventKey === effectiveEventKey && item.id !== effectiveDocId) {
+          return { created: false, deduplicated: true, id: item.id };
+        }
+      }
+    }
+
+    const record = {
+      id: effectiveDocId,
+      recipientId,
+      type,
+      title,
+      body,
+      createdAtMs: nowMs,
+      createdAt: new Date(nowMs).toISOString(),
+      isRead: false,
+      relatedActivityId,
+      relatedCommunityId,
+      relatedUserId,
+      relatedChatRoomId: normalizedRoomId,
+      chatRoomTitle,
+      isActivityGroup: Boolean(isActivityGroup),
+      actionType,
+      senderId,
+      senderName,
+      senderPhotoUrl,
+      requestStatus,
+      eventKey: effectiveEventKey,
+      messageCount: 1,
+    };
+    inMemoryNotificationsStore.set(effectiveDocId, record);
+    return { created: true, id: effectiveDocId, notification: record };
+  }
+
+  const db = admin.firestore();
+  const docRef = db.collection('notifications').doc(effectiveDocId);
+  const res = await db.runTransaction(async (tx) => {
+    const snap = await tx.get(docRef);
+    const existing = snap.exists ? (snap.data() || {}) : null;
+
+    if (existing && effectiveEventKey && existing.eventKey === effectiveEventKey && type !== 'join_request') {
+      return { created: false, deduplicated: true, id: effectiveDocId };
+    }
+
+    let nextCount = 1;
+    let resolvedTitle = title;
+    if (coalesceUnreadRoom && existing && existing.isRead === false) {
+      nextCount = Number(existing.messageCount || 1) + 1;
+      if (nextCount > 1 && chatRoomTitle) {
+        resolvedTitle = `${chatRoomTitle} (${nextCount} new messages)`;
+      }
+    }
+
+    const payload = {
+      recipientId,
+      type,
+      title: resolvedTitle,
+      body,
+      createdAt: admin.firestore.FieldValue.serverTimestamp(),
+      isRead: false,
+      relatedActivityId,
+      relatedCommunityId,
+      relatedUserId,
+      ...(normalizedRoomId ? { relatedChatRoomId: normalizedRoomId } : {}),
+      ...(chatRoomTitle ? { chatRoomTitle } : {}),
+      ...(isActivityGroup || type === 'chat_message' || type === 'community_chat'
+        ? { isActivityGroup: Boolean(isActivityGroup) }
+        : {}),
+      actionType,
+      senderId,
+      senderName,
+      senderPhotoUrl,
+      requestStatus,
+      eventKey: effectiveEventKey,
+      ...(nextCount > 1 ? { messageCount: nextCount } : { messageCount: 1 }),
+    };
+
+    tx.set(docRef, payload, { merge: true });
+    return { created: true, coalesced: Boolean(coalesceUnreadRoom && existing), id: effectiveDocId };
+  });
+
+  return res;
+}
+
+async function resolveJoinRequestNotification({ activityId, targetUid }) {
+  if (!activityId || !targetUid) return;
+  const docId = `join_${activityId}_${targetUid}`;
+  if (!isFirebaseAdminInitialized) {
+    inMemoryNotificationsStore.delete(docId);
+    return;
+  }
+  try {
+    await admin.firestore().collection('notifications').doc(docId).delete();
+  } catch (_) {}
+}
 
 const userScheduleMutexChains = new Map();
 async function withUserScheduleLock(uid, task) {
@@ -2485,7 +2653,7 @@ async function processActivityJoinOrRequest({ activityId, uid, userName, userUse
           return { httpStatus: 409, body: { success: false, code: 'ALREADY_PENDING', message: 'Your join request is already pending host approval.' } };
         }
         reqMap.set(uid, { activityId, uid, status: 'pending', userName, userUsername, userPhotoUrl, requestedAt: nowMs });
-        return { httpStatus: 200, body: { success: true, status: 'pending', message: 'Join request sent to host for approval.' } };
+        return { httpStatus: 200, body: { success: true, status: 'pending', hostId: act.hostId, activityTitle: act.title || 'Activity', message: 'Join request sent to host for approval.' } };
       }
 
       if (act.isInviteOnly === true || viaShareLink === true) {
@@ -2498,7 +2666,7 @@ async function processActivityJoinOrRequest({ activityId, uid, userName, userUse
       act.participantIds = [...new Set([...(act.participantIds || []), uid])];
       act.joinedPlayers = joinedPlayers + 1;
       inMemoryActivitiesStore.set(activityId, act);
-      return { httpStatus: 200, body: { success: true, status: 'joined', message: 'Successfully joined activity.' } };
+      return { httpStatus: 200, body: { success: true, status: 'joined', hostId: act.hostId, activityTitle: act.title || 'Activity', message: 'Successfully joined activity.' } };
     }
 
     // Firestore Transaction: check user schedule & atomically update activity + user_schedule_locks
@@ -2661,7 +2829,7 @@ async function processActivityJoinOrRequest({ activityId, uid, userName, userUse
         lockIntervals[activityId] = { startMs: elig.startMs, endMs: elig.endMs, title: act.title || 'Activity', venueName: act.venueName || 'Venue', kind: 'joined' };
         tx.set(lockRef, { intervals: lockIntervals, updatedAt: admin.firestore.FieldValue.serverTimestamp() }, { merge: true });
       }
-      return { httpStatus: 200, body: { success: true, status: 'joined', chatSystemEventLogged: true, message: 'Successfully joined activity.' } };
+      return { httpStatus: 200, body: { success: true, status: 'joined', hostId: act.hostId, activityTitle: act.title || 'Activity', chatSystemEventLogged: true, message: 'Successfully joined activity.' } };
     });
   });
 }
@@ -2683,6 +2851,27 @@ app.post('/api/activities/:activityId/join', requireAuthenticatedUser, async (re
       viaShareLink: Boolean(viaShareLink),
       travelBufferMinutes,
     });
+
+    if (result.httpStatus === 200 && result.body.status === 'joined' && result.body.hostId && result.body.hostId !== uid) {
+      try {
+        await dispatchNotification({
+          docId: `joined_${activityId}_${uid}`,
+          eventKey: `joined_${activityId}_${uid}`,
+          recipientId: result.body.hostId,
+          type: 'activity_updated',
+          title: 'New player joined!',
+          body: `${userName} joined ${result.body.activityTitle || 'your activity'}.`,
+          relatedActivityId: activityId,
+          relatedUserId: uid,
+          actionType: 'player_joined',
+          senderId: uid,
+          senderName: userName,
+          senderPhotoUrl: userPhotoUrl,
+        });
+        result.body.notificationDispatched = true;
+      } catch (_) {}
+    }
+
     return res.status(result.httpStatus).json(result.body);
   } catch (err) {
     console.error('[ACTIVITY JOIN ERROR]:', err);
@@ -2705,21 +2894,24 @@ app.post('/api/activities/:activityId/request-join', requireAuthenticatedUser, a
       travelBufferMinutes,
     });
 
-    if (result.httpStatus === 200 && isFirebaseAdminInitialized && result.body.hostId && result.body.hostId !== uid) {
+    if (result.httpStatus === 200 && result.body.hostId && result.body.hostId !== uid) {
       try {
-        await admin.firestore().collection('notifications').doc(`join_${activityId}_${uid}`).set({
+        await dispatchNotification({
+          docId: `join_${activityId}_${uid}`,
+          eventKey: `join_${activityId}_${uid}`,
           recipientId: result.body.hostId,
           type: 'join_request',
           title: 'New join request',
-          body: `${userName} requested to join ${result.body.activityTitle}`,
-          createdAt: admin.firestore.FieldValue.serverTimestamp(),
-          isRead: false,
+          body: `${userName} requested to join ${result.body.activityTitle || 'Activity'}`,
           relatedActivityId: activityId,
+          relatedUserId: uid,
+          actionType: 'join_request',
           senderId: uid,
           senderName: userName,
           senderPhotoUrl: userPhotoUrl,
           requestStatus: 'PENDING',
         });
+        result.body.notificationDispatched = true;
       } catch (_) {}
     }
 
@@ -2753,7 +2945,7 @@ app.post('/api/activities/:activityId/respond-request', requireAuthenticatedUser
         if (!accept) {
           reqEntry.status = 'rejected';
           reqMap.set(targetUid, reqEntry);
-          return { httpStatus: 200, body: { success: true, status: 'rejected', message: 'Request declined.' } };
+          return { httpStatus: 200, body: { success: true, status: 'rejected', activityTitle: act.title || 'Activity', message: 'Request declined.' } };
         }
         const { startMs, endMs } = resolveActivityIntervalMs(act);
         const conflict = await evaluateUserScheduleConflict({ uid: targetUid, targetActivityId: activityId, targetStartMs: startMs, targetEndMs: endMs });
@@ -2776,7 +2968,7 @@ app.post('/api/activities/:activityId/respond-request', requireAuthenticatedUser
         act.participantIds = [...new Set([...(act.participantIds || []), targetUid])];
         act.joinedPlayers = joinedPlayers + 1;
         inMemoryActivitiesStore.set(activityId, act);
-        return { httpStatus: 200, body: { success: true, status: 'accepted', message: 'Request approved.' } };
+        return { httpStatus: 200, body: { success: true, status: 'accepted', activityTitle: act.title || 'Activity', message: 'Request approved.' } };
       }
 
       const db = admin.firestore();
@@ -2900,20 +3092,27 @@ app.post('/api/activities/:activityId/respond-request', requireAuthenticatedUser
       });
     });
 
-    if (result.httpStatus === 200 && isFirebaseAdminInitialized) {
+    if (result.httpStatus === 200) {
       try {
+        await resolveJoinRequestNotification({ activityId, targetUid });
         const actTitle = result.body.activityTitle || 'Activity';
-        await admin.firestore().collection('notifications').add({
+        const outcomeKey = `resp_${activityId}_${targetUid}_${accept ? 'accepted' : 'rejected'}`;
+        await dispatchNotification({
+          docId: outcomeKey,
+          eventKey: outcomeKey,
           recipientId: targetUid,
           type: accept ? 'request_accepted' : 'request_rejected',
           title: accept ? 'Request accepted!' : 'Request declined',
-          body: accept ? `Your request to join ${actTitle} was accepted.` : `Your request to join ${actTitle} was declined.`,
-          createdAt: admin.firestore.FieldValue.serverTimestamp(),
-          isRead: false,
+          body: accept
+            ? `Your request to join ${actTitle} was accepted.`
+            : `Your request to join ${actTitle} was declined.`,
           relatedActivityId: activityId,
+          relatedUserId: targetUid,
+          actionType: accept ? 'request_accepted' : 'request_rejected',
           senderId: hostUid,
           requestStatus: accept ? 'APPROVED' : 'DECLINED',
         });
+        result.body.notificationDispatched = true;
       } catch (_) {}
     }
 
@@ -3023,14 +3222,440 @@ app.post('/api/activities/:activityId/leave', requireAuthenticatedUser, async (r
             tx.set(lockRef, { intervals: lockIntervals, updatedAt: admin.firestore.FieldValue.serverTimestamp() }, { merge: true });
           }
         }
-        return { httpStatus: 200, body: { success: true, chatSystemEventLogged: Boolean(convDoc.exists), message: 'Successfully left activity.' } };
+        return { httpStatus: 200, body: { success: true, hostId: act.hostId, activityTitle: act.title || 'Activity', targetName, chatSystemEventLogged: Boolean(convDoc.exists), message: 'Successfully left activity.' } };
       });
     });
+
+    if (result.httpStatus === 200) {
+      await resolveJoinRequestNotification({ activityId, targetUid });
+    }
 
     return res.status(result.httpStatus).json(result.body);
   } catch (err) {
     console.error('[ACTIVITY LEAVE ERROR]:', err);
     return res.status(500).json({ success: false, message: 'Server error leaving activity.' });
+  }
+});
+
+// ── Activity Update & Cancellation Notification Endpoints ──
+app.post('/api/activities/:activityId/notify-update', requireAuthenticatedUser, async (req, res) => {
+  try {
+    const callerUid = req.authenticatedUid;
+    const { activityId } = req.params;
+    const {
+      changedFields = [],
+      summary = '',
+      title = '',
+      updateVersion = '',
+      participantIds: bodyParticipantIds = [],
+    } = req.body || {};
+
+    let act = null;
+    if (!isFirebaseAdminInitialized) {
+      act = inMemoryActivitiesStore.get(activityId) || null;
+    } else {
+      const snap = await admin.firestore().collection('activities').doc(activityId).get();
+      if (snap.exists) act = snap.data() || {};
+    }
+
+    if (!act) {
+      return res.status(404).json({ success: false, code: 'NOT_FOUND', message: 'Activity not found.' });
+    }
+    const isCoHost = Array.isArray(act.coHostIds) && act.coHostIds.includes(callerUid);
+    if (act.hostId && act.hostId !== callerUid && !isCoHost) {
+      return res.status(403).json({ success: false, code: 'FORBIDDEN', message: 'Only the host can notify participants of activity updates.' });
+    }
+
+    const fieldsList = Array.isArray(changedFields)
+      ? changedFields.map((f) => String(f).trim()).filter(Boolean)
+      : [];
+    const effectiveSummary = String(summary || '').trim() ||
+      (fieldsList.length > 0 ? `${fieldsList.join(', ')} updated` : 'Activity details updated');
+    const actTitle = String(title || act.title || 'Activity').trim();
+    const versionKey = String(updateVersion || '').trim() ||
+      crypto.createHash('sha1').update(`${actTitle}:${effectiveSummary}`).digest('hex').slice(0, 12);
+
+    const recipients = Array.from(new Set([
+      ...(Array.isArray(act.participantIds) ? act.participantIds : []),
+      ...(Array.isArray(bodyParticipantIds) ? bodyParticipantIds : []),
+    ])).filter((uid) => typeof uid === 'string' && uid.trim() && uid !== callerUid);
+
+    let notifiedCount = 0;
+    for (const recipientId of recipients) {
+      const r = await dispatchNotification({
+        docId: `upd_${activityId}_${versionKey}_${recipientId}`,
+        eventKey: `upd_${activityId}_${versionKey}_${recipientId}`,
+        recipientId,
+        type: 'activity_updated',
+        title: `${actTitle} updated`,
+        body: effectiveSummary,
+        relatedActivityId: activityId,
+        actionType: 'activity_updated',
+        senderId: callerUid,
+      });
+      if (r.created) notifiedCount++;
+    }
+
+    return res.json({ success: true, notifiedCount, recipientCount: recipients.length });
+  } catch (err) {
+    console.error('[ACTIVITY NOTIFY UPDATE ERROR]:', err);
+    return res.status(500).json({ success: false, message: 'Server error dispatching activity update notifications.' });
+  }
+});
+
+app.post('/api/activities/:activityId/cancel', requireAuthenticatedUser, async (req, res) => {
+  try {
+    const callerUid = req.authenticatedUid;
+    const { activityId } = req.params;
+    const reason = (req.body && req.body.reason) ? String(req.body.reason).trim() : '';
+
+    let actTitle = 'Activity';
+    let recipients = [];
+
+    if (!isFirebaseAdminInitialized) {
+      const act = inMemoryActivitiesStore.get(activityId);
+      if (!act) {
+        return res.status(404).json({ success: false, code: 'NOT_FOUND', message: 'Activity not found.' });
+      }
+      if (act.hostId && act.hostId !== callerUid) {
+        return res.status(403).json({ success: false, code: 'FORBIDDEN', message: 'Only the host can cancel this activity.' });
+      }
+      act.status = 'cancelled';
+      inMemoryActivitiesStore.set(activityId, act);
+      actTitle = act.title || 'Activity';
+      recipients = (Array.isArray(act.participantIds) ? act.participantIds : [])
+        .filter((uid) => typeof uid === 'string' && uid.trim() && uid !== callerUid);
+    } else {
+      const db = admin.firestore();
+      const activityRef = db.collection('activities').doc(activityId);
+      const convRef = db.collection('conversations').doc(activityId);
+
+      const txOutcome = await db.runTransaction(async (tx) => {
+        const [actDoc, convDoc] = await Promise.all([tx.get(activityRef), tx.get(convRef)]);
+        if (!actDoc.exists) {
+          return { httpStatus: 404, body: { success: false, code: 'NOT_FOUND', message: 'Activity not found.' } };
+        }
+        const act = actDoc.data() || {};
+        if (act.hostId && act.hostId !== callerUid) {
+          return { httpStatus: 403, body: { success: false, code: 'FORBIDDEN', message: 'Only the host can cancel this activity.' } };
+        }
+        tx.update(activityRef, {
+          status: 'cancelled',
+          cancelledAt: admin.firestore.FieldValue.serverTimestamp(),
+          updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+        });
+        if (convDoc.exists) {
+          tx.update(convRef, {
+            isActive: false,
+            lastMessage: `${act.title || 'Activity'} was cancelled by the host`,
+            lastMessageTime: admin.firestore.FieldValue.serverTimestamp(),
+          });
+        }
+        return {
+          httpStatus: 200,
+          actTitle: act.title || 'Activity',
+          participantIds: Array.isArray(act.participantIds) ? act.participantIds : [],
+        };
+      });
+
+      if (txOutcome.httpStatus !== 200) {
+        return res.status(txOutcome.httpStatus).json(txOutcome.body);
+      }
+      actTitle = txOutcome.actTitle;
+      recipients = txOutcome.participantIds.filter((uid) => typeof uid === 'string' && uid.trim() && uid !== callerUid);
+    }
+
+    let notifiedCount = 0;
+    const bodyMsg = reason
+      ? `${actTitle} has been cancelled by the host: ${reason}`
+      : `${actTitle} has been cancelled by the host.`;
+    for (const recipientId of recipients) {
+      const r = await dispatchNotification({
+        docId: `cancel_${activityId}_${recipientId}`,
+        eventKey: `cancel_${activityId}_${recipientId}`,
+        recipientId,
+        type: 'activity_cancelled',
+        title: 'Activity Cancelled',
+        body: bodyMsg,
+        relatedActivityId: activityId,
+        actionType: 'activity_cancelled',
+        senderId: callerUid,
+      });
+      if (r.created) notifiedCount++;
+    }
+
+    return res.json({ success: true, notifiedCount, message: 'Activity cancelled and participants notified.' });
+  } catch (err) {
+    console.error('[ACTIVITY CANCEL ERROR]:', err);
+    return res.status(500).json({ success: false, message: 'Server error cancelling activity.' });
+  }
+});
+
+// ── Chat Notification Dispatch (Coalesced & Sender-Excluded) ──
+app.post('/api/chat/notify', requireAuthenticatedUser, async (req, res) => {
+  try {
+    const senderId = req.authenticatedUid;
+    const {
+      roomId,
+      isActivityGroup = false,
+      roomTitle = '',
+      senderName = 'Player',
+      senderPhotoUrl = null,
+      messagePreview = '',
+      messageType = 'text',
+      messageId = '',
+      recipientIds: bodyRecipientIds = [],
+    } = req.body || {};
+
+    const cleanRoomId = String(roomId || '').trim();
+    if (!cleanRoomId) {
+      return res.status(400).json({ success: false, code: 'INVALID_INPUT', message: 'Missing roomId.' });
+    }
+
+    const preview = String(messagePreview || '').trim() || (() => {
+      switch (messageType) {
+        case 'image': return '📷 Photo';
+        case 'video': return '🎥 Video';
+        case 'location': return '📍 Shared Location';
+        case 'poll': return '📊 Created a poll';
+        default: return 'Sent a message';
+      }
+    })();
+
+    let resolvedTitle = String(roomTitle || '').trim();
+    const candidateRecipients = new Set(
+      Array.isArray(bodyRecipientIds)
+        ? bodyRecipientIds.map((id) => String(id || '').trim()).filter(Boolean)
+        : []
+    );
+
+    if (!isFirebaseAdminInitialized) {
+      const memRoom = inMemoryChatRoomsStore.get(cleanRoomId);
+      if (memRoom) {
+        if (!resolvedTitle && memRoom.title) resolvedTitle = memRoom.title;
+        for (const id of (memRoom.participantIds || [])) {
+          if (id) candidateRecipients.add(String(id));
+        }
+      }
+      if (isActivityGroup) {
+        const act = inMemoryActivitiesStore.get(cleanRoomId);
+        if (act) {
+          if (!resolvedTitle && act.title) resolvedTitle = `${act.title} Chat`;
+          if (act.hostId) candidateRecipients.add(String(act.hostId));
+          for (const id of (act.participantIds || [])) {
+            if (id) candidateRecipients.add(String(id));
+          }
+        }
+      }
+    } else {
+      const db = admin.firestore();
+      if (isActivityGroup) {
+        const [convSnap, actSnap] = await Promise.all([
+          db.collection('conversations').doc(cleanRoomId).get(),
+          db.collection('activities').doc(cleanRoomId).get(),
+        ]);
+        if (convSnap.exists) {
+          const cData = convSnap.data() || {};
+          if (!resolvedTitle && cData.title) resolvedTitle = String(cData.title);
+          for (const id of (Array.isArray(cData.participantIds) ? cData.participantIds : [])) {
+            if (id) candidateRecipients.add(String(id));
+          }
+        }
+        if (actSnap.exists) {
+          const aData = actSnap.data() || {};
+          if (!resolvedTitle && aData.title) resolvedTitle = `${aData.title} Chat`;
+          if (aData.hostId) candidateRecipients.add(String(aData.hostId));
+          for (const id of (Array.isArray(aData.participantIds) ? aData.participantIds : [])) {
+            if (id) candidateRecipients.add(String(id));
+          }
+        }
+      } else {
+        const [commSnap, membersSnap] = await Promise.all([
+          db.collection('community').doc(cleanRoomId).get(),
+          db.collection('community').doc(cleanRoomId).collection('members').get(),
+        ]);
+        if (commSnap.exists && !resolvedTitle && commSnap.data()?.title) {
+          resolvedTitle = String(commSnap.data().title);
+        }
+        for (const mDoc of membersSnap.docs) {
+          candidateRecipients.add(mDoc.id);
+        }
+      }
+    }
+
+    if (!resolvedTitle) {
+      resolvedTitle = isActivityGroup ? 'Activity Chat' : 'Community Chat';
+    }
+
+    // Strictly exclude senderId from recipients
+    candidateRecipients.delete(senderId);
+
+    const notifType = isActivityGroup ? 'chat_message' : 'community_chat';
+    const eventKeyBase = messageId
+      ? `chat_${isActivityGroup ? 'act' : 'comm'}_${cleanRoomId}_${messageId}`
+      : `chat_${isActivityGroup ? 'act' : 'comm'}_${cleanRoomId}_${Date.now()}`;
+
+    let dispatched = 0;
+    let deduplicated = 0;
+    for (const recipientId of candidateRecipients) {
+      const r = await dispatchNotification({
+        docId: `chat_${isActivityGroup ? 'act' : 'comm'}_${cleanRoomId}_${recipientId}`,
+        eventKey: `${eventKeyBase}_${recipientId}`,
+        recipientId,
+        type: notifType,
+        title: resolvedTitle,
+        body: `${senderName}: ${preview}`,
+        relatedActivityId: isActivityGroup ? cleanRoomId : null,
+        relatedCommunityId: !isActivityGroup ? cleanRoomId : null,
+        relatedChatRoomId: cleanRoomId,
+        chatRoomTitle: resolvedTitle,
+        isActivityGroup: Boolean(isActivityGroup),
+        actionType: notifType,
+        senderId,
+        senderName,
+        senderPhotoUrl,
+        coalesceUnreadRoom: true,
+      });
+      if (r.created) dispatched++;
+      else if (r.deduplicated) deduplicated++;
+    }
+
+    return res.json({
+      success: true,
+      dispatched,
+      deduplicated,
+      recipientCount: candidateRecipients.size,
+    });
+  } catch (err) {
+    console.error('[CHAT NOTIFY ERROR]:', err);
+    return res.status(500).json({ success: false, message: 'Server error dispatching chat notifications.' });
+  }
+});
+
+// ── Notifications Read / Manage API Endpoints ──
+app.get('/api/notifications', requireAuthenticatedUser, async (req, res) => {
+  try {
+    const uid = req.authenticatedUid;
+    if (!isFirebaseAdminInitialized) {
+      const list = Array.from(inMemoryNotificationsStore.values())
+        .filter((n) => n.recipientId === uid)
+        .sort((a, b) => (b.createdAtMs || 0) - (a.createdAtMs || 0));
+      const unreadCount = list.filter((n) => !n.isRead).length;
+      return res.json({ success: true, notifications: list, unreadCount });
+    }
+
+    const snap = await admin.firestore()
+      .collection('notifications')
+      .where('recipientId', '==', uid)
+      .get();
+    const list = snap.docs
+      .map((doc) => {
+        const d = doc.data() || {};
+        const createdMs = toEpochMsSafe(d.createdAt) || 0;
+        return {
+          id: doc.id,
+          ...d,
+          createdAt: createdMs ? new Date(createdMs).toISOString() : null,
+          createdAtMs: createdMs,
+        };
+      })
+      .sort((a, b) => b.createdAtMs - a.createdAtMs);
+    const unreadCount = list.filter((n) => !n.isRead).length;
+    return res.json({ success: true, notifications: list, unreadCount });
+  } catch (err) {
+    console.error('[NOTIFICATIONS LIST ERROR]:', err);
+    return res.status(500).json({ success: false, message: 'Server error fetching notifications.' });
+  }
+});
+
+app.post('/api/notifications/read-all', requireAuthenticatedUser, async (req, res) => {
+  try {
+    const uid = req.authenticatedUid;
+    if (!isFirebaseAdminInitialized) {
+      let updated = 0;
+      for (const [id, n] of inMemoryNotificationsStore.entries()) {
+        if (n.recipientId === uid && !n.isRead) {
+          inMemoryNotificationsStore.set(id, { ...n, isRead: true });
+          updated++;
+        }
+      }
+      return res.json({ success: true, updated });
+    }
+
+    const db = admin.firestore();
+    const snap = await db.collection('notifications')
+      .where('recipientId', '==', uid)
+      .where('isRead', '==', false)
+      .get();
+    if (!snap.empty) {
+      const batch = db.batch();
+      for (const doc of snap.docs) {
+        batch.update(doc.ref, { isRead: true });
+      }
+      await batch.commit();
+    }
+    return res.json({ success: true, updated: snap.size });
+  } catch (err) {
+    console.error('[NOTIFICATIONS READ ALL ERROR]:', err);
+    return res.status(500).json({ success: false, message: 'Server error marking notifications as read.' });
+  }
+});
+
+app.post('/api/notifications/:notificationId/read', requireAuthenticatedUser, async (req, res) => {
+  try {
+    const uid = req.authenticatedUid;
+    const { notificationId } = req.params;
+
+    if (!isFirebaseAdminInitialized) {
+      const n = inMemoryNotificationsStore.get(notificationId);
+      if (!n) return res.status(404).json({ success: false, code: 'NOT_FOUND', message: 'Notification not found.' });
+      if (n.recipientId !== uid) {
+        return res.status(403).json({ success: false, code: 'FORBIDDEN', message: 'Cannot modify another user\'s notification.' });
+      }
+      inMemoryNotificationsStore.set(notificationId, { ...n, isRead: true });
+      return res.json({ success: true });
+    }
+
+    const ref = admin.firestore().collection('notifications').doc(notificationId);
+    const snap = await ref.get();
+    if (!snap.exists) return res.status(404).json({ success: false, code: 'NOT_FOUND', message: 'Notification not found.' });
+    if (snap.data()?.recipientId !== uid) {
+      return res.status(403).json({ success: false, code: 'FORBIDDEN', message: 'Cannot modify another user\'s notification.' });
+    }
+    await ref.update({ isRead: true });
+    return res.json({ success: true });
+  } catch (err) {
+    console.error('[NOTIFICATION READ ERROR]:', err);
+    return res.status(500).json({ success: false, message: 'Server error marking notification as read.' });
+  }
+});
+
+app.delete('/api/notifications/:notificationId', requireAuthenticatedUser, async (req, res) => {
+  try {
+    const uid = req.authenticatedUid;
+    const { notificationId } = req.params;
+
+    if (!isFirebaseAdminInitialized) {
+      const n = inMemoryNotificationsStore.get(notificationId);
+      if (!n) return res.status(404).json({ success: false, code: 'NOT_FOUND', message: 'Notification not found.' });
+      if (n.recipientId !== uid) {
+        return res.status(403).json({ success: false, code: 'FORBIDDEN', message: 'Cannot delete another user\'s notification.' });
+      }
+      inMemoryNotificationsStore.delete(notificationId);
+      return res.json({ success: true });
+    }
+
+    const ref = admin.firestore().collection('notifications').doc(notificationId);
+    const snap = await ref.get();
+    if (!snap.exists) return res.status(404).json({ success: false, code: 'NOT_FOUND', message: 'Notification not found.' });
+    if (snap.data()?.recipientId !== uid) {
+      return res.status(403).json({ success: false, code: 'FORBIDDEN', message: 'Cannot delete another user\'s notification.' });
+    }
+    await ref.delete();
+    return res.json({ success: true });
+  } catch (err) {
+    console.error('[NOTIFICATION DELETE ERROR]:', err);
+    return res.status(500).json({ success: false, message: 'Server error deleting notification.' });
   }
 });
 
@@ -4080,6 +4705,13 @@ app._activityEngine = {
   doActivityIntervalsOverlap,
   buildPublicActivitySnapshot,
   evaluateUserScheduleConflict,
+};
+
+app._notificationEngine = {
+  inMemoryNotificationsStore,
+  inMemoryChatRoomsStore,
+  dispatchNotification,
+  resolveJoinRequestNotification,
 };
 
 const PORT = process.env.PORT || 3000;

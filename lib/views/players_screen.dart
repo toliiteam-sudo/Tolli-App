@@ -28,6 +28,7 @@ class PlayersScreen extends StatefulWidget {
 class _PlayersScreenState extends State<PlayersScreen> {
   late List<PlayerModel> _playersList;
   List<ActivityRequestModel> _pendingRequests = [];
+  final Set<String> _processingRequestUids = <String>{};
   bool _isRemoveMode = false;
 
   StreamSubscription<List<PlayerModel>>? _participantsSub;
@@ -92,20 +93,28 @@ class _PlayersScreenState extends State<PlayersScreen> {
 
   Future<void> _approveJoinRequest(ActivityRequestModel req) async {
     final bool isHost = widget.activity.isHost || widget.isHostManagement;
-    if (!isHost) return;
+    if (!isHost || _processingRequestUids.contains(req.uid)) return;
 
+    setState(() => _processingRequestUids.add(req.uid));
     HapticFeedback.lightImpact();
-    final success = await ActivityRepository().respondToJoinRequest(
-      activityId: widget.activity.id,
-      request: req,
-      accept: true,
-    );
-
-    if (success) {
-      await NotificationController.instance.removeJoinRequestNotification(
+    bool success = false;
+    try {
+      success = await ActivityRepository().respondToJoinRequest(
         activityId: widget.activity.id,
-        senderId: req.uid,
+        request: req,
+        accept: true,
       );
+
+      if (success) {
+        await NotificationController.instance.removeJoinRequestNotification(
+          activityId: widget.activity.id,
+          senderId: req.uid,
+        );
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _processingRequestUids.remove(req.uid));
+      }
     }
 
     if (!mounted) return;
@@ -132,26 +141,38 @@ class _PlayersScreenState extends State<PlayersScreen> {
 
   Future<void> _declineJoinRequest(ActivityRequestModel req) async {
     final bool isHost = widget.activity.isHost || widget.isHostManagement;
-    if (!isHost) return;
+    if (!isHost || _processingRequestUids.contains(req.uid)) return;
 
+    setState(() => _processingRequestUids.add(req.uid));
     HapticFeedback.lightImpact();
-    final declined = await ActivityRepository().respondToJoinRequest(
-      activityId: widget.activity.id,
-      request: req,
-      accept: false,
-    );
-
-    if (declined) {
-      await NotificationController.instance.removeJoinRequestNotification(
+    bool declined = false;
+    try {
+      declined = await ActivityRepository().respondToJoinRequest(
         activityId: widget.activity.id,
-        senderId: req.uid,
+        request: req,
+        accept: false,
       );
+
+      if (declined) {
+        await NotificationController.instance.removeJoinRequestNotification(
+          activityId: widget.activity.id,
+          senderId: req.uid,
+        );
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _processingRequestUids.remove(req.uid));
+      }
     }
 
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        content: Text('Declined ${req.userName}\'s request'),
+        content: Text(
+          declined
+              ? 'Declined ${req.userName}\'s request'
+              : 'Unable to decline request. Please try again.',
+        ),
         behavior: SnackBarBehavior.floating,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
       ),

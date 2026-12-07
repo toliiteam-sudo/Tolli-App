@@ -3,6 +3,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import '../../../controllers/auth_controller.dart';
+import '../../../controllers/notification_controller.dart';
 import '../../../models/activity_model.dart';
 import '../../../repositories/activity_repository.dart';
 import '../../../repositories/community_repository.dart';
@@ -12,6 +13,7 @@ import '../models/chat_module_models.dart';
 class ChatRoomPresenter extends ChangeNotifier {
   final String roomId;
   final bool isActivityGroup;
+  final String? roomTitle;
   final CommunityRepository _communityRepo;
   final ActivityRepository _activityRepo;
 
@@ -28,6 +30,7 @@ class ChatRoomPresenter extends ChangeNotifier {
   ChatRoomPresenter({
     required this.roomId,
     required this.isActivityGroup,
+    this.roomTitle,
     ActivityModel? initialActivity,
     CommunityRepository? communityRepo,
     ActivityRepository? activityRepo,
@@ -64,7 +67,18 @@ class ChatRoomPresenter extends ChangeNotifier {
     }
   }
 
+  String get _effectiveRoomTitle {
+    if (_activity != null && _activity!.title.trim().isNotEmpty) {
+      return '${_activity!.title.trim()} Chat';
+    }
+    return roomTitle ?? '';
+  }
+
   void init() {
+    NotificationController.instance.enterChatRoom(
+      roomId,
+      isActivityGroup: isActivityGroup,
+    );
     _messagesSub?.cancel();
     _messagesSub = _communityRepo
         .watchCommunityMessages(
@@ -107,6 +121,7 @@ class ChatRoomPresenter extends ChangeNotifier {
 
   @override
   void dispose() {
+    NotificationController.instance.leaveChatRoom(roomId);
     _messagesSub?.cancel();
     _activitySub?.cancel();
     _participantsSub?.cancel();
@@ -126,6 +141,7 @@ class ChatRoomPresenter extends ChangeNotifier {
         senderPhotoUrl: _senderPhotoUrl,
         text: text,
         isActivityGroup: isActivityGroup,
+        roomTitle: _effectiveRoomTitle,
       );
     } finally {
       _isSending = false;
@@ -162,6 +178,7 @@ class ChatRoomPresenter extends ChangeNotifier {
         senderPhotoUrl: _senderPhotoUrl,
         imageUrl: url,
         isActivityGroup: isActivityGroup,
+        roomTitle: _effectiveRoomTitle,
       );
       return null;
     } catch (e) {
@@ -200,6 +217,7 @@ class ChatRoomPresenter extends ChangeNotifier {
         mediaUrl: url,
         mediaName: file.name,
         isActivityGroup: isActivityGroup,
+        roomTitle: _effectiveRoomTitle,
       );
       return null;
     } catch (e) {
@@ -219,6 +237,7 @@ class ChatRoomPresenter extends ChangeNotifier {
       senderPhotoUrl: _senderPhotoUrl,
       location: location,
       isActivityGroup: isActivityGroup,
+      roomTitle: _effectiveRoomTitle,
     );
   }
 
@@ -237,6 +256,7 @@ class ChatRoomPresenter extends ChangeNotifier {
       options: options,
       allowMultiple: allowMultiple,
       isActivityGroup: isActivityGroup,
+      roomTitle: _effectiveRoomTitle,
     );
   }
 

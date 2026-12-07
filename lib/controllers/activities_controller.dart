@@ -258,8 +258,14 @@ class ActivitiesController extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> updateActivity(ActivityModel updatedActivity) async {
-    await _activityRepository.updateActivity(updatedActivity);
+  Future<void> updateActivity(
+    ActivityModel updatedActivity, {
+    ActivityModel? previousActivity,
+  }) async {
+    await _activityRepository.updateActivity(
+      updatedActivity,
+      previousActivity: previousActivity,
+    );
     final allIndex = _allActivities.indexWhere((a) => a.id == updatedActivity.id);
     if (allIndex != -1) {
       _allActivities[allIndex] = updatedActivity;

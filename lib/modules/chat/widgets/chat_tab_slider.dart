@@ -9,6 +9,8 @@ class ChatTabSlider extends StatelessWidget {
   final ChatFilterTab selectedTab;
   final int activityCount;
   final int communityCount;
+  final int activityUnreadCount;
+  final int communityUnreadCount;
   final ValueChanged<ChatFilterTab> onTabChanged;
 
   const ChatTabSlider({
@@ -16,6 +18,8 @@ class ChatTabSlider extends StatelessWidget {
     required this.selectedTab,
     required this.activityCount,
     required this.communityCount,
+    this.activityUnreadCount = 0,
+    this.communityUnreadCount = 0,
     required this.onTabChanged,
   });
 
@@ -61,6 +65,7 @@ class ChatTabSlider extends StatelessWidget {
                   _buildSegment(
                     label: 'Activities',
                     count: activityCount,
+                    unreadCount: activityUnreadCount,
                     selected: isActivities,
                     onTap: () {
                       HapticFeedback.lightImpact();
@@ -70,6 +75,7 @@ class ChatTabSlider extends StatelessWidget {
                   _buildSegment(
                     label: 'Communities',
                     count: communityCount,
+                    unreadCount: communityUnreadCount,
                     selected: !isActivities,
                     onTap: () {
                       HapticFeedback.lightImpact();
@@ -88,6 +94,7 @@ class ChatTabSlider extends StatelessWidget {
   Widget _buildSegment({
     required String label,
     required int count,
+    int unreadCount = 0,
     required bool selected,
     required VoidCallback onTap,
   }) {
@@ -123,6 +130,24 @@ class ChatTabSlider extends StatelessWidget {
                       fontSize: 10.5,
                       fontWeight: FontWeight.w800,
                       color: selected ? AppColors.primary : const Color(0xFF475569),
+                    ),
+                  ),
+                ),
+              ],
+              if (unreadCount > 0) ...[
+                const SizedBox(width: 5),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFEF4444),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Text(
+                    unreadCount > 99 ? '99+' : '$unreadCount',
+                    style: const TextStyle(
+                      fontSize: 9.5,
+                      fontWeight: FontWeight.w800,
+                      color: Colors.white,
                     ),
                   ),
                 ),

@@ -14,6 +14,7 @@ class ActivityActionResult {
   final String? conflictingActivityTitle;
   final bool allowWaitlist;
   final bool chatSystemEventLogged;
+  final bool notificationDispatched;
 
   const ActivityActionResult({
     required this.success,
@@ -24,6 +25,7 @@ class ActivityActionResult {
     this.conflictingActivityTitle,
     this.allowWaitlist = false,
     this.chatSystemEventLogged = false,
+    this.notificationDispatched = false,
   });
 }
 
@@ -244,6 +246,104 @@ class ActivityBackendService {
     } catch (_) {}
   }
 
+  /// Notify joined participants when key activity fields change (non-fatal fallback)
+  Future<bool> notifyActivityUpdated({
+    required String activityId,
+    required List<String> changedFields,
+    required String summary,
+    required String title,
+    required String updateVersion,
+    List<String>? participantIds,
+  }) async {
+    try {
+      final headers = await _buildHeaders();
+      final response = await http
+          .post(
+            Uri.parse('$baseUrl/api/activities/${Uri.encodeComponent(activityId)}/notify-update'),
+            headers: headers,
+            body: jsonEncode({
+              'changedFields': changedFields,
+              'summary': summary,
+              'title': title,
+              'updateVersion': updateVersion,
+              'participantIds': ?participantIds,
+            }),
+          )
+          .timeout(const Duration(seconds: 8));
+      return response.statusCode == 200;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Dispatch coalesced chat notifications via backend (returns false when unavailable for client fallback)
+  Future<bool> notifyChatMessage({
+    required String roomId,
+    required bool isActivityGroup,
+    required String roomTitle,
+    required String senderName,
+    String? senderPhotoUrl,
+    required String messagePreview,
+    required String messageType,
+    String? messageId,
+    List<String>? recipientIds,
+  }) async {
+    try {
+      final headers = await _buildHeaders();
+      final response = await http
+          .post(
+            Uri.parse('$baseUrl/api/chat/notify'),
+            headers: headers,
+            body: jsonEncode({
+              'roomId': roomId,
+              'isActivityGroup': isActivityGroup,
+              'roomTitle': roomTitle,
+              'senderName': senderName,
+              'senderPhotoUrl': senderPhotoUrl,
+              'messagePreview': messagePreview,
+              'messageType': messageType,
+              'messageId': ?messageId,
+              'recipientIds': ?recipientIds,
+            }),
+          )
+          .timeout(const Duration(seconds: 8));
+      return response.statusCode == 200;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Sync notification read/delete state with backend (non-fatal)
+  Future<bool> markNotificationReadRemote(String notificationId) async {
+    try {
+      final headers = await _buildHeaders();
+      final response = await http
+          .post(
+            Uri.parse('$baseUrl/api/notifications/${Uri.encodeComponent(notificationId)}/read'),
+            headers: headers,
+          )
+          .timeout(const Duration(seconds: 6));
+      return response.statusCode == 200;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<bool> markAllNotificationsReadRemote() async {
+    try {
+      final headers = await _buildHeaders();
+      final response = await http
+          .post(
+            Uri.parse('$baseUrl/api/notifications/read-all'),
+            headers: headers,
+          )
+          .timeout(const Duration(seconds: 6));
+      return response.statusCode == 200;
+    } catch (_) {
+      return false;
+    }
+  }
+
   Future<ActivityActionResult> _postJoinOrRequest({
     required String path,
     required Map<String, dynamic> body,
@@ -279,6 +379,7 @@ class ActivityBackendService {
         conflictingActivityTitle: conflict?['title'] as String?,
         allowWaitlist: data['allowWaitlist'] == true,
         chatSystemEventLogged: data['chatSystemEventLogged'] == true,
+        notificationDispatched: data['notificationDispatched'] == true,
       );
     } on TimeoutException {
       return const ActivityActionResult(

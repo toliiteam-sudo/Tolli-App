@@ -188,7 +188,10 @@ class _EditActivityScreenState extends State<EditActivityScreen> {
       durationMinutes: _durationMinutes,
     );
 
-    await ActivitiesController().updateActivity(updatedActivity);
+    await ActivitiesController().updateActivity(
+      updatedActivity,
+      previousActivity: widget.activity,
+    );
 
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(

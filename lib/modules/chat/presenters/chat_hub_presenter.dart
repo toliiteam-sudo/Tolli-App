@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import '../../../constants/app_colors.dart';
 import '../../../controllers/activities_controller.dart';
 import '../../../controllers/auth_controller.dart';
+import '../../../controllers/notification_controller.dart';
 import '../../../models/activity_model.dart';
 import '../../../repositories/community_repository.dart';
 import '../../../utils/activity_schedule_validator.dart';
@@ -117,6 +118,7 @@ class ChatHubPresenter extends ChangeNotifier {
   void init() {
     AuthController.instance.addListener(_onAuthChanged);
     _activitiesController.addListener(_onActivitiesChanged);
+    NotificationController.instance.addListener(_onNotificationsChanged);
     _bindStreams();
   }
 
@@ -124,6 +126,7 @@ class ChatHubPresenter extends ChangeNotifier {
   void dispose() {
     AuthController.instance.removeListener(_onAuthChanged);
     _activitiesController.removeListener(_onActivitiesChanged);
+    NotificationController.instance.removeListener(_onNotificationsChanged);
     _joinedSubscription?.cancel();
     _conversationsSubscription?.cancel();
     super.dispose();
@@ -149,6 +152,7 @@ class ChatHubPresenter extends ChangeNotifier {
 
   void _onAuthChanged() => _bindStreams();
   void _onActivitiesChanged() => notifyListeners();
+  void _onNotificationsChanged() => notifyListeners();
 
   String _currentUid() {
     try {
@@ -192,6 +196,7 @@ class ChatHubPresenter extends ChangeNotifier {
     required List<ActivityModel> activeUserActivities,
     required List<ActivityConversationSummary> conversations,
     required String currentUid,
+    Map<String, int> unreadByRoom = const {},
   }) {
     final Map<String, ActivityModel> activeById = {
       for (final a in activeUserActivities)
@@ -218,6 +223,7 @@ class ChatHubPresenter extends ChangeNotifier {
         title: cleanTitle,
         lastMessage: conv.lastMessage,
         time: _formatConvTime(conv.lastMessageTime),
+        unreadCount: unreadByRoom['act:${conv.id}'] ?? unreadByRoom['act:${act.id}'] ?? 0,
         icon: Icons.sports_rounded,
         iconColor: AppColors.primary,
         iconBgColor: const Color(0xFFE8F0FE),
@@ -245,6 +251,7 @@ class ChatHubPresenter extends ChangeNotifier {
         title: cleanTitle,
         lastMessage: act.subtitle.isNotEmpty ? act.subtitle : 'Tap to open activity group chat',
         time: '',
+        unreadCount: unreadByRoom['act:${act.id}'] ?? 0,
         icon: Icons.sports_rounded,
         iconColor: AppColors.primary,
         iconBgColor: const Color(0xFFE8F0FE),
@@ -281,14 +288,17 @@ class ChatHubPresenter extends ChangeNotifier {
         activeUserActivities: _activitiesController.userActivities,
         conversations: _activityConversations,
         currentUid: _currentUid(),
+        unreadByRoom: NotificationController.instance.unreadChatCountsByRoom,
       );
 
   List<ChatGroupItem> get filteredActivityGroups =>
       allActiveActivityGroups.where(_matchesQuery).toList();
 
   List<ChatGroupItem> get allJoinedCommunities {
+    final unreadMap = NotificationController.instance.unreadChatCountsByRoom;
     return _joinedCommunityIds.map((id) {
-      return discoverAndLocalCatalog[id] ??
+      final unread = unreadMap['comm:$id'] ?? 0;
+      final base = discoverAndLocalCatalog[id] ??
           ChatGroupItem(
             id: id,
             title: id,
@@ -299,8 +309,15 @@ class ChatHubPresenter extends ChangeNotifier {
             iconBgColor: const Color(0xFFE0F2FE),
             avatarInitials: id.length >= 2 ? id.substring(0, 2).toUpperCase() : 'CM',
           );
+      return unread > 0 ? base.copyWith(unreadCount: unread) : base;
     }).toList();
   }
+
+  int get totalUnreadActivityChats =>
+      allActiveActivityGroups.fold<int>(0, (sum, item) => sum + item.unreadCount);
+
+  int get totalUnreadCommunityChats =>
+      allJoinedCommunities.fold<int>(0, (sum, item) => sum + item.unreadCount);
 
   List<ChatGroupItem> get filteredJoinedCommunities =>
       allJoinedCommunities.where(_matchesQuery).toList();
