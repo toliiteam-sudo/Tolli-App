@@ -1,0 +1,136 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import '../../../constants/app_colors.dart';
+import '../../../constants/app_typography.dart';
+import '../models/chat_module_models.dart';
+
+/// Animated segmented slide bar switching between Active Activity Chats and Communities.
+class ChatTabSlider extends StatelessWidget {
+  final ChatFilterTab selectedTab;
+  final int activityCount;
+  final int communityCount;
+  final ValueChanged<ChatFilterTab> onTabChanged;
+
+  const ChatTabSlider({
+    super.key,
+    required this.selectedTab,
+    required this.activityCount,
+    required this.communityCount,
+    required this.onTabChanged,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final isActivities = selectedTab == ChatFilterTab.activities;
+
+    return Container(
+      height: 46,
+      padding: const EdgeInsets.all(4),
+      decoration: BoxDecoration(
+        color: const Color(0xFFE2E8F0).withValues(alpha: 0.72),
+        borderRadius: BorderRadius.circular(14),
+      ),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final halfWidth = constraints.maxWidth / 2;
+          return Stack(
+            children: [
+              AnimatedPositioned(
+                duration: const Duration(milliseconds: 220),
+                curve: Curves.easeOutCubic,
+                left: isActivities ? 0 : halfWidth,
+                top: 0,
+                bottom: 0,
+                width: halfWidth,
+                child: Container(
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(10),
+                    boxShadow: [
+                      BoxShadow(
+                        color: Colors.black.withValues(alpha: 0.06),
+                        blurRadius: 6,
+                        offset: const Offset(0, 2),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              Row(
+                children: [
+                  _buildSegment(
+                    label: 'Activities',
+                    count: activityCount,
+                    selected: isActivities,
+                    onTap: () {
+                      HapticFeedback.lightImpact();
+                      onTabChanged(ChatFilterTab.activities);
+                    },
+                  ),
+                  _buildSegment(
+                    label: 'Communities',
+                    count: communityCount,
+                    selected: !isActivities,
+                    onTap: () {
+                      HapticFeedback.lightImpact();
+                      onTabChanged(ChatFilterTab.communities);
+                    },
+                  ),
+                ],
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _buildSegment({
+    required String label,
+    required int count,
+    required bool selected,
+    required VoidCallback onTap,
+  }) {
+    return Expanded(
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onTap,
+        child: Center(
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                label,
+                style: AppTypography.caption.copyWith(
+                  fontSize: 13.5,
+                  fontWeight: selected ? FontWeight.w800 : FontWeight.w600,
+                  color: selected ? AppColors.primary : const Color(0xFF64748B),
+                ),
+              ),
+              if (count > 0) ...[
+                const SizedBox(width: 6),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
+                  decoration: BoxDecoration(
+                    color: selected
+                        ? AppColors.primary.withValues(alpha: 0.12)
+                        : const Color(0xFFCBD5E1).withValues(alpha: 0.65),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Text(
+                    '$count',
+                    style: TextStyle(
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w800,
+                      color: selected ? AppColors.primary : const Color(0xFF475569),
+                    ),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}

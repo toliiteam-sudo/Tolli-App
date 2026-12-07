@@ -11,7 +11,7 @@ import '../models/activity_model.dart';
 import '../repositories/activity_repository.dart';
 import '../services/activity_backend_service.dart';
 import '../services/deep_link_service.dart';
-import '../widgets/activity_share_sheet.dart';
+import '../services/toli_share_service.dart';
 import 'community_chat_screen.dart';
 import 'edit_activity_screen.dart';
 import 'email_screen.dart';
@@ -269,7 +269,7 @@ class _ActivityDetailScreenState extends State<ActivityDetailScreen> {
   }
 
   void _shareActivity() {
-    ActivityShareSheet.show(context, _activity);
+    ToliShareService.shareActivity(context, _activity);
   }
 
   void _openInMaps() {
@@ -1209,6 +1209,7 @@ class _ActivityDetailScreenState extends State<ActivityDetailScreen> {
                         membersCount: '${_activity.joinedPlayers} players',
                         avatarInitials: _activity.title.isNotEmpty ? _activity.title.substring(0, 1).toUpperCase() : 'A',
                         isActivityGroup: true,
+                        initialActivity: _activity,
                         onLeaveGroup: null,
                       ),
                     ),
@@ -1810,7 +1811,8 @@ class _ActivityDetailScreenState extends State<ActivityDetailScreen> {
           );
         }
 
-        final buttonLabel = activity.isInviteOnly ? 'Request to Join' : 'Join Game';
+        final requiresHostApproval = activity.isInviteOnly || widget.openedFromShareLink;
+        final buttonLabel = requiresHostApproval ? 'Request to Join' : 'Join Game';
         return GestureDetector(
           onTap: () async {
             if (_isActionInProgress) return;
@@ -1854,7 +1856,7 @@ class _ActivityDetailScreenState extends State<ActivityDetailScreen> {
             final userUsername = authState.username.isNotEmpty ? authState.username : 'user';
             final userPhotoUrl = authState.photoUrl;
 
-            final ActivityActionResult result = activity.isInviteOnly
+            final ActivityActionResult result = requiresHostApproval
                 ? await ActivityRepository().requestToJoinValidated(
                     activity: activity,
                     uid: currentUid,
@@ -1868,6 +1870,7 @@ class _ActivityDetailScreenState extends State<ActivityDetailScreen> {
                     userName: userName,
                     userUsername: userUsername,
                     userPhotoUrl: userPhotoUrl,
+                    viaShareLink: widget.openedFromShareLink,
                   );
 
             if (!mounted) return;
@@ -1875,7 +1878,7 @@ class _ActivityDetailScreenState extends State<ActivityDetailScreen> {
             setState(() {
               _isActionInProgress = false;
               if (result.success) {
-                if (result.status == 'pending' || activity.isInviteOnly) {
+                if (result.status == 'pending' || requiresHostApproval) {
                   _membershipStatus = ActivityMembershipStatus.pending;
                 } else if (result.status == 'joined') {
                   _membershipStatus = ActivityMembershipStatus.joined;
@@ -1894,7 +1897,7 @@ class _ActivityDetailScreenState extends State<ActivityDetailScreen> {
                   eventType: 'join_succeeded',
                 ));
               }
-              if (result.status == 'pending' || activity.isInviteOnly) {
+              if (result.status == 'pending' || requiresHostApproval) {
                 messenger.showSnackBar(
                   const SnackBar(
                     content: Text('Join request sent to host successfully!'),

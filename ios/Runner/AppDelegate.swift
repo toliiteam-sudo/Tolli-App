@@ -64,6 +64,19 @@ import UIKit
         let link = AppDelegate.pendingDeepLink
         AppDelegate.pendingDeepLink = nil
         result(link)
+      } else if call.method == "openGoogleMaps",
+                let args = call.arguments as? [String: Any],
+                let lat = args["lat"] as? Double,
+                let lng = args["lng"] as? Double {
+        let appUrl = URL(string: "comgooglemaps://?q=\(lat),\(lng)")
+        let webUrl = URL(string: "https://maps.google.com/?q=\(lat),\(lng)")
+        if let appUrl = appUrl, UIApplication.shared.canOpenURL(appUrl) {
+          UIApplication.shared.open(appUrl, options: [:]) { ok in result(ok) }
+        } else if let webUrl = webUrl {
+          UIApplication.shared.open(webUrl, options: [:]) { ok in result(ok) }
+        } else {
+          result(false)
+        }
       } else {
         result(FlutterMethodNotImplemented)
       }

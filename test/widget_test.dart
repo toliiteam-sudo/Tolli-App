@@ -378,22 +378,29 @@ void main() {
     await tester.pumpWidget(const MaterialApp(home: CommunityScreen()));
     await tester.pump();
 
-    // Created activity group appears under Your Communities with Activity badge
+    // Created active activity group appears under Activities slide tab
     expect(find.text('Sunday Box Cricket Chat'), findsOneWidget);
     expect(find.text('Activity'), findsOneWidget);
+    expect(find.text('Sports & Games'), findsNothing);
 
-    // Search filters both Your Communities and Discover Communities
-    await tester.enterText(find.byType(TextField), 'Sports');
-    await tester.pump();
-
-    expect(find.text('Sunday Box Cricket Chat'), findsNothing);
-    expect(find.text('Sports & Games'), findsOneWidget);
-    expect(find.text('Cycling Crew'), findsNothing);
-    expect(find.text('Weekend Out'), findsNothing);
-
-    // Clear search and match the created activity group by name
+    // Search within Activities tab
     await tester.enterText(find.byType(TextField), 'Sunday');
     await tester.pump();
     expect(find.text('Sunday Box Cricket Chat'), findsOneWidget);
+
+    // Clear search, switch slide bar to Communities, and verify public communities filtering
+    await tester.enterText(find.byType(TextField), '');
+    await tester.pump();
+    await tester.tap(find.text('Communities'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Sunday Box Cricket Chat'), findsNothing);
+    expect(find.text('Sports & Games'), findsOneWidget);
+
+    await tester.enterText(find.byType(TextField), 'Sports');
+    await tester.pump();
+    expect(find.text('Sports & Games'), findsOneWidget);
+    expect(find.text('Cycling Crew'), findsNothing);
+    expect(find.text('Weekend Out'), findsNothing);
   });
 }

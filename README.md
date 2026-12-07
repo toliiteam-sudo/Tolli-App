@@ -1,7 +1,7 @@
 # TOLII — Master Architecture, Engineering Rules & Maintainer Guide
 
 > **Repository:** `tolii` (Base Branch: `dev`)  
-> **Last Updated:** December 5, 2026  
+> **Last Updated:** December 7, 2026  
 > **Stack:** Flutter (Android / iOS), Node.js Express Backend (Render), Cloud Firestore, Firebase Auth, Firebase Storage, Razorpay (Test Mode)  
 
 This is the **single maintained project & rules document** for the TOLII repository. All redundant `.md` docs and old root report `.txt` files have been consolidated here to keep the Git repository clean and strictly limited to working source code, configuration, tests, and this maintainer guide.
@@ -169,6 +169,23 @@ dart tools/benchmark_otp.dart
 ---
 
 ## 6. Developer Work Log
+
+### December 7, 2026 (`feat/whatsapp-chat-mvp-2026-12-07`)
+- **Modular MVP Chat Architecture (`lib/modules/chat/`):**
+  - Organized chat into `models/` (`chat_module_models.dart`, `ChatMessageModel` with ticks, system events, media, polls, location), `presenters/` (`ChatHubPresenter`, `ChatRoomPresenter`), `views/` (`ActivityGroupDetailScreen`, `ChatLocationPickerScreen`), and `widgets/` (`ChatTabSlider`, `ChatMessageTicks`, `ChatSystemPill`, `ChatPollBubble`, `CreatePollSheet`, `ChatMediaBubble`, `ChatLocationBubble`, `ChatAttachmentSheet`).
+- **Active-Only Activity Groups & Slide Bar (`CommunityScreen`):**
+  - Separated Chat tab with animated `Activities | Communities` slide bar (`ChatTabSlider`).
+  - Strictly filtered out expired, cancelled, completed, and deleted/orphaned conversations so only active upcoming activities appear in **Activities**, while keeping `ActivitiesController` streams authoritative.
+- **WhatsApp Group Info, Ticks, System Pills, Polls, Media & Location:**
+  - Tapping activity chat DP/title opens `ActivityGroupDetailScreen` (activity details, member list, host approval notice, leave group, and share link).
+  - Added single/double-grey/double-blue message receipt ticks (`deliveredTo` / `readBy`), centered system event pills (`joined the group`, `left the group`, `created this activity group`), interactive polls (`voteOnPoll` transaction), photo/video upload (`uploadChatMedia`), and interactive `FlutterMap` + `Geolocator` location sharing/viewing.
+  - Updated `firestore.rules` message update rules (`diff().affectedKeys().hasOnly(['deliveredTo', 'readBy', 'pollVotes'])`) so participants can mark read receipts and vote on polls safely.
+- **Single System Share & Link Approval Guard:**
+  - Simplified activity & chat sharing to invoke only the regular OS share popup (`ToliShareService.shareActivity` / `Share.share`), removing the multi-option custom sheet from `ActivityDetailScreen` and `CommunityChatScreen`.
+  - Enforced host approval for any join arriving from a shared activity link (`ActivityDetailScreen` `openedFromShareLink` + backend `/join` `viaShareLink` check).
+- **Resilient Chat Photo Sharing & Exact GPS / Google Maps:**
+  - Added backend media upload/serve endpoints (`POST /api/chat-media/upload`, `GET /api/chat-media/:mediaId` backed by `chat_media/{mediaId}` in Firestore + `firestore.rules` read rule) and inline `data:image/...;base64,...` fallback (`CommunityRepository.uploadChatMedia`, `ChatMediaBubble` `Image.memory`) so photos send even without a provisioned Firebase Storage bucket.
+  - Upgraded `ChatLocationPickerScreen` to `LocationAccuracy.best` (`getLastKnownPosition` warm-up + live GPS status pill + `Current Location` default) and added native `openGoogleMaps` deep-linking (`DeepLinkService.openInGoogleMaps`, `MainActivity.kt`, `AppDelegate.swift`, `AndroidManifest.xml`) accessible directly from `ChatLocationBubble` (`Open in Google Maps`) and the map viewer.
 
 ### December 5, 2026 (`fix/activity-create-rules-share-2026-12-05`)
 - **Firestore Batch Rule Fix (`firestore.rules`):**

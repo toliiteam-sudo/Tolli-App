@@ -212,4 +212,22 @@ class DeepLinkService {
       return false;
     }
   }
+
+  /// Opens coordinates in Google Maps app (or browser Maps fallback) on Android/iOS
+  static Future<bool> openInGoogleMaps({
+    required double latitude,
+    required double longitude,
+    String? label,
+  }) async {
+    try {
+      final result = await _methodChannel.invokeMethod<bool>('openGoogleMaps', {
+        'lat': latitude,
+        'lng': longitude,
+        'label': label ?? 'Shared Location',
+      });
+      return result == true;
+    } catch (_) {
+      return false;
+    }
+  }
 }

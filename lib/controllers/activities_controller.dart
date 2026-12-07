@@ -64,22 +64,8 @@ class ActivitiesController extends ChangeNotifier {
       _activitiesSubscription = _activityRepository
           .watchActivities(currentUid: currentUid)
           .listen((firestoreActivities) {
-        // The Firestore stream is the single source of truth.
-        // Build a map of what the server returned.
-        final Map<String, ActivityModel> serverMap = {
-          for (var a in firestoreActivities) a.id: a,
-        };
-
-        // Keep any optimistic entries whose id is non-empty and not yet in
-        // the server snapshot (brief propagation window after a local write).
-        // Once Firestore confirms the document, the server entry takes over.
-        for (var a in _allActivities) {
-          if (a.id.isNotEmpty && !serverMap.containsKey(a.id)) {
-            serverMap[a.id] = a;
-          }
-        }
-
-        _allActivities = serverMap.values.toList();
+        // Authoritative server stream: remove expired, cancelled, or deleted activities.
+        _allActivities = firestoreActivities.where((a) => !a.isExpired).toList();
         notifyListeners();
       }, onError: (error) {
         debugPrint('Error listening to real-time activities: $error');
@@ -89,19 +75,8 @@ class ActivitiesController extends ChangeNotifier {
         _userActivitiesSubscription = _activityRepository
             .watchUserUpcomingActivities(currentUid)
             .listen((upcoming) {
-          // Same server-authoritative approach for user activities.
-          final Map<String, ActivityModel> serverMap = {
-            for (var a in upcoming) a.id: a,
-          };
-
-          // Retain optimistic entries not yet confirmed by the server.
-          for (var a in _userActivities) {
-            if (a.id.isNotEmpty && !serverMap.containsKey(a.id)) {
-              serverMap[a.id] = a;
-            }
-          }
-
-          _userActivities = serverMap.values.toList();
+          // Authoritative server stream: excludes expired, cancelled, deleted, and left activities.
+          _userActivities = upcoming.where((a) => !a.isExpired).toList();
           notifyListeners();
         }, onError: (error) {
           debugPrint('Error listening to user upcoming activities: $error');

@@ -13,6 +13,7 @@ class ActivityActionResult {
   final String? conflictingActivityId;
   final String? conflictingActivityTitle;
   final bool allowWaitlist;
+  final bool chatSystemEventLogged;
 
   const ActivityActionResult({
     required this.success,
@@ -22,6 +23,7 @@ class ActivityActionResult {
     this.conflictingActivityId,
     this.conflictingActivityTitle,
     this.allowWaitlist = false,
+    this.chatSystemEventLogged = false,
   });
 }
 
@@ -153,6 +155,7 @@ class ActivityBackendService {
     String? userPhotoUrl,
     bool joinWaitlist = false,
     bool paymentVerified = false,
+    bool viaShareLink = false,
     int? travelBufferMinutes,
   }) async {
     return _postJoinOrRequest(
@@ -163,6 +166,7 @@ class ActivityBackendService {
         'userPhotoUrl': userPhotoUrl,
         'joinWaitlist': joinWaitlist,
         'paymentVerified': paymentVerified,
+        'viaShareLink': viaShareLink,
         'travelBufferMinutes': ?travelBufferMinutes,
       },
     );
@@ -274,6 +278,7 @@ class ActivityBackendService {
         conflictingActivityId: conflict?['id'] as String?,
         conflictingActivityTitle: conflict?['title'] as String?,
         allowWaitlist: data['allowWaitlist'] == true,
+        chatSystemEventLogged: data['chatSystemEventLogged'] == true,
       );
     } on TimeoutException {
       return const ActivityActionResult(
