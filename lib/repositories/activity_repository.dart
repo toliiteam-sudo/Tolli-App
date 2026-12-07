@@ -366,6 +366,7 @@ class ActivityRepository {
     String? userPhotoUrl,
     bool joinWaitlist = false,
     bool paymentVerified = false,
+    bool viaShareLink = false,
     int travelBufferMinutes = ActivityScheduleValidator.defaultTravelBufferMinutes,
   }) async {
     if (activity.id.isEmpty || uid.isEmpty) {
@@ -426,6 +427,7 @@ class ActivityRepository {
       userPhotoUrl: userPhotoUrl,
       joinWaitlist: joinWaitlist,
       paymentVerified: paymentVerified,
+      viaShareLink: viaShareLink,
       travelBufferMinutes: travelBufferMinutes,
     );
 
@@ -635,6 +637,19 @@ class ActivityRepository {
         if (convDoc.exists) {
           transaction.update(conversationRef, {
             'participantIds': FieldValue.arrayUnion([uid]),
+            'lastMessage': '$userName joined the group',
+            'lastMessageTime': FieldValue.serverTimestamp(),
+          });
+          final sysMsgRef = conversationRef.collection('messages').doc();
+          transaction.set(sysMsgRef, {
+            'senderId': uid,
+            'senderName': 'System',
+            'text': '$userName joined the group',
+            'type': 'system',
+            'eventType': 'user_joined',
+            'deliveredTo': [uid],
+            'readBy': [uid],
+            'createdAt': FieldValue.serverTimestamp(),
           });
         }
 
@@ -699,10 +714,22 @@ class ActivityRepository {
         'title': '${updatedActivity.title} Chat',
         'type': 'activity_group',
         'participantIds': [hostUid],
-        'lastMessage': 'Group chat created for ${updatedActivity.title}',
+        'lastMessage': '$hostName created this activity group',
         'lastMessageTime': FieldValue.serverTimestamp(),
         'createdAt': FieldValue.serverTimestamp(),
         'isActive': true,
+      });
+
+      final createdSysMsgRef = conversationRef.collection('messages').doc();
+      batch.set(createdSysMsgRef, {
+        'senderId': hostUid,
+        'senderName': 'System',
+        'text': '$hostName created this activity group',
+        'type': 'system',
+        'eventType': 'group_created',
+        'deliveredTo': [hostUid],
+        'readBy': [hostUid],
+        'createdAt': FieldValue.serverTimestamp(),
       });
 
       await batch.commit();
@@ -923,6 +950,20 @@ class ActivityRepository {
         if (convDoc.exists) {
           transaction.update(conversationRef, {
             'participantIds': FieldValue.arrayUnion([request.uid]),
+            'lastMessage': '${request.userName} joined the group',
+            'lastMessageTime': FieldValue.serverTimestamp(),
+          });
+          final hostActor = FirebaseAuth.instance.currentUser?.uid ?? request.uid;
+          final sysMsgRef = conversationRef.collection('messages').doc();
+          transaction.set(sysMsgRef, {
+            'senderId': hostActor,
+            'senderName': 'System',
+            'text': '${request.userName} joined the group',
+            'type': 'system',
+            'eventType': 'user_joined',
+            'deliveredTo': [hostActor],
+            'readBy': [hostActor],
+            'createdAt': FieldValue.serverTimestamp(),
           });
         }
         return true;
@@ -999,6 +1040,10 @@ class ActivityRepository {
         final currentJoined = data['joinedPlayers'] as int? ?? 1;
         final newJoined = (currentJoined - 1).clamp(0, 9999);
 
+        final participantDoc = await transaction.get(participantRef);
+        final playerName = (participantDoc.data()?['name'] as String?)?.trim().isNotEmpty == true
+            ? (participantDoc.data()!['name'] as String).trim()
+            : 'A member';
         final convDoc = await transaction.get(conversationRef);
 
         transaction.delete(participantRef);
@@ -1011,6 +1056,20 @@ class ActivityRepository {
         if (convDoc.exists) {
           transaction.update(conversationRef, {
             'participantIds': FieldValue.arrayRemove([playerId]),
+            'lastMessage': '$playerName left the group',
+            'lastMessageTime': FieldValue.serverTimestamp(),
+          });
+          final actorUid = FirebaseAuth.instance.currentUser?.uid ?? playerId;
+          final sysMsgRef = conversationRef.collection('messages').doc();
+          transaction.set(sysMsgRef, {
+            'senderId': actorUid,
+            'senderName': 'System',
+            'text': '$playerName left the group',
+            'type': 'system',
+            'eventType': 'user_left',
+            'deliveredTo': [actorUid],
+            'readBy': [actorUid],
+            'createdAt': FieldValue.serverTimestamp(),
           });
         }
 

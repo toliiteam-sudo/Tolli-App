@@ -1176,6 +1176,29 @@ async function runBackendTests() {
       '59. Paid activity blocks unpaid join (402) and share attribution deduplicates repeat visitors'
     );
 
+    // Test 60: Shared link joins require host approval even on public activities
+    actEngine.inMemoryActivitiesStore.set('act_public_shared', {
+      title: 'Public Shared Match',
+      hostId: 'host_u7',
+      startTimestampMs: baseMs + 34 * hourMs,
+      endTimestampMs: baseMs + 35 * hourMs,
+      isInviteOnly: false,
+      totalPlayers: 6,
+      joinedPlayers: 1,
+      participantIds: ['host_u7'],
+      status: 'scheduled',
+    });
+    const sharedDirectBlocked = await makeRequest('POST', '/api/activities/act_public_shared/join', {
+      userName: 'Player One',
+      userUsername: 'p1',
+      viaShareLink: true,
+    }, authUser1);
+    assert(
+      sharedDirectBlocked.statusCode === 403 &&
+        sharedDirectBlocked.body.code === 'INVITE_ONLY',
+      '60. Shared link direct join is blocked (403 INVITE_ONLY) until host approves request'
+    );
+
   } catch (err) {
     console.error('❌ Error executing integration test suite:', err);
     failed++;

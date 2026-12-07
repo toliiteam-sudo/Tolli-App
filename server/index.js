@@ -2417,7 +2417,7 @@ function validateTargetActivityEligibility(actData, uid, nowMs = Date.now()) {
 }
 
 // Shared helper to process both direct join & invite-only request atomically
-async function processActivityJoinOrRequest({ activityId, uid, userName, userUsername, userPhotoUrl, mode, joinWaitlist = false, paymentVerified = false, travelBufferMinutes }) {
+async function processActivityJoinOrRequest({ activityId, uid, userName, userUsername, userPhotoUrl, mode, joinWaitlist = false, paymentVerified = false, viaShareLink = false, travelBufferMinutes }) {
   const nowMs = Date.now();
   const effectiveBuffer = typeof travelBufferMinutes === 'number' && travelBufferMinutes >= 0
     ? travelBufferMinutes
@@ -2487,8 +2487,8 @@ async function processActivityJoinOrRequest({ activityId, uid, userName, userUse
         return { httpStatus: 200, body: { success: true, status: 'pending', message: 'Join request sent to host for approval.' } };
       }
 
-      if (act.isInviteOnly === true) {
-        return { httpStatus: 403, body: { success: false, code: 'INVITE_ONLY', message: 'This activity requires host approval. Please submit a join request.' } };
+      if (act.isInviteOnly === true || viaShareLink === true) {
+        return { httpStatus: 403, body: { success: false, code: 'INVITE_ONLY', message: 'Host approval is required to join via a shared link. Please submit a join request.' } };
       }
 
       let pMap = inMemoryActivityParticipants.get(activityId);
@@ -2608,8 +2608,8 @@ async function processActivityJoinOrRequest({ activityId, uid, userName, userUse
         return { httpStatus: 200, body: { success: true, status: 'pending', hostId: act.hostId, activityTitle: act.title || 'Activity', message: 'Join request sent to host.' } };
       }
 
-      if (act.isInviteOnly === true) {
-        return { httpStatus: 403, body: { success: false, code: 'INVITE_ONLY', message: 'This activity requires host approval. Please submit a join request.' } };
+      if (act.isInviteOnly === true || viaShareLink === true) {
+        return { httpStatus: 403, body: { success: false, code: 'INVITE_ONLY', message: 'Host approval is required to join via a shared link. Please submit a join request.' } };
       }
 
       tx.set(participantRef, {
@@ -2628,6 +2628,18 @@ async function processActivityJoinOrRequest({ activityId, uid, userName, userUse
       if (convDoc.exists) {
         tx.update(convRef, {
           participantIds: admin.firestore.FieldValue.arrayUnion(uid),
+          lastMessage: `${userName} joined the group`,
+          lastMessageTime: admin.firestore.FieldValue.serverTimestamp(),
+        });
+        tx.set(convRef.collection('messages').doc(), {
+          senderId: uid,
+          senderName: 'System',
+          text: `${userName} joined the group`,
+          type: 'system',
+          eventType: 'user_joined',
+          deliveredTo: [uid],
+          readBy: [uid],
+          createdAt: admin.firestore.FieldValue.serverTimestamp(),
         });
       }
       if (elig.startMs != null && elig.endMs != null) {
@@ -2643,7 +2655,7 @@ app.post('/api/activities/:activityId/join', requireAuthenticatedUser, async (re
   try {
     const uid = req.authenticatedUid;
     const { activityId } = req.params;
-    const { userName = 'Player', userUsername = '', userPhotoUrl = null, joinWaitlist = false, paymentVerified = false, travelBufferMinutes } = req.body || {};
+    const { userName = 'Player', userUsername = '', userPhotoUrl = null, joinWaitlist = false, paymentVerified = false, viaShareLink = false, travelBufferMinutes } = req.body || {};
     const result = await processActivityJoinOrRequest({
       activityId,
       uid,
@@ -2653,6 +2665,7 @@ app.post('/api/activities/:activityId/join', requireAuthenticatedUser, async (re
       mode: 'join',
       joinWaitlist: Boolean(joinWaitlist),
       paymentVerified: Boolean(paymentVerified),
+      viaShareLink: Boolean(viaShareLink),
       travelBufferMinutes,
     });
     return res.status(result.httpStatus).json(result.body);
@@ -2834,7 +2847,21 @@ app.post('/api/activities/:activityId/respond-request', requireAuthenticatedUser
           updatedAt: admin.firestore.FieldValue.serverTimestamp(),
         });
         if (convDoc.exists) {
-          tx.update(convRef, { participantIds: admin.firestore.FieldValue.arrayUnion(targetUid) });
+          tx.update(convRef, {
+            participantIds: admin.firestore.FieldValue.arrayUnion(targetUid),
+            lastMessage: `${userName} joined the group`,
+            lastMessageTime: admin.firestore.FieldValue.serverTimestamp(),
+          });
+          tx.set(convRef.collection('messages').doc(), {
+            senderId: hostUid,
+            senderName: 'System',
+            text: `${userName} joined the group`,
+            type: 'system',
+            eventType: 'user_joined',
+            deliveredTo: [hostUid],
+            readBy: [hostUid],
+            createdAt: admin.firestore.FieldValue.serverTimestamp(),
+          });
         }
         if (startMs != null && endMs != null) {
           lockIntervals[activityId] = { startMs, endMs, title: act.title || 'Activity', venueName: act.venueName || 'Venue', kind: 'joined' };
@@ -2909,11 +2936,12 @@ app.post('/api/activities/:activityId/leave', requireAuthenticatedUser, async (r
       const convRef = db.collection('conversations').doc(activityId);
 
       return db.runTransaction(async (tx) => {
-        const [actDoc, lockDoc, reqDoc, convDoc] = await Promise.all([
+        const [actDoc, lockDoc, reqDoc, convDoc, partSnap] = await Promise.all([
           tx.get(activityRef),
           tx.get(lockRef),
           tx.get(requestRef),
           tx.get(convRef),
+          tx.get(participantRef),
         ]);
         if (!actDoc.exists) return { httpStatus: 404, body: { success: false, code: 'NOT_FOUND', message: 'Activity not found.' } };
         const act = actDoc.data() || {};
@@ -2928,6 +2956,7 @@ app.post('/api/activities/:activityId/leave', requireAuthenticatedUser, async (r
         const pIds = Array.isArray(act.participantIds) ? act.participantIds : [];
         const wasMember = pIds.includes(targetUid);
         const currentJoined = Number(act.joinedPlayers || 1);
+        const targetName = (partSnap.exists && partSnap.data()?.name) ? String(partSnap.data().name).trim() : 'A member';
 
         tx.delete(participantRef);
         if (reqDoc.exists) {
@@ -2941,7 +2970,21 @@ app.post('/api/activities/:activityId/leave', requireAuthenticatedUser, async (r
           });
         }
         if (convDoc.exists) {
-          tx.update(convRef, { participantIds: admin.firestore.FieldValue.arrayRemove(targetUid) });
+          tx.update(convRef, {
+            participantIds: admin.firestore.FieldValue.arrayRemove(targetUid),
+            lastMessage: `${targetName} left the group`,
+            lastMessageTime: admin.firestore.FieldValue.serverTimestamp(),
+          });
+          tx.set(convRef.collection('messages').doc(), {
+            senderId: callerUid,
+            senderName: 'System',
+            text: `${targetName} left the group`,
+            type: 'system',
+            eventType: 'user_left',
+            deliveredTo: [callerUid],
+            readBy: [callerUid],
+            createdAt: admin.firestore.FieldValue.serverTimestamp(),
+          });
         }
         if (lockDoc.exists) {
           const lockIntervals = lockDoc.data()?.intervals || {};

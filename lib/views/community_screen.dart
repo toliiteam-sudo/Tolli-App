@@ -1,18 +1,18 @@
-import 'dart:async';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../constants/app_colors.dart';
 import '../constants/app_typography.dart';
-import '../controllers/activities_controller.dart';
 import '../controllers/auth_controller.dart';
-import '../models/activity_model.dart';
+import '../modules/chat/models/chat_module_models.dart';
+import '../modules/chat/presenters/chat_hub_presenter.dart';
+import '../modules/chat/widgets/chat_tab_slider.dart';
 import '../repositories/activity_repository.dart';
 import '../repositories/community_repository.dart';
 import '../utils/app_transitions.dart';
-import 'community_chat_screen.dart';
 import '../widgets/toli_header.dart';
 import '../widgets/toli_refresh_indicator.dart';
+import 'community_chat_screen.dart';
 
 class CommunityModel {
   final String id;
@@ -40,7 +40,8 @@ class CommunityModel {
     required this.iconBgColor,
     required this.avatarInitials,
     this.membersCount = '120+ members',
-    this.description = 'Connect with local players, share match updates, and organize games in Bhavnagar!',
+    this.description =
+        'Connect with local players, share match updates, and organize games in Bhavnagar!',
     this.isActivityGroup = false,
     this.isHostGroup = false,
   });
@@ -55,297 +56,36 @@ class CommunityScreen extends StatefulWidget {
 
 class _CommunityScreenState extends State<CommunityScreen> {
   final TextEditingController _searchController = TextEditingController();
-
-  Set<String> _joinedIds = <String>{};
-  List<CommunityModel> _communities = [];
-  List<ActivityConversationSummary> _activityConversations = [];
-  late List<CommunityModel> _discoverCatalog;
-  String _searchQuery = '';
-  StreamSubscription<List<String>>? _joinedSubscription;
-  StreamSubscription<List<ActivityConversationSummary>>? _conversationsSubscription;
-
-  static final Map<String, CommunityModel> _catalogMap = {
-    'comm_1': const CommunityModel(
-      id: 'comm_1',
-      title: 'Box Cricket Bhavnagar',
-      lastMessage: 'Tap to view live chat',
-      time: '',
-      unreadCount: 0,
-      icon: Icons.sports_cricket_rounded,
-      iconColor: Color(0xFF0284C7),
-      iconBgColor: Color(0xFFE0F2FE),
-      avatarInitials: 'BC',
-      membersCount: 'Local Group',
-    ),
-    'comm_2': const CommunityModel(
-      id: 'comm_2',
-      title: 'Weekend Cyclists 🚴',
-      lastMessage: 'Tap to view live chat',
-      time: '',
-      unreadCount: 0,
-      icon: Icons.directions_bike_rounded,
-      iconColor: Color(0xFF16A34A),
-      iconBgColor: Color(0xFFDCFCE7),
-      avatarInitials: 'WC',
-      membersCount: 'Local Group',
-    ),
-    'comm_3': const CommunityModel(
-      id: 'comm_3',
-      title: 'Pickleball Players',
-      lastMessage: 'Tap to view live chat',
-      time: '',
-      unreadCount: 0,
-      icon: Icons.sports_tennis_rounded,
-      iconColor: Color(0xFFD97706),
-      iconBgColor: Color(0xFFFEF3C7),
-      avatarInitials: 'PB',
-      membersCount: 'Local Group',
-    ),
-    'comm_4': const CommunityModel(
-      id: 'comm_4',
-      title: 'Bhavnagar Football',
-      lastMessage: 'Tap to view live chat',
-      time: '',
-      unreadCount: 0,
-      icon: Icons.sports_soccer_rounded,
-      iconColor: Color(0xFF7C3AED),
-      iconBgColor: Color(0xFFF3E8FF),
-      avatarInitials: 'BF',
-      membersCount: 'Local Group',
-    ),
-    'disc_1': const CommunityModel(
-      id: 'disc_1',
-      title: 'Sports & Games',
-      lastMessage: 'Tap to join group chat',
-      time: '',
-      icon: Icons.sports_cricket_rounded,
-      iconColor: Color(0xFF0284C7),
-      iconBgColor: Color(0xFFE8F0FE),
-      avatarInitials: 'SG',
-      membersCount: 'Open Community',
-      description: 'Connect with local sports players in your city. Find players for cricket, football, badminton, and more.',
-    ),
-    'disc_2': const CommunityModel(
-      id: 'disc_2',
-      title: 'Cycling Crew',
-      lastMessage: 'Morning rides planned!',
-      time: 'Just now',
-      icon: Icons.directions_bike_rounded,
-      iconColor: Color(0xFF16A34A),
-      iconBgColor: Color(0xFFE6F7ED),
-      avatarInitials: 'CC',
-      membersCount: '95+ members',
-      description: 'Explore scenic routes around Bhavnagar with fellow cycling enthusiasts every weekend!',
-    ),
-    'disc_3': const CommunityModel(
-      id: 'disc_3',
-      title: 'Weekend Out',
-      lastMessage: 'Takhteshwar hike coming up!',
-      time: 'Just now',
-      icon: Icons.hiking_rounded,
-      iconColor: Color(0xFFEA580C),
-      iconBgColor: Color(0xFFFFF1E8),
-      avatarInitials: 'WO',
-      membersCount: '110+ members',
-      description: 'Outdoor meetups, nature walks, hikes, and weekend getaways with fun active groups!',
-    ),
-  };
+  late final ChatHubPresenter _presenter;
 
   @override
   void initState() {
     super.initState();
-    _communities = [];
-    _discoverCatalog = [
-      _catalogMap['disc_1']!,
-      _catalogMap['disc_2']!,
-      _catalogMap['disc_3']!,
-    ];
-
-    _searchController.addListener(_onSearchChanged);
-    AuthController.instance.addListener(_onAuthChanged);
-    ActivitiesController().addListener(_onActivitiesChanged);
-    _initSubscriptions();
-  }
-
-  void _onSearchChanged() {
-    final next = _searchController.text.trim();
-    if (next != _searchQuery && mounted) {
-      setState(() {
-        _searchQuery = next;
-      });
-    }
-  }
-
-  void _onActivitiesChanged() {
-    if (mounted) {
-      setState(() {});
-    }
-  }
-
-  void _onAuthChanged() {
-    if (mounted) {
-      _initSubscriptions();
-    }
-  }
-
-  void _initSubscriptions() {
-    _joinedSubscription?.cancel();
-    _conversationsSubscription?.cancel();
-    String uid = '';
-    try {
-      uid = FirebaseAuth.instance.currentUser?.uid ?? '';
-    } catch (_) {}
-    if (uid.isNotEmpty) {
-      _joinedSubscription = CommunityRepository()
-          .watchJoinedCommunityIds(uid)
-          .listen((joinedIds) {
-        if (mounted) {
-          setState(() {
-            _joinedIds = joinedIds.toSet();
-            _communities = joinedIds
-                .map((id) => _catalogMap[id] ?? CommunityModel(
-                      id: id,
-                      title: id,
-                      lastMessage: 'Tap to view live chat',
-                      time: '',
-                      icon: Icons.groups_rounded,
-                      iconColor: AppColors.primary,
-                      iconBgColor: const Color(0xFFE0F2FE),
-                      avatarInitials: id.length >= 2 ? id.substring(0, 2).toUpperCase() : 'CM',
-                    ))
-                .toList();
-          });
-        }
-      });
-
-      _conversationsSubscription = CommunityRepository()
-          .watchUserActivityConversations(uid)
-          .listen((convs) {
-        if (mounted) {
-          setState(() {
-            _activityConversations = convs;
-          });
-        }
-      });
-    } else {
-      if (mounted) {
-        setState(() {
-          _joinedIds = <String>{};
-          _communities = [];
-          _activityConversations = [];
-        });
-      }
-    }
+    _presenter = ChatHubPresenter()..init();
+    _searchController.addListener(() {
+      _presenter.setSearchQuery(_searchController.text);
+    });
   }
 
   @override
   void dispose() {
-    _searchController.removeListener(_onSearchChanged);
-    AuthController.instance.removeListener(_onAuthChanged);
-    ActivitiesController().removeListener(_onActivitiesChanged);
-    _joinedSubscription?.cancel();
-    _conversationsSubscription?.cancel();
     _searchController.dispose();
+    _presenter.dispose();
     super.dispose();
   }
 
-  String _formatConvTime(DateTime? dt) {
-    if (dt == null) return '';
-    final diff = DateTime.now().difference(dt);
-    if (diff.inMinutes < 1) return 'Just now';
-    if (diff.inMinutes < 60) return '${diff.inMinutes}m ago';
-    if (diff.inHours < 24) return '${diff.inHours}h ago';
-    return '${dt.day}/${dt.month}';
-  }
-
-  List<CommunityModel> _buildActivityGroupModels() {
-    final userActs = ActivitiesController().userActivities;
-    final Map<String, ActivityModel> actById = {
-      for (final a in userActs)
-        if (a.id.isNotEmpty) a.id: a,
-    };
-
-    String currentUid = '';
-    try {
-      currentUid = FirebaseAuth.instance.currentUser?.uid ?? '';
-    } catch (_) {}
-
-    final Map<String, CommunityModel> groups = {};
-
-    for (final conv in _activityConversations) {
-      final act = actById[conv.activityId];
-      final bool isHost = act != null && (act.isHost || (currentUid.isNotEmpty && act.hostId == currentUid));
-      final cleanTitle = conv.title.isNotEmpty
-          ? conv.title
-          : (act != null ? '${act.title} Group' : 'Activity Chat');
-      final initials = cleanTitle.trim().isNotEmpty
-          ? cleanTitle.trim().substring(0, cleanTitle.trim().length >= 2 ? 2 : 1).toUpperCase()
-          : 'AC';
-
-      groups[conv.activityId] = CommunityModel(
-        id: conv.id,
-        title: cleanTitle,
-        lastMessage: conv.lastMessage,
-        time: _formatConvTime(conv.lastMessageTime),
-        icon: Icons.sports_rounded,
-        iconColor: const Color(0xFF063E9E),
-        iconBgColor: const Color(0xFFE8F0FE),
-        avatarInitials: initials,
-        membersCount: '${act?.joinedPlayers ?? conv.participantCount} players',
-        description: act?.subtitle ?? 'Activity group chat',
-        isActivityGroup: true,
-        isHostGroup: isHost,
-      );
-    }
-
-    // Fallback: ensure hosted or joined upcoming activities appear immediately even before conversation snapshot arrives
-    for (final act in userActs) {
-      if (act.id.isEmpty || groups.containsKey(act.id)) continue;
-      final bool isHost = act.isHost || (currentUid.isNotEmpty && act.hostId == currentUid);
-      final cleanTitle = '${act.title} Chat';
-      final initials = act.title.trim().isNotEmpty
-          ? act.title.trim().substring(0, act.title.trim().length >= 2 ? 2 : 1).toUpperCase()
-          : 'AC';
-
-      groups[act.id] = CommunityModel(
-        id: act.id,
-        title: cleanTitle,
-        lastMessage: act.subtitle.isNotEmpty ? act.subtitle : 'Tap to open activity group chat',
-        time: '',
-        icon: Icons.sports_rounded,
-        iconColor: const Color(0xFF063E9E),
-        iconBgColor: const Color(0xFFE8F0FE),
-        avatarInitials: initials,
-        membersCount: '${act.joinedPlayers} players',
-        description: act.subtitle,
-        isActivityGroup: true,
-        isHostGroup: isHost,
-      );
-    }
-
-    return groups.values.toList();
-  }
-
-  bool _matchesQuery(CommunityModel item, String query) {
-    if (query.isEmpty) return true;
-    final q = query.toLowerCase();
-    return item.title.toLowerCase().contains(q) ||
-        item.lastMessage.toLowerCase().contains(q) ||
-        item.description.toLowerCase().contains(q);
-  }
-
-  void _openChat(CommunityModel community) {
+  void _openChat(ChatGroupItem item) {
     HapticFeedback.lightImpact();
-    final VoidCallback? onLeave = (community.isActivityGroup && community.isHostGroup)
+    final VoidCallback? onLeave = (item.isActivityGroup && item.isHostGroup)
         ? null
         : () async {
             final uid = FirebaseAuth.instance.currentUser?.uid ?? '';
             if (uid.isEmpty) return;
-            if (community.isActivityGroup) {
-              await ActivityRepository().leaveActivity(community.id, uid);
+            if (item.isActivityGroup) {
+              await ActivityRepository().leaveActivity(item.id, uid);
             } else {
               await CommunityRepository().leaveCommunity(
-                communityId: community.id,
+                communityId: item.id,
                 uid: uid,
               );
             }
@@ -354,18 +94,19 @@ class _CommunityScreenState extends State<CommunityScreen> {
     Navigator.of(context).push(
       AppTransitions.slidePageRoute(
         CommunityChatScreen(
-          communityId: community.id,
-          title: community.title,
-          membersCount: community.membersCount,
-          avatarInitials: community.avatarInitials,
-          isActivityGroup: community.isActivityGroup,
+          communityId: item.id,
+          title: item.title,
+          membersCount: item.membersCount,
+          avatarInitials: item.avatarInitials,
+          isActivityGroup: item.isActivityGroup,
+          initialActivity: item.activity,
           onLeaveGroup: onLeave,
         ),
       ),
     );
   }
 
-  void _showJoinCommunityDialog(CommunityModel community) {
+  void _showJoinCommunityDialog(ChatGroupItem community) {
     HapticFeedback.lightImpact();
     showDialog(
       context: context,
@@ -377,7 +118,6 @@ class _CommunityScreenState extends State<CommunityScreen> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              // Icon Badge
               Container(
                 width: 60,
                 height: 60,
@@ -385,15 +125,9 @@ class _CommunityScreenState extends State<CommunityScreen> {
                   color: community.iconBgColor,
                   shape: BoxShape.circle,
                 ),
-                child: Icon(
-                  community.icon,
-                  color: community.iconColor,
-                  size: 28,
-                ),
+                child: Icon(community.icon, color: community.iconColor, size: 28),
               ),
               const SizedBox(height: 14),
-
-              // Title
               Text(
                 community.title,
                 textAlign: TextAlign.center,
@@ -404,8 +138,6 @@ class _CommunityScreenState extends State<CommunityScreen> {
                 ),
               ),
               const SizedBox(height: 4),
-
-              // Members Pill
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
                 decoration: BoxDecoration(
@@ -422,8 +154,6 @@ class _CommunityScreenState extends State<CommunityScreen> {
                 ),
               ),
               const SizedBox(height: 12),
-
-              // Description
               Text(
                 community.description,
                 textAlign: TextAlign.center,
@@ -434,8 +164,6 @@ class _CommunityScreenState extends State<CommunityScreen> {
                 ),
               ),
               const SizedBox(height: 22),
-
-              // Action Buttons
               Row(
                 children: [
                   Expanded(
@@ -462,7 +190,7 @@ class _CommunityScreenState extends State<CommunityScreen> {
                   Expanded(
                     child: ElevatedButton(
                       onPressed: () {
-                        Navigator.pop(dialogCtx); // Close popup
+                        Navigator.pop(dialogCtx);
                         _joinCommunity(community);
                       },
                       style: ElevatedButton.styleFrom(
@@ -492,8 +220,12 @@ class _CommunityScreenState extends State<CommunityScreen> {
     );
   }
 
-  Future<void> _joinCommunity(CommunityModel community) async {
-    final uid = FirebaseAuth.instance.currentUser?.uid ?? '';
+  Future<void> _joinCommunity(ChatGroupItem community) async {
+    String uid = '';
+    try {
+      uid = FirebaseAuth.instance.currentUser?.uid ?? '';
+    } catch (_) {}
+
     final name = AuthController.instance.state.displayName.isNotEmpty
         ? AuthController.instance.state.displayName
         : 'Sports Player';
@@ -515,25 +247,12 @@ class _CommunityScreenState extends State<CommunityScreen> {
           behavior: SnackBarBehavior.floating,
         ),
       );
-
       _openChat(community);
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    final allYourGroups = <CommunityModel>[
-      ..._buildActivityGroupModels(),
-      ..._communities,
-    ];
-    final filteredYourGroups = allYourGroups
-        .where((item) => _matchesQuery(item, _searchQuery))
-        .toList();
-    final filteredDiscover = _discoverCatalog
-        .where((item) =>
-            !_joinedIds.contains(item.id) && _matchesQuery(item, _searchQuery))
-        .toList();
-
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value: const SystemUiOverlayStyle(
         statusBarColor: Colors.transparent,
@@ -543,386 +262,425 @@ class _CommunityScreenState extends State<CommunityScreen> {
       child: Scaffold(
         backgroundColor: const Color(0xFFF8FAFC),
         body: SafeArea(
-        bottom: false,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            // 1. Fixed Top Header Bar
-            Container(
-              color: const Color(0xFFF8FAFC),
-              padding: const EdgeInsets.fromLTRB(16, 14, 16, 8),
-              child: ListenableBuilder(
-                listenable: AuthController.instance,
-                builder: (context, _) {
-                  final state = AuthController.instance.state;
-                  final firstName = state.firstName.trim();
-                  final title = firstName.isNotEmpty ? 'Hey $firstName!' : 'Hey!';
-                  final city = state.selectedCity.trim().isNotEmpty
-                      ? state.selectedCity.trim()
-                      : 'Bhavnagar';
-                  return ToliHeader(
-                    title: title,
-                    subtitle: city,
-                  );
-                },
-              ),
-            ),
+          bottom: false,
+          child: ListenableBuilder(
+            listenable: _presenter,
+            builder: (context, _) {
+              final activityGroups = _presenter.filteredActivityGroups;
+              final joinedCommunities = _presenter.filteredJoinedCommunities;
+              final discoverCommunities = _presenter.filteredDiscoverCommunities;
+              final isActivitiesTab = _presenter.selectedTab == ChatFilterTab.activities;
 
-            // 2. Fixed Search Bar (Pins directly beneath Header)
-            Container(
-              color: const Color(0xFFF8FAFC),
-              padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
-              child: Container(
-                height: 50,
-                decoration: BoxDecoration(
-                  color: Colors.white,
-                  borderRadius: BorderRadius.circular(25),
-                  border: Border.all(color: const Color(0xFFE2E8F0), width: 1.0),
-                  boxShadow: [
-                    BoxShadow(
-                      color: Colors.black.withValues(alpha: 0.03),
-                      blurRadius: 8,
-                      offset: const Offset(0, 2),
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  // 1. Header
+                  Container(
+                    color: const Color(0xFFF8FAFC),
+                    padding: const EdgeInsets.fromLTRB(16, 14, 16, 8),
+                    child: ListenableBuilder(
+                      listenable: AuthController.instance,
+                      builder: (context, _) {
+                        final state = AuthController.instance.state;
+                        final firstName = state.firstName.trim();
+                        final title = firstName.isNotEmpty ? 'Hey $firstName!' : 'Hey!';
+                        final city = state.selectedCity.trim().isNotEmpty
+                            ? state.selectedCity.trim()
+                            : 'Bhavnagar';
+                        return ToliHeader(title: title, subtitle: city);
+                      },
                     ),
-                  ],
-                ),
-                padding: const EdgeInsets.symmetric(horizontal: 18),
-                child: Row(
-                  children: [
-                    const Icon(
-                      Icons.search_rounded,
-                      color: AppColors.primary,
-                      size: 22,
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: TextField(
-                        controller: _searchController,
-                        maxLength: 100,
-                        style: AppTypography.bodySubtitle.copyWith(
-                          fontSize: 14,
-                          color: const Color(0xFF0F172A),
-                        ),
-                        decoration: InputDecoration(
-                          hintText: 'Search communities or activity groups',
-                          hintStyle: AppTypography.caption.copyWith(
-                            fontSize: 14,
-                            color: const Color(0xFF94A3B8),
-                            fontWeight: FontWeight.w400,
+                  ),
+
+                  // 2. Search Bar
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
+                    child: Container(
+                      height: 50,
+                      decoration: BoxDecoration(
+                        color: Colors.white,
+                        borderRadius: BorderRadius.circular(25),
+                        border: Border.all(color: const Color(0xFFE2E8F0)),
+                        boxShadow: [
+                          BoxShadow(
+                            color: Colors.black.withValues(alpha: 0.03),
+                            blurRadius: 8,
+                            offset: const Offset(0, 2),
                           ),
-                          border: InputBorder.none,
-                          isDense: true,
-                          counterText: '',
-                          contentPadding: EdgeInsets.zero,
-                        ),
+                        ],
                       ),
-                    ),
-                    if (_searchQuery.isNotEmpty)
-                      GestureDetector(
-                        onTap: () {
-                          _searchController.clear();
-                        },
-                        child: const Icon(
-                          Icons.close_rounded,
-                          size: 18,
-                          color: Color(0xFF94A3B8),
-                        ),
-                      ),
-                  ],
-                ),
-              ),
-            ),
-
-            // 3. Scrollable Community Content Area
-            Expanded(
-              child: ToliRefreshIndicator(
-                onRefresh: () async {
-                  await Future.delayed(const Duration(milliseconds: 1000));
-                  if (mounted) {
-                    setState(() {});
-                  }
-                },
-                child: SingleChildScrollView(
-                  physics: const AlwaysScrollableScrollPhysics(
-                    parent: ClampingScrollPhysics(),
-                  ),
-                  padding: const EdgeInsets.fromLTRB(16, 6, 16, 14),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      // "Your Communities" Section
-                      Text(
-                        'Your Communities',
-                        style: AppTypography.headline.copyWith(
-                          fontSize: 18,
-                          fontWeight: FontWeight.w800,
-                          color: const Color(0xFF0F172A),
-                        ),
-                      ),
-                      const SizedBox(height: 14),
-
-              // Communities & Activity Groups Card List
-              if (filteredYourGroups.isEmpty)
-                Container(
-                  width: double.infinity,
-                  padding: const EdgeInsets.all(24),
-                  decoration: BoxDecoration(
-                    color: Colors.white,
-                    borderRadius: BorderRadius.circular(18),
-                    border: Border.all(color: const Color(0xFFE2E8F0)),
-                  ),
-                  child: Column(
-                    children: [
-                      Icon(
-                        _searchQuery.isNotEmpty ? Icons.search_off_rounded : Icons.groups_outlined,
-                        size: 36,
-                        color: const Color(0xFF94A3B8),
-                      ),
-                      const SizedBox(height: 8),
-                      Text(
-                        _searchQuery.isNotEmpty
-                            ? 'No matching communities or groups'
-                            : 'No joined communities or activity groups yet',
-                        textAlign: TextAlign.center,
-                        style: AppTypography.titleMedium.copyWith(
-                          fontSize: 14,
-                          fontWeight: FontWeight.w600,
-                          color: const Color(0xFF64748B),
-                        ),
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        _searchQuery.isNotEmpty
-                            ? 'Try searching a different community or activity name.'
-                            : 'Join a community below or create an activity to start chatting!',
-                        textAlign: TextAlign.center,
-                        style: AppTypography.caption.copyWith(
-                          fontSize: 12,
-                          color: const Color(0xFF94A3B8),
-                        ),
-                      ),
-                    ],
-                  ),
-                )
-              else
-                Container(
-                  decoration: BoxDecoration(
-                    color: Colors.white,
-                    borderRadius: BorderRadius.circular(18),
-                    border: Border.all(color: const Color(0xFFE2E8F0)),
-                    boxShadow: [
-                      BoxShadow(
-                        color: Colors.black.withValues(alpha: 0.02),
-                        blurRadius: 8,
-                        offset: const Offset(0, 2),
-                      ),
-                    ],
-                  ),
-                  child: Column(
-                    children: filteredYourGroups.asMap().entries.map((entry) {
-                      final idx = entry.key;
-                      final comm = entry.value;
-                      final isLast = idx == filteredYourGroups.length - 1;
-
-                      return Column(
+                      padding: const EdgeInsets.symmetric(horizontal: 18),
+                      child: Row(
                         children: [
-                          InkWell(
-                            onTap: () => _openChat(comm),
-                            borderRadius: BorderRadius.vertical(
-                              top: Radius.circular(idx == 0 ? 18 : 0),
-                              bottom: Radius.circular(isLast ? 18 : 0),
-                            ),
-                            child: Padding(
-                              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
-                              child: Row(
-                                children: [
-                                  Container(
-                                    width: 44,
-                                    height: 44,
-                                    decoration: BoxDecoration(
-                                      color: comm.iconBgColor,
-                                      shape: BoxShape.circle,
-                                    ),
-                                    child: Icon(
-                                      comm.icon,
-                                      color: comm.iconColor,
-                                      size: 22,
-                                    ),
-                                  ),
-                                  const SizedBox(width: 14),
-
-                                  Expanded(
-                                    child: Column(
-                                      crossAxisAlignment: CrossAxisAlignment.start,
-                                      children: [
-                                        Row(
-                                          children: [
-                                            Flexible(
-                                              child: Text(
-                                                comm.title,
-                                                style: AppTypography.titleMedium.copyWith(
-                                                  fontSize: 14.5,
-                                                  fontWeight: FontWeight.w700,
-                                                  color: const Color(0xFF0F172A),
-                                                ),
-                                                maxLines: 1,
-                                                overflow: TextOverflow.ellipsis,
-                                              ),
-                                            ),
-                                            if (comm.isActivityGroup) ...[
-                                              const SizedBox(width: 6),
-                                              Container(
-                                                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                                                decoration: BoxDecoration(
-                                                  color: const Color(0xFFEFF6FF),
-                                                  borderRadius: BorderRadius.circular(6),
-                                                ),
-                                                child: const Text(
-                                                  'Activity',
-                                                  style: TextStyle(
-                                                    fontSize: 10,
-                                                    fontWeight: FontWeight.w700,
-                                                    color: AppColors.primary,
-                                                  ),
-                                                ),
-                                              ),
-                                            ],
-                                          ],
-                                        ),
-                                        const SizedBox(height: 2),
-                                        Text(
-                                          comm.lastMessage,
-                                          style: AppTypography.caption.copyWith(
-                                            fontSize: 12.5,
-                                            color: const Color(0xFF64748B),
-                                          ),
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-
-                                  Column(
-                                    crossAxisAlignment: CrossAxisAlignment.end,
-                                    children: [
-                                      Text(
-                                        comm.time,
-                                        style: AppTypography.caption.copyWith(
-                                          fontSize: 11.5,
-                                          fontWeight: FontWeight.w600,
-                                          color: comm.unreadCount > 0
-                                              ? AppColors.primary
-                                              : const Color(0xFF94A3B8),
-                                        ),
-                                      ),
-                                      const SizedBox(height: 4),
-                                      if (comm.unreadCount > 0)
-                                        Container(
-                                          width: 20,
-                                          height: 20,
-                                          decoration: const BoxDecoration(
-                                            color: AppColors.primary,
-                                            shape: BoxShape.circle,
-                                          ),
-                                          alignment: Alignment.center,
-                                          child: Text(
-                                            '${comm.unreadCount}',
-                                            style: AppTypography.caption.copyWith(
-                                              fontSize: 11,
-                                              fontWeight: FontWeight.w800,
-                                              color: Colors.white,
-                                            ),
-                                          ),
-                                        )
-                                      else
-                                        const SizedBox(height: 20),
-                                    ],
-                                  ),
-                                ],
+                          const Icon(Icons.search_rounded, color: AppColors.primary, size: 22),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: TextField(
+                              controller: _searchController,
+                              maxLength: 100,
+                              style: AppTypography.bodySubtitle.copyWith(
+                                fontSize: 14,
+                                color: const Color(0xFF0F172A),
+                              ),
+                              decoration: InputDecoration(
+                                hintText: isActivitiesTab
+                                    ? 'Search active activity chats'
+                                    : 'Search communities',
+                                hintStyle: AppTypography.caption.copyWith(
+                                  fontSize: 14,
+                                  color: const Color(0xFF94A3B8),
+                                  fontWeight: FontWeight.w400,
+                                ),
+                                border: InputBorder.none,
+                                isDense: true,
+                                counterText: '',
+                                contentPadding: EdgeInsets.zero,
                               ),
                             ),
                           ),
-                          if (!isLast)
-                            const Divider(
-                              color: Color(0xFFF1F5F9),
-                              height: 1,
-                              indent: 74,
+                          if (_presenter.searchQuery.isNotEmpty)
+                            GestureDetector(
+                              onTap: _searchController.clear,
+                              child: const Icon(
+                                Icons.close_rounded,
+                                size: 18,
+                                color: Color(0xFF94A3B8),
+                              ),
                             ),
                         ],
-                      );
-                    }).toList(),
+                      ),
+                    ),
                   ),
-                ),
-              const SizedBox(height: 26),
 
-              // 4. "Discover Communities" Section
-              if (filteredDiscover.isNotEmpty) ...[
-                Text(
-                  'Discover Communities',
-                  style: AppTypography.headline.copyWith(
-                    fontSize: 18,
-                    fontWeight: FontWeight.w800,
-                    color: const Color(0xFF0F172A),
+                  // 3. Slide Bar Separating Activities & Communities
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+                    child: ChatTabSlider(
+                      selectedTab: _presenter.selectedTab,
+                      activityCount: _presenter.allActiveActivityGroups.length,
+                      communityCount: _presenter.allJoinedCommunities.length,
+                      onTabChanged: _presenter.selectTab,
+                    ),
                   ),
-                ),
-                const SizedBox(height: 14),
 
-                Row(
-                  children: [
-                    ...filteredDiscover.asMap().entries.map((entry) {
-                      final idx = entry.key;
-                      final comm = entry.value;
-                      final isLast = idx == filteredDiscover.length - 1;
-
-                      return Expanded(
-                        child: Padding(
-                          padding: EdgeInsets.only(right: isLast ? 0 : 10),
-                          child: _buildDiscoverCard(
-                            icon: comm.icon,
-                            iconColor: comm.iconColor,
-                            cardBg: comm.iconBgColor,
-                            title: comm.title,
-                            onTap: () => _showJoinCommunityDialog(comm),
-                          ),
+                  // 4. Tab Content Area
+                  Expanded(
+                    child: ToliRefreshIndicator(
+                      onRefresh: () async {
+                        _presenter.refresh();
+                        await Future.delayed(const Duration(milliseconds: 500));
+                      },
+                      child: SingleChildScrollView(
+                        physics: const AlwaysScrollableScrollPhysics(
+                          parent: ClampingScrollPhysics(),
                         ),
-                      );
-                    }),
-                    if (filteredDiscover.length == 1)
-                      const Spacer(flex: 2)
-                    else if (filteredDiscover.length == 2)
-                      const Spacer(flex: 1),
-                  ],
-                ),
-              ],
-
-              SizedBox(height: MediaQuery.of(context).padding.bottom + 90),
-            ],
+                        padding: const EdgeInsets.fromLTRB(16, 4, 16, 14),
+                        child: isActivitiesTab
+                            ? _buildActivitiesSection(activityGroups)
+                            : _buildCommunitiesSection(
+                                joinedCommunities,
+                                discoverCommunities,
+                              ),
+                      ),
+                    ),
+                  ),
+                ],
+              );
+            },
           ),
         ),
       ),
-    ),
-  ],
-),
-),
-),
-);
-}
+    );
+  }
 
-  Widget _buildDiscoverCard({
+  Widget _buildActivitiesSection(List<ChatGroupItem> activityGroups) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          'Active Activity Chats',
+          style: AppTypography.headline.copyWith(
+            fontSize: 18,
+            fontWeight: FontWeight.w800,
+            color: const Color(0xFF0F172A),
+          ),
+        ),
+        const SizedBox(height: 12),
+        if (activityGroups.isEmpty)
+          _buildEmptyCard(
+            icon: _presenter.searchQuery.isNotEmpty
+                ? Icons.search_off_rounded
+                : Icons.sports_cricket_outlined,
+            title: _presenter.searchQuery.isNotEmpty
+                ? 'No matching active activity chats'
+                : 'No active activity chats yet',
+            subtitle: _presenter.searchQuery.isNotEmpty
+                ? 'Try searching a different activity name.'
+                : 'Join or create an upcoming activity to chat with players.',
+          )
+        else
+          _buildChatGroupList(activityGroups),
+        SizedBox(height: MediaQuery.of(context).padding.bottom + 90),
+      ],
+    );
+  }
+
+  Widget _buildCommunitiesSection(
+    List<ChatGroupItem> joinedCommunities,
+    List<ChatGroupItem> discoverCommunities,
+  ) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          'Your Communities',
+          style: AppTypography.headline.copyWith(
+            fontSize: 18,
+            fontWeight: FontWeight.w800,
+            color: const Color(0xFF0F172A),
+          ),
+        ),
+        const SizedBox(height: 12),
+        if (joinedCommunities.isEmpty)
+          _buildEmptyCard(
+            icon: _presenter.searchQuery.isNotEmpty
+                ? Icons.search_off_rounded
+                : Icons.groups_outlined,
+            title: _presenter.searchQuery.isNotEmpty
+                ? 'No matching communities'
+                : 'No joined communities yet',
+            subtitle: _presenter.searchQuery.isNotEmpty
+                ? 'Try searching a different community name.'
+                : 'Join a community below to connect with local players.',
+          )
+        else
+          _buildChatGroupList(joinedCommunities),
+        const SizedBox(height: 26),
+        if (discoverCommunities.isNotEmpty) ...[
+          Text(
+            'Discover Communities',
+            style: AppTypography.headline.copyWith(
+              fontSize: 18,
+              fontWeight: FontWeight.w800,
+              color: const Color(0xFF0F172A),
+            ),
+          ),
+          const SizedBox(height: 14),
+          Row(
+            children: [
+              ...discoverCommunities.asMap().entries.map((entry) {
+                final idx = entry.key;
+                final comm = entry.value;
+                final isLast = idx == discoverCommunities.length - 1;
+                return Expanded(
+                  child: Padding(
+                    padding: EdgeInsets.only(right: isLast ? 0 : 10),
+                    child: _buildDiscoverCard(comm),
+                  ),
+                );
+              }),
+              if (discoverCommunities.length == 1)
+                const Spacer(flex: 2)
+              else if (discoverCommunities.length == 2)
+                const Spacer(flex: 1),
+            ],
+          ),
+        ],
+        SizedBox(height: MediaQuery.of(context).padding.bottom + 90),
+      ],
+    );
+  }
+
+  Widget _buildEmptyCard({
     required IconData icon,
-    required Color iconColor,
-    required Color cardBg,
     required String title,
-    required VoidCallback onTap,
+    required String subtitle,
   }) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(24),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: const Color(0xFFE2E8F0)),
+      ),
+      child: Column(
+        children: [
+          Icon(icon, size: 36, color: const Color(0xFF94A3B8)),
+          const SizedBox(height: 8),
+          Text(
+            title,
+            textAlign: TextAlign.center,
+            style: AppTypography.titleMedium.copyWith(
+              fontSize: 14,
+              fontWeight: FontWeight.w600,
+              color: const Color(0xFF64748B),
+            ),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            subtitle,
+            textAlign: TextAlign.center,
+            style: AppTypography.caption.copyWith(
+              fontSize: 12,
+              color: const Color(0xFF94A3B8),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildChatGroupList(List<ChatGroupItem> items) {
+    return Container(
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: const Color(0xFFE2E8F0)),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.02),
+            blurRadius: 8,
+            offset: const Offset(0, 2),
+          ),
+        ],
+      ),
+      child: Column(
+        children: items.asMap().entries.map((entry) {
+          final idx = entry.key;
+          final comm = entry.value;
+          final isLast = idx == items.length - 1;
+
+          return Column(
+            children: [
+              InkWell(
+                onTap: () => _openChat(comm),
+                borderRadius: BorderRadius.vertical(
+                  top: Radius.circular(idx == 0 ? 18 : 0),
+                  bottom: Radius.circular(isLast ? 18 : 0),
+                ),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
+                  child: Row(
+                    children: [
+                      Container(
+                        width: 44,
+                        height: 44,
+                        decoration: BoxDecoration(
+                          color: comm.iconBgColor,
+                          shape: BoxShape.circle,
+                        ),
+                        child: Icon(comm.icon, color: comm.iconColor, size: 22),
+                      ),
+                      const SizedBox(width: 14),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                Flexible(
+                                  child: Text(
+                                    comm.title,
+                                    style: AppTypography.titleMedium.copyWith(
+                                      fontSize: 14.5,
+                                      fontWeight: FontWeight.w700,
+                                      color: const Color(0xFF0F172A),
+                                    ),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ),
+                                if (comm.isActivityGroup) ...[
+                                  const SizedBox(width: 6),
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                    decoration: BoxDecoration(
+                                      color: const Color(0xFFEFF6FF),
+                                      borderRadius: BorderRadius.circular(6),
+                                    ),
+                                    child: const Text(
+                                      'Activity',
+                                      style: TextStyle(
+                                        fontSize: 10,
+                                        fontWeight: FontWeight.w700,
+                                        color: AppColors.primary,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ],
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              comm.lastMessage,
+                              style: AppTypography.caption.copyWith(
+                                fontSize: 12.5,
+                                color: const Color(0xFF64748B),
+                              ),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ],
+                        ),
+                      ),
+                      Column(
+                        crossAxisAlignment: CrossAxisAlignment.end,
+                        children: [
+                          Text(
+                            comm.time,
+                            style: AppTypography.caption.copyWith(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w600,
+                              color: comm.unreadCount > 0
+                                  ? AppColors.primary
+                                  : const Color(0xFF94A3B8),
+                            ),
+                          ),
+                          const SizedBox(height: 4),
+                          if (comm.unreadCount > 0)
+                            Container(
+                              width: 20,
+                              height: 20,
+                              decoration: const BoxDecoration(
+                                color: AppColors.primary,
+                                shape: BoxShape.circle,
+                              ),
+                              alignment: Alignment.center,
+                              child: Text(
+                                '${comm.unreadCount}',
+                                style: AppTypography.caption.copyWith(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w800,
+                                  color: Colors.white,
+                                ),
+                              ),
+                            )
+                          else
+                            const SizedBox(height: 20),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              if (!isLast)
+                const Divider(color: Color(0xFFF1F5F9), height: 1, indent: 74),
+            ],
+          );
+        }).toList(),
+      ),
+    );
+  }
+
+  Widget _buildDiscoverCard(ChatGroupItem comm) {
     return GestureDetector(
-      onTap: onTap,
+      onTap: () => _showJoinCommunityDialog(comm),
       child: Container(
         height: 106,
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 12),
         decoration: BoxDecoration(
-          color: cardBg,
+          color: comm.iconBgColor,
           borderRadius: BorderRadius.circular(16),
         ),
         child: Column(
@@ -931,15 +689,12 @@ class _CommunityScreenState extends State<CommunityScreen> {
             Container(
               width: 38,
               height: 38,
-              decoration: const BoxDecoration(
-                color: Colors.white,
-                shape: BoxShape.circle,
-              ),
-              child: Icon(icon, color: iconColor, size: 20),
+              decoration: const BoxDecoration(color: Colors.white, shape: BoxShape.circle),
+              child: Icon(comm.icon, color: comm.iconColor, size: 20),
             ),
             const SizedBox(height: 10),
             Text(
-              title,
+              comm.title,
               style: AppTypography.caption.copyWith(
                 fontSize: 12,
                 fontWeight: FontWeight.w700,

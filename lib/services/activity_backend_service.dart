@@ -153,6 +153,7 @@ class ActivityBackendService {
     String? userPhotoUrl,
     bool joinWaitlist = false,
     bool paymentVerified = false,
+    bool viaShareLink = false,
     int? travelBufferMinutes,
   }) async {
     return _postJoinOrRequest(
@@ -163,6 +164,7 @@ class ActivityBackendService {
         'userPhotoUrl': userPhotoUrl,
         'joinWaitlist': joinWaitlist,
         'paymentVerified': paymentVerified,
+        'viaShareLink': viaShareLink,
         'travelBufferMinutes': ?travelBufferMinutes,
       },
     );

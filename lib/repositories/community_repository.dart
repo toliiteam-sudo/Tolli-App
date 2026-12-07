@@ -140,6 +140,9 @@ class CommunityRepository {
         'senderName': senderName,
         'senderPhotoUrl': senderPhotoUrl,
         'text': trimmed,
+        'type': 'text',
+        'deliveredTo': [senderId],
+        'readBy': [senderId],
         'createdAt': FieldValue.serverTimestamp(),
       });
 
@@ -158,30 +161,75 @@ class CommunityRepository {
     }
   }
 
+  /// Send a centered WhatsApp-style system event pill inside a group chat
+  Future<bool> sendSystemMessage({
+    required String communityId,
+    required String actorId,
+    required String text,
+    String eventType = 'system_event',
+    bool isActivityGroup = true,
+  }) async {
+    if (communityId.isEmpty || actorId.isEmpty || text.trim().isEmpty) return false;
+    try {
+      final roomRef = _chatRoomRef(communityId, isActivityGroup);
+      final msgDocRef = roomRef.collection('messages').doc();
+      await msgDocRef.set({
+        'senderId': actorId,
+        'senderName': 'System',
+        'text': text.trim(),
+        'type': 'system',
+        'eventType': eventType,
+        'deliveredTo': [actorId],
+        'readBy': [actorId],
+        'createdAt': FieldValue.serverTimestamp(),
+      });
+      if (isActivityGroup) {
+        await roomRef.update({
+          'lastMessage': text.trim(),
+          'lastMessageTime': FieldValue.serverTimestamp(),
+        }).catchError((_) {});
+      }
+      return true;
+    } catch (e) {
+      debugPrint('Error sending system message: $e');
+      return false;
+    }
+  }
+
+  /// Upload image or video media to Firebase Storage and return download URL
+  Future<String?> uploadChatMedia({
+    required String communityId,
+    required dynamic mediaFile, // XFile
+    bool isVideo = false,
+  }) async {
+    try {
+      final fileName = '${DateTime.now().millisecondsSinceEpoch}_${mediaFile.name}';
+      final folder = isVideo ? 'chat_videos' : 'chat_images';
+      final contentType = isVideo ? 'video/mp4' : 'image/jpeg';
+      final ref = FirebaseStorage.instance
+          .ref()
+          .child(folder)
+          .child(communityId)
+          .child(fileName);
+
+      final bytes = await mediaFile.readAsBytes();
+      final uploadTask = await ref.putData(
+        bytes,
+        SettableMetadata(contentType: contentType),
+      );
+      return await uploadTask.ref.getDownloadURL();
+    } catch (e) {
+      debugPrint('Error uploading chat media: $e');
+      return null;
+    }
+  }
+
   /// Upload image to Firebase Storage and return download URL
   Future<String?> uploadChatImage({
     required String communityId,
     required dynamic imageFile, // XFile
   }) async {
-    try {
-      final fileName = '${DateTime.now().millisecondsSinceEpoch}_${imageFile.name}';
-      final ref = FirebaseStorage.instance
-          .ref()
-          .child('chat_images')
-          .child(communityId)
-          .child(fileName);
-
-      final bytes = await imageFile.readAsBytes();
-      final uploadTask = await ref.putData(
-        bytes,
-        SettableMetadata(contentType: 'image/jpeg'),
-      );
-      final downloadUrl = await uploadTask.ref.getDownloadURL();
-      return downloadUrl;
-    } catch (e) {
-      debugPrint('Error uploading chat image: $e');
-      return null;
-    }
+    return uploadChatMedia(communityId: communityId, mediaFile: imageFile, isVideo: false);
   }
 
   /// Send an image message
@@ -205,6 +253,9 @@ class CommunityRepository {
         'text': text,
         'type': 'image',
         'imageUrl': imageUrl,
+        'mediaUrl': imageUrl,
+        'deliveredTo': [senderId],
+        'readBy': [senderId],
         'createdAt': FieldValue.serverTimestamp(),
       });
 
@@ -220,6 +271,231 @@ class CommunityRepository {
     } catch (e) {
       debugPrint('Error sending image message: $e');
       return false;
+    }
+  }
+
+  /// Send a video message
+  Future<bool> sendVideoMessage({
+    required String communityId,
+    required String senderId,
+    required String senderName,
+    String? senderPhotoUrl,
+    required String mediaUrl,
+    String? mediaName,
+    bool isActivityGroup = false,
+  }) async {
+    try {
+      final roomRef = _chatRoomRef(communityId, isActivityGroup);
+      final msgDocRef = roomRef.collection('messages').doc();
+      const summaryText = '🎥 Video';
+
+      await msgDocRef.set({
+        'senderId': senderId,
+        'senderName': senderName,
+        'senderPhotoUrl': senderPhotoUrl,
+        'text': summaryText,
+        'type': 'video',
+        'mediaUrl': mediaUrl,
+        'mediaMimeType': 'video/mp4',
+        'mediaName': ?mediaName,
+        'deliveredTo': [senderId],
+        'readBy': [senderId],
+        'createdAt': FieldValue.serverTimestamp(),
+      });
+
+      if (isActivityGroup) {
+        await roomRef.update({
+          'lastMessage': '$senderName: $summaryText',
+          'lastMessageTime': FieldValue.serverTimestamp(),
+        }).catchError((_) {});
+      }
+      return true;
+    } catch (e) {
+      debugPrint('Error sending video message: $e');
+      return false;
+    }
+  }
+
+  /// Send a location pin message
+  Future<bool> sendLocationMessage({
+    required String communityId,
+    required String senderId,
+    required String senderName,
+    String? senderPhotoUrl,
+    required ChatLocationData location,
+    bool isActivityGroup = false,
+  }) async {
+    try {
+      final roomRef = _chatRoomRef(communityId, isActivityGroup);
+      final msgDocRef = roomRef.collection('messages').doc();
+      final summaryText = '📍 ${location.name}';
+
+      await msgDocRef.set({
+        'senderId': senderId,
+        'senderName': senderName,
+        'senderPhotoUrl': senderPhotoUrl,
+        'text': summaryText,
+        'type': 'location',
+        'location': location.toMap(),
+        'deliveredTo': [senderId],
+        'readBy': [senderId],
+        'createdAt': FieldValue.serverTimestamp(),
+      });
+
+      if (isActivityGroup) {
+        await roomRef.update({
+          'lastMessage': '$senderName: $summaryText',
+          'lastMessageTime': FieldValue.serverTimestamp(),
+        }).catchError((_) {});
+      }
+      return true;
+    } catch (e) {
+      debugPrint('Error sending location message: $e');
+      return false;
+    }
+  }
+
+  /// Create an interactive voting poll message
+  Future<bool> sendPollMessage({
+    required String communityId,
+    required String senderId,
+    required String senderName,
+    String? senderPhotoUrl,
+    required String question,
+    required List<String> options,
+    bool allowMultiple = false,
+    bool isActivityGroup = false,
+  }) async {
+    final cleanQ = question.trim();
+    final cleanOpts = options.map((e) => e.trim()).where((e) => e.isNotEmpty).toList();
+    if (cleanQ.isEmpty || cleanOpts.length < 2) return false;
+
+    try {
+      final roomRef = _chatRoomRef(communityId, isActivityGroup);
+      final msgDocRef = roomRef.collection('messages').doc();
+      final pollOpts = <Map<String, dynamic>>[];
+      for (int i = 0; i < cleanOpts.length; i++) {
+        pollOpts.add({'id': 'opt_$i', 'text': cleanOpts[i]});
+      }
+
+      await msgDocRef.set({
+        'senderId': senderId,
+        'senderName': senderName,
+        'senderPhotoUrl': senderPhotoUrl,
+        'text': '📊 $cleanQ',
+        'type': 'poll',
+        'pollQuestion': cleanQ,
+        'pollOptions': pollOpts,
+        'pollVotes': <String, List<String>>{},
+        'allowMultiple': allowMultiple,
+        'deliveredTo': [senderId],
+        'readBy': [senderId],
+        'createdAt': FieldValue.serverTimestamp(),
+      });
+
+      if (isActivityGroup) {
+        await roomRef.update({
+          'lastMessage': '$senderName created a poll: $cleanQ',
+          'lastMessageTime': FieldValue.serverTimestamp(),
+        }).catchError((_) {});
+      }
+      return true;
+    } catch (e) {
+      debugPrint('Error sending poll message: $e');
+      return false;
+    }
+  }
+
+  /// Atomically toggle or cast a user's vote on a poll message
+  Future<bool> voteOnPoll({
+    required String communityId,
+    required String messageId,
+    required String uid,
+    required String optionId,
+    bool isActivityGroup = false,
+  }) async {
+    if (communityId.isEmpty || messageId.isEmpty || uid.isEmpty) return false;
+    try {
+      final msgRef = _chatRoomRef(communityId, isActivityGroup)
+          .collection('messages')
+          .doc(messageId);
+
+      await _firestoreService.db.runTransaction((tx) async {
+        final snap = await tx.get(msgRef);
+        if (!snap.exists) return;
+        final data = snap.data() ?? {};
+        final allowMultiple = data['allowMultiple'] as bool? ?? false;
+        final rawVotes = data['pollVotes'];
+        final Map<String, List<String>> nextVotes = {};
+        if (rawVotes is Map) {
+          rawVotes.forEach((k, v) {
+            if (v is List) {
+              nextVotes[k.toString()] = v.map((e) => e.toString()).toList();
+            } else if (v is String && v.isNotEmpty) {
+              nextVotes[k.toString()] = [v];
+            }
+          });
+        }
+
+        final existing = List<String>.from(nextVotes[uid] ?? const []);
+        if (allowMultiple) {
+          if (existing.contains(optionId)) {
+            existing.remove(optionId);
+          } else {
+            existing.add(optionId);
+          }
+          nextVotes[uid] = existing;
+        } else {
+          if (existing.contains(optionId)) {
+            nextVotes[uid] = [];
+          } else {
+            nextVotes[uid] = [optionId];
+          }
+        }
+
+        tx.update(msgRef, {'pollVotes': nextVotes});
+      });
+      return true;
+    } catch (e) {
+      debugPrint('Error voting on poll: $e');
+      return false;
+    }
+  }
+
+  /// Marks visible messages from other users as delivered and read by [uid] for grey/blue ticks
+  Future<void> markMessagesDeliveredAndRead({
+    required String communityId,
+    required String uid,
+    required List<ChatMessageModel> messages,
+    bool isActivityGroup = false,
+  }) async {
+    if (communityId.isEmpty || uid.isEmpty || messages.isEmpty) return;
+    try {
+      final roomRef = _chatRoomRef(communityId, isActivityGroup);
+      final batch = _firestoreService.db.batch();
+      int pendingWrites = 0;
+
+      for (final msg in messages) {
+        if (msg.id.isEmpty || msg.isSystem) continue;
+        if (msg.senderId == uid) continue;
+        final needsDelivered = !msg.deliveredTo.contains(uid);
+        final needsRead = !msg.readBy.contains(uid);
+        if (!needsDelivered && !needsRead) continue;
+
+        final msgRef = roomRef.collection('messages').doc(msg.id);
+        batch.update(msgRef, {
+          if (needsDelivered) 'deliveredTo': FieldValue.arrayUnion([uid]),
+          if (needsRead) 'readBy': FieldValue.arrayUnion([uid]),
+        });
+        pendingWrites++;
+        if (pendingWrites >= 25) break;
+      }
+
+      if (pendingWrites > 0) {
+        await batch.commit();
+      }
+    } catch (e) {
+      debugPrint('Error marking messages read/delivered: $e');
     }
   }
 
