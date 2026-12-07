@@ -1165,9 +1165,9 @@ async function runBackendTests() {
       userUsername: 'p1',
       paymentVerified: false,
     }, authUser1);
-    await makeRequest('POST', '/api/activities/act_open_1/share-events', { eventType: 'link_opened', visitorId: 'vis_abc' });
-    await makeRequest('POST', '/api/activities/act_open_1/share-events', { eventType: 'link_opened', visitorId: 'vis_abc' });
-    const shareEvRes = await makeRequest('POST', '/api/activities/act_open_1/share-events', { eventType: 'link_opened', visitorId: 'vis_def' });
+    await makeRequest('POST', '/api/activities/act_share_dedup_test/share-events', { eventType: 'link_opened', visitorId: 'vis_abc' });
+    await makeRequest('POST', '/api/activities/act_share_dedup_test/share-events', { eventType: 'link_opened', visitorId: 'vis_abc' });
+    const shareEvRes = await makeRequest('POST', '/api/activities/act_share_dedup_test/share-events', { eventType: 'link_opened', visitorId: 'vis_def' });
     assert(
       unpaidJoin.statusCode === 402 &&
         unpaidJoin.body.code === 'PAYMENT_REQUIRED' &&
