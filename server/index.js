@@ -1806,7 +1806,8 @@ async function requireAuthenticatedUser(req, res, next) {
 // ─────────────────────────────────────────────────────────
 
 const DEFAULT_ANDROID_DEBUG_SHA256 =
-  '3E:B1:1C:44:F4:F6:B6:D1:3E:33:18:40:2E:99:08:59:2F:7B:36:22:15:B1:DF:EF:25:00:39:BD:A0:B9:B7:54';
+  '3E:B1:1C:44:F4:F6:B6:D1:3E:33:18:40:2E:99:08:59:2F:7B:36:22:15:B1:DF:EF:25:00:39:BD:A0:B9:B7:54,' +
+  'B7:E4:88:D9:8A:92:1C:CD:89:86:72:31:63:92:5B:DE:31:11:63:37:CA:D8:0C:61:4F:A6:F1:40:43:D1:9D:21';
 
 const ANDROID_CERT_SHA256_LIST = (
   process.env.ANDROID_CERT_SHA256_LIST || DEFAULT_ANDROID_DEBUG_SHA256

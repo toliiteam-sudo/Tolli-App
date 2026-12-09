@@ -48,6 +48,7 @@ class PushNotificationService {
   bool _initialized = false;
   StreamSubscription<User?>? _authSub;
   StreamSubscription<String>? _tokenRefreshSub;
+  final Map<String, DateTime> _recentAlertTimestamps = {};
 
   Future<void> init() async {
     if (_initialized) return;
@@ -247,7 +248,20 @@ class PushNotificationService {
     }
 
     try {
-      final int notifIntId = uniqueKey.hashCode & 0x7fffffff;
+      final notifDocId = data['notificationId']?.toString().trim() ?? '';
+      final effectiveKey = notifDocId.isNotEmpty ? notifDocId : uniqueKey;
+      final dedupSignature = '$effectiveKey|$title|$body';
+      final now = DateTime.now();
+      _recentAlertTimestamps.removeWhere(
+        (_, ts) => now.difference(ts).inSeconds > 15,
+      );
+      final prev = _recentAlertTimestamps[dedupSignature];
+      if (prev != null && now.difference(prev).inSeconds <= 12) {
+        return;
+      }
+      _recentAlertTimestamps[dedupSignature] = now;
+
+      final int notifIntId = effectiveKey.hashCode & 0x7fffffff;
       final androidDetails = AndroidNotificationDetails(
         androidChannelId,
         androidChannelName,
