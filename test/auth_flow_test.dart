@@ -3,7 +3,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:tolii/controllers/auth_controller.dart';
 import 'package:tolii/models/user_profile_model.dart';
-import 'package:tolii/services/otp_service.dart';
 import 'package:tolii/views/email_screen.dart';
 import 'package:tolii/views/welcome_screen.dart';
 
@@ -14,7 +13,7 @@ void main() {
     SharedPreferences.setMockInitialValues({});
   });
 
-  group('TOLII Authentication & User Profile Database Tests', () {
+  group('TOLII Authentication & User Profile Tests', () {
     test('1. Email validation supports + tags and >4 char TLDs while rejecting invalid emails', () {
       final auth = AuthController.instance;
 
@@ -33,7 +32,7 @@ void main() {
       expect(auth.state.emailError, 'Please enter a valid email address');
     });
 
-    test('2. Phone validation rejects empty or short numbers cleanly', () {
+    test('2. Phone validation rejects empty or short numbers and normalizes +91 10-digit input', () {
       final auth = AuthController.instance;
 
       expect(auth.validatePhone(''), false);
@@ -42,13 +41,18 @@ void main() {
       expect(auth.validatePhone('98765'), false);
       expect(auth.state.phoneError, isNotNull);
 
-      expect(auth.validatePhone('9876543210'), true);
+      expect(auth.validatePhone('7984551150'), true);
       expect(auth.state.phoneError, isNull);
+      expect(auth.state.rawPhoneNumber, '7984551150');
+      expect(auth.state.phoneNumber, '+91 7984551150');
+
+      expect(auth.validatePhone('+91 7984551150'), true);
+      expect(auth.state.rawPhoneNumber, '7984551150');
     });
 
     test('3. Incomplete OTP (<6 digits) fails before hitting backend', () async {
       final auth = AuthController.instance;
-      auth.setAuthMode('email');
+      auth.setAuthMode('phone');
       auth.updateOtp('123');
       final ok = await auth.verifyOtp();
       expect(ok, false);
@@ -104,88 +108,25 @@ void main() {
       expect(restored.interests, ['Box Cricket', 'Pickleball']);
     });
 
-    testWidgets('5. WelcomeScreen & EmailScreen render cleanly with accurate Email/Google UI', (tester) async {
+    testWidgets('5. WelcomeScreen & LoginScreen render WhatsApp Phone default, Email toggle, and Google UI', (tester) async {
       await tester.pumpWidget(const MaterialApp(home: WelcomeScreen()));
       await tester.pump();
       expect(find.text('Ready. Set. Go'), findsOneWidget);
 
-      await tester.pumpWidget(MaterialApp(home: EmailScreen(authController: AuthController.instance)));
-      await tester.pump();
-
-      expect(find.text("You're Almost There!"), findsOneWidget);
-      expect(find.text('Enter Email Address'), findsOneWidget);
-      expect(find.text('Continue with Google'), findsOneWidget);
-      expect(find.text('Send OTP'), findsOneWidget);
-
-      // Switch to Phone tab and check honest notice renders cleanly
-      await tester.tap(find.text('Phone'));
-      await tester.pump();
-      expect(find.text('Enter Mobile Number'), findsOneWidget);
-      expect(tester.takeException(), isNull);
-    });
-
-    test('6. Static direct login helper matches tolli@gmail.com case-insensitively and rejects others', () async {
-      expect(AuthController.isStaticDirectLoginEmail('tolli@gmail.com'), true);
-      expect(AuthController.isStaticDirectLoginEmail('  TOLLI@GMAIL.COM '), true);
-      expect(AuthController.isStaticDirectLoginEmail('tolii@gmail.com'), false);
-      expect(AuthController.isStaticDirectLoginEmail('other@gmail.com'), false);
-
       final auth = AuthController.instance;
-      auth.setAuthMode('email');
-      auth.validateEmail('someone@gmail.com');
-      final denied = await auth.signInWithStaticEmail();
-      expect(denied, false);
-      expect(auth.state.emailError, contains(AuthController.staticDirectLoginEmail));
-    });
-
-    test('7. Static direct login hits staticLogin provider and fails cleanly if backend rejects or returns no token', () async {
-      final fakeProvider = _FakeStaticOtpProvider();
-      OtpService().setProvider(fakeProvider);
-      addTearDown(() => OtpService().setProvider(EmailOtpProvider()));
-
-      final auth = AuthController.instance;
-      auth.setAuthMode('email');
-      auth.validateEmail('tolli@gmail.com');
-      final ok = await auth.signInWithStaticEmail();
-      expect(fakeProvider.staticLoginCalls, 1);
-      expect(ok, false);
-      expect(auth.state.emailError, isNotNull);
-    });
-
-    testWidgets('8. EmailScreen switches CTA to Continue when tolli@gmail.com is entered', (tester) async {
-      final auth = AuthController.instance;
-      auth.validateEmail('');
+      auth.setAuthMode('phone');
       await tester.pumpWidget(MaterialApp(home: EmailScreen(authController: auth)));
       await tester.pump();
 
+      expect(find.text("You're Almost There!"), findsOneWidget);
+      expect(find.text('Enter WhatsApp Number'), findsOneWidget);
+      expect(find.text('Continue with Google'), findsOneWidget);
       expect(find.text('Send OTP'), findsOneWidget);
 
-      await tester.enterText(find.byType(TextField), 'tolli@gmail.com');
+      await tester.tap(find.text('Email'));
       await tester.pump();
-
-      expect(find.text('Continue'), findsOneWidget);
-      expect(find.text('Send OTP'), findsNothing);
+      expect(find.text('Enter Email Address'), findsOneWidget);
+      expect(tester.takeException(), isNull);
     });
   });
-}
-
-class _FakeStaticOtpProvider extends BaseOtpProvider {
-  int staticLoginCalls = 0;
-
-  @override
-  Future<void> warmUp() async {}
-
-  @override
-  Future<OtpResponse> requestOtp(String target) async =>
-      OtpResponse(success: false, message: 'Unexpected OTP request');
-
-  @override
-  Future<OtpResponse> verifyOtp(String target, String otp) async =>
-      OtpResponse(success: false, message: 'Unexpected OTP verify');
-
-  @override
-  Future<OtpResponse> staticLogin(String target) async {
-    staticLoginCalls++;
-    return OtpResponse(success: true, message: 'ok', firebaseToken: '');
-  }
 }

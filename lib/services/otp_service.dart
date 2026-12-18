@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
+import '../core/config/api_config.dart';
 
 class OtpResponse {
   final bool success;
@@ -27,8 +28,7 @@ abstract class BaseOtpProvider {
 }
 
 class EmailOtpProvider implements BaseOtpProvider {
-  // Live Render deployment URL
-  static String baseUrl = 'https://tolli-app.onrender.com';
+  static String baseUrl = ApiConfig.normalizedBaseUrl;
 
   static void setBaseUrl(String url) {
     baseUrl = url.endsWith('/') ? url.substring(0, url.length - 1) : url;
@@ -47,7 +47,7 @@ class EmailOtpProvider implements BaseOtpProvider {
   Future<OtpResponse> requestOtp(String email) async {
     try {
       final response = await http.post(
-        Uri.parse('$baseUrl/api/request-otp'),
+        Uri.parse('$baseUrl/api/auth/request-otp'),
         headers: {'Content-Type': 'application/json'},
         body: jsonEncode({'email': email.trim()}),
       ).timeout(const Duration(seconds: 40));
@@ -75,7 +75,7 @@ class EmailOtpProvider implements BaseOtpProvider {
   Future<OtpResponse> verifyOtp(String email, String otp) async {
     try {
       final response = await http.post(
-        Uri.parse('$baseUrl/api/verify-otp'),
+        Uri.parse('$baseUrl/api/auth/verify-otp'),
         headers: {'Content-Type': 'application/json'},
         body: jsonEncode({
           'email': email.trim(),
