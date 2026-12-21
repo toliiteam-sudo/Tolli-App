@@ -1,15 +1,18 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../constants/app_colors.dart';
 import '../constants/app_typography.dart';
+import '../controllers/auth_controller.dart';
 import '../models/activity_model.dart';
 import '../models/venue_model.dart';
-import '../repositories/venue_repository.dart';
+import '../modules/catalog/controllers/catalog_controller.dart';
+import '../modules/venues/controllers/venues_controller.dart';
+import '../utils/app_transitions.dart';
 import '../widgets/filter_chips_bar.dart';
 import '../widgets/toli_empty_state.dart';
 import '../widgets/toli_header.dart';
 import '../widgets/toli_refresh_indicator.dart';
-import '../utils/app_transitions.dart';
 import 'venue_detail_screen.dart';
 
 class VenuesLandingScreen extends StatefulWidget {
@@ -21,19 +24,15 @@ class VenuesLandingScreen extends StatefulWidget {
 
 class _VenuesLandingScreenState extends State<VenuesLandingScreen> {
   final TextEditingController _searchController = TextEditingController();
-  final VenueRepository _venueRepo = VenueRepository();
+  final VenuesController _venuesController = VenuesController.instance;
+  Timer? _searchDebounce;
 
-  String _selectedSport = 'All';
-  String _searchQuery = '';
-  late Stream<List<VenueModel>> _venuesStream;
-
-  final List<String> _sportsList = [
-    'All',
-    'Box Cricket',
-    'Pickleball',
-    'Badminton',
-    'Football',
-    'Tennis',
+  static const List<({String id, String label})> _quickFilters = [
+    (id: 'all', label: 'All Venues'),
+    (id: 'popular', label: 'Popular'),
+    (id: 'nearby', label: 'Nearby'),
+    (id: 'top_rated', label: 'Top Rated'),
+    (id: 'bookable', label: 'Bookable'),
   ];
 
   IconData _getIconForSport(String sport) {
@@ -56,20 +55,28 @@ class _VenuesLandingScreenState extends State<VenuesLandingScreen> {
   @override
   void initState() {
     super.initState();
-    _updateStream();
-  }
-
-  void _updateStream() {
-    _venuesStream = _venueRepo.streamVenues(
-      selectedSport: _selectedSport,
-      searchQuery: _searchQuery,
+    CatalogController.instance.loadCatalog();
+    final authState = AuthController.instance.state;
+    _venuesController.loadVenues(
+      city: authState.selectedCity.isNotEmpty ? authState.selectedCity : null,
+      lat: authState.latitude,
+      lng: authState.longitude,
     );
   }
 
   @override
   void dispose() {
+    _searchDebounce?.cancel();
     _searchController.dispose();
     super.dispose();
+  }
+
+  void _onSearchChanged(String val) {
+    setState(() {});
+    _searchDebounce?.cancel();
+    _searchDebounce = Timer(const Duration(milliseconds: 300), () {
+      _venuesController.setSearchQuery(val);
+    });
   }
 
   void _openVenueDetails(VenueModel venue) {
@@ -93,200 +100,261 @@ class _VenuesLandingScreenState extends State<VenuesLandingScreen> {
         backgroundColor: const Color(0xFFF8FAFC),
         body: SafeArea(
           bottom: false,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              // 1. Header
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
-                child: ToliHeader(
-                  title: 'Venues',
-                  subtitle: 'Book courts & turf slots',
-                  showAvatar: false,
-                ),
-              ),
+          child: ListenableBuilder(
+            listenable: Listenable.merge([
+              _venuesController,
+              CatalogController.instance,
+            ]),
+            builder: (context, _) {
+              final sportsList = <String>[
+                'All',
+                ...CatalogController.instance.venueSports.map((s) => s.name),
+              ];
+              final selectedSport = _venuesController.selectedSport;
+              final selectedFilter = _venuesController.selectedFilter;
+              final venues = _venuesController.venues;
 
-              // 2. Search Bar
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 2, 16, 8),
-                child: Container(
-                  height: 46,
-                  decoration: BoxDecoration(
-                    color: Colors.white,
-                    borderRadius: BorderRadius.circular(24),
-                    border: Border.all(color: const Color(0xFFE2E8F0)),
-                    boxShadow: const [
-                      BoxShadow(
-                        color: Color(0x06000000),
-                        blurRadius: 10,
-                        offset: Offset(0, 2),
-                      ),
-                    ],
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  // 1. Header
+                  const Padding(
+                    padding: EdgeInsets.fromLTRB(16, 8, 16, 4),
+                    child: ToliHeader(
+                      title: 'Venues',
+                      subtitle: 'Book courts & turf slots',
+                      showAvatar: false,
+                    ),
                   ),
-                  padding: const EdgeInsets.symmetric(horizontal: 16),
-                  child: Row(
-                    children: [
-                      const Icon(
-                        Icons.search_rounded,
-                        size: 20,
-                        color: Color(0xFF94A3B8),
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: TextField(
-                          controller: _searchController,
-                          maxLength: 100,
-                          style: AppTypography.bodySubtitle.copyWith(
-                            color: AppColors.textDark,
-                            fontSize: 14,
+
+                  // 2. Search Bar
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 2, 16, 8),
+                    child: Container(
+                      height: 46,
+                      decoration: BoxDecoration(
+                        color: Colors.white,
+                        borderRadius: BorderRadius.circular(24),
+                        border: Border.all(color: const Color(0xFFE2E8F0)),
+                        boxShadow: const [
+                          BoxShadow(
+                            color: Color(0x06000000),
+                            blurRadius: 10,
+                            offset: Offset(0, 2),
                           ),
-                          decoration: InputDecoration(
-                            hintText: 'Search venues, sports or locations',
-                            hintStyle: AppTypography.bodySubtitle.copyWith(
-                              color: const Color(0xFF94A3B8),
-                              fontSize: 14,
-                            ),
-                            border: InputBorder.none,
-                            isDense: true,
-                            counterText: '',
-                            contentPadding: EdgeInsets.zero,
-                          ),
-                          onChanged: (val) {
-                            setState(() {
-                              _searchQuery = val;
-                              _updateStream();
-                            });
-                          },
-                        ),
+                        ],
                       ),
-                      if (_searchQuery.isNotEmpty)
-                        GestureDetector(
-                          onTap: () {
-                            _searchController.clear();
-                            setState(() {
-                              _searchQuery = '';
-                              _updateStream();
-                            });
-                          },
-                          child: const Icon(
-                            Icons.close_rounded,
-                            size: 18,
+                      padding: const EdgeInsets.symmetric(horizontal: 16),
+                      child: Row(
+                        children: [
+                          const Icon(
+                            Icons.search_rounded,
+                            size: 20,
                             color: Color(0xFF94A3B8),
                           ),
-                        ),
-                    ],
-                  ),
-                ),
-              ),
-
-              // 3. Sport Selector Chips Bar (Matching Explore filter design)
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 16),
-                child: FilterChipsBar(
-                  filters: _sportsList.map((sport) {
-                    return FilterChipModel(
-                      id: sport,
-                      label: sport,
-                      icon: _getIconForSport(sport),
-                      isSelected: _selectedSport == sport,
-                    );
-                  }).toList(),
-                  onFilterSelected: (sportId) {
-                    HapticFeedback.lightImpact();
-                    setState(() {
-                      _selectedSport = sportId;
-                      _updateStream();
-                    });
-                  },
-                ),
-              ),
-              const SizedBox(height: 10),
-
-              // 4. Venues List View
-              Expanded(
-                child: StreamBuilder<List<VenueModel>>(
-                  stream: _venuesStream,
-                  builder: (context, snapshot) {
-                    if (snapshot.hasError) {
-                      return ToliEmptyState(
-                        title: 'Unable to Load Venues',
-                        subtitle: 'Something went wrong. Please check your connection and try again.',
-                        mainIcon: Icons.wifi_off_rounded,
-                        primaryCtaText: 'Retry',
-                        onPrimaryCtaPressed: () {
-                          setState(() {
-                            _updateStream();
-                          });
-                        },
-                      );
-                    }
-
-                    if (snapshot.connectionState == ConnectionState.waiting &&
-                        !snapshot.hasData) {
-                      return const Center(
-                        child: CircularProgressIndicator(
-                          color: AppColors.primary,
-                        ),
-                      );
-                    }
-
-                    final venues = snapshot.data ?? VenueRepository.defaultVenues;
-
-                    if (venues.isEmpty) {
-                      return ToliEmptyState(
-                        title: 'No Venues Found',
-                        subtitle: 'Try tweaking your search or sport filter.',
-                        mainIcon: Icons.stadium_outlined,
-                        primaryCtaText: 'Reset Filters',
-                        onPrimaryCtaPressed: () {
-                          setState(() {
-                            _selectedSport = 'All';
-                            _searchController.clear();
-                            _searchQuery = '';
-                            _updateStream();
-                          });
-                        },
-                      );
-                    }
-
-                    return ToliRefreshIndicator(
-                      onRefresh: () async {
-                        await Future.delayed(const Duration(milliseconds: 800));
-                        if (mounted) {
-                          setState(() {
-                            _updateStream();
-                          });
-                        }
-                      },
-                      child: ListView.builder(
-                        physics: const AlwaysScrollableScrollPhysics(
-                          parent: BouncingScrollPhysics(),
-                        ),
-                        padding: EdgeInsets.fromLTRB(
-                          16,
-                          4,
-                          16,
-                          MediaQuery.of(context).padding.bottom + 100,
-                        ),
-                        itemCount: venues.length,
-                        itemBuilder: (context, index) {
-                          final venue = venues[index];
-                          return _buildVenueCard(venue);
-                        },
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: TextField(
+                              controller: _searchController,
+                              maxLength: 100,
+                              style: AppTypography.bodySubtitle.copyWith(
+                                color: AppColors.textDark,
+                                fontSize: 14,
+                              ),
+                              decoration: InputDecoration(
+                                hintText: 'Search venues, sports or locations',
+                                hintStyle: AppTypography.bodySubtitle.copyWith(
+                                  color: const Color(0xFF94A3B8),
+                                  fontSize: 14,
+                                ),
+                                border: InputBorder.none,
+                                isDense: true,
+                                counterText: '',
+                                contentPadding: EdgeInsets.zero,
+                              ),
+                              onChanged: _onSearchChanged,
+                            ),
+                          ),
+                          if (_searchController.text.isNotEmpty)
+                            GestureDetector(
+                              onTap: () {
+                                _searchDebounce?.cancel();
+                                _searchController.clear();
+                                _venuesController.setSearchQuery('');
+                              },
+                              child: const Icon(
+                                Icons.close_rounded,
+                                size: 18,
+                                color: Color(0xFF94A3B8),
+                              ),
+                            ),
+                        ],
                       ),
-                    );
-                  },
-                ),
-              ),
-            ],
+                    ),
+                  ),
+
+                  // 3. Sport Selector Chips Bar
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    child: FilterChipsBar(
+                      filters: sportsList.map((sport) {
+                        return FilterChipModel(
+                          id: sport,
+                          label: sport,
+                          icon: _getIconForSport(sport),
+                          isSelected: selectedSport == sport,
+                        );
+                      }).toList(),
+                      onFilterSelected: (sportId) {
+                        HapticFeedback.lightImpact();
+                        _venuesController.setSport(sportId);
+                      },
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+
+                  // 3.5 Quick Sort/Filter Row
+                  SizedBox(
+                    height: 32,
+                    child: ListView.separated(
+                      scrollDirection: Axis.horizontal,
+                      padding: const EdgeInsets.symmetric(horizontal: 16),
+                      itemCount: _quickFilters.length,
+                      separatorBuilder: (_, _) => const SizedBox(width: 8),
+                      itemBuilder: (context, index) {
+                        final item = _quickFilters[index];
+                        final isSel = selectedFilter == item.id;
+                        return GestureDetector(
+                          onTap: () {
+                            HapticFeedback.lightImpact();
+                            _venuesController.setFilter(item.id);
+                          },
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 12),
+                            alignment: Alignment.center,
+                            decoration: BoxDecoration(
+                              color: isSel ? const Color(0xFFEEF4FF) : Colors.white,
+                              borderRadius: BorderRadius.circular(16),
+                              border: Border.all(
+                                color: isSel
+                                    ? AppColors.primary
+                                    : const Color(0xFFE2E8F0),
+                              ),
+                            ),
+                            child: Text(
+                              item.label,
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: isSel ? FontWeight.w700 : FontWeight.w500,
+                                color: isSel
+                                    ? AppColors.primary
+                                    : const Color(0xFF64748B),
+                              ),
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+
+                  // 4. Venues List View
+                  Expanded(
+                    child: _buildVenuesBody(venues),
+                  ),
+                ],
+              );
+            },
           ),
         ),
       ),
     );
   }
 
+  Widget _buildVenuesBody(List<VenueModel> venues) {
+    if (_venuesController.isLoading && venues.isEmpty) {
+      return const Center(
+        child: CircularProgressIndicator(color: AppColors.primary),
+      );
+    }
+
+    if (_venuesController.errorMessage != null && venues.isEmpty) {
+      return ToliEmptyState(
+        title: 'Unable to Load Venues',
+        subtitle: _venuesController.errorMessage!,
+        mainIcon: Icons.wifi_off_rounded,
+        primaryCtaText: 'Retry',
+        onPrimaryCtaPressed: () => _venuesController.refreshVenues(),
+      );
+    }
+
+    if (venues.isEmpty) {
+      return ToliEmptyState(
+        title: 'No Venues Found',
+        subtitle: 'Try tweaking your search or sport filter.',
+        mainIcon: Icons.stadium_outlined,
+        primaryCtaText: 'Reset Filters',
+        onPrimaryCtaPressed: () {
+          _searchDebounce?.cancel();
+          _searchController.clear();
+          _venuesController.resetFilters();
+        },
+      );
+    }
+
+    return ToliRefreshIndicator(
+      onRefresh: () => _venuesController.refreshVenues(),
+      child: ListView.builder(
+        physics: const AlwaysScrollableScrollPhysics(
+          parent: BouncingScrollPhysics(),
+        ),
+        padding: EdgeInsets.fromLTRB(
+          16,
+          4,
+          16,
+          MediaQuery.of(context).padding.bottom + 100,
+        ),
+        itemCount: venues.length,
+        itemBuilder: (context, index) => _buildVenueCard(venues[index]),
+      ),
+    );
+  }
+
+  Widget _buildCoverImage(String imageSource) {
+    Widget fallback() => Container(
+          height: 160,
+          width: double.infinity,
+          color: const Color(0xFFEEF4FF),
+          alignment: Alignment.center,
+          child: const Icon(
+            Icons.sports_rounded,
+            size: 48,
+            color: AppColors.primary,
+          ),
+        );
+
+    if (imageSource.isEmpty) return fallback();
+    if (isVenueNetworkImage(imageSource)) {
+      return Image.network(
+        imageSource,
+        height: 160,
+        width: double.infinity,
+        fit: BoxFit.cover,
+        errorBuilder: (_, _, _) => fallback(),
+      );
+    }
+    return Image.asset(
+      imageSource,
+      height: 160,
+      width: double.infinity,
+      cacheWidth: 720,
+      fit: BoxFit.cover,
+      errorBuilder: (_, _, _) => fallback(),
+    );
+  }
+
   Widget _buildVenueCard(VenueModel venue) {
-    final imageAsset = venue.imageAssets.isNotEmpty ? venue.imageAssets.first : '';
+    final imageSource = venue.imageAssets.isNotEmpty ? venue.imageAssets.first : '';
     final startingPriceRupees = (venue.startingPricePaise / 100).toInt();
 
     return GestureDetector(
@@ -316,36 +384,7 @@ class _VenuesLandingScreenState extends State<VenuesLandingScreen> {
                     topLeft: Radius.circular(19),
                     topRight: Radius.circular(19),
                   ),
-                  child: imageAsset.isEmpty
-                      ? Container(
-                          height: 160,
-                          width: double.infinity,
-                          color: const Color(0xFFEEF4FF),
-                          alignment: Alignment.center,
-                          child: const Icon(
-                            Icons.sports_rounded,
-                            size: 48,
-                            color: AppColors.primary,
-                          ),
-                        )
-                      : Image.asset(
-                          imageAsset,
-                          height: 160,
-                          width: double.infinity,
-                          cacheWidth: 720,
-                          fit: BoxFit.cover,
-                          errorBuilder: (ctx, err, stack) => Container(
-                            height: 160,
-                            width: double.infinity,
-                            color: const Color(0xFFEEF4FF),
-                            alignment: Alignment.center,
-                            child: const Icon(
-                              Icons.sports_rounded,
-                              size: 48,
-                              color: AppColors.primary,
-                            ),
-                          ),
-                        ),
+                  child: _buildCoverImage(imageSource),
                 ),
                 // Rating Badge
                 Positioned(
@@ -392,6 +431,26 @@ class _VenuesLandingScreenState extends State<VenuesLandingScreen> {
                     ),
                   ),
                 ),
+                if (venue.distanceKm != null)
+                  Positioned(
+                    top: 12,
+                    left: 12,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                      decoration: BoxDecoration(
+                        color: const Color(0xDD0F172A),
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                      child: Text(
+                        '${venue.distanceKm!.toStringAsFixed(1)} km',
+                        style: const TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w700,
+                          color: Colors.white,
+                        ),
+                      ),
+                    ),
+                  ),
               ],
             ),
 

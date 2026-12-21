@@ -1,4 +1,3 @@
-import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../constants/app_assets.dart';
@@ -8,7 +7,6 @@ import '../controllers/auth_controller.dart';
 import '../models/activity_model.dart';
 import '../models/booking_model.dart';
 import '../repositories/activity_repository.dart';
-import '../repositories/booking_repository.dart';
 import '../widgets/date_picker_bottom_sheet.dart';
 import '../widgets/select_activity_sheet.dart';
 import '../widgets/time_picker_modal.dart';
@@ -211,10 +209,10 @@ class _CreateActivityScreenState extends State<CreateActivityScreen> {
   Future<void> _createActivity() async {
     if (_isCreating) return;
 
-    final user = FirebaseAuth.instance.currentUser;
+    final uid = AuthController.instance.currentUserId ?? '';
     final authState = AuthController.instance.state;
 
-    if (user == null) {
+    if (!AuthController.instance.isAuthenticated || uid.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Please sign in to create an activity')),
       );
@@ -256,13 +254,15 @@ class _CreateActivityScreenState extends State<CreateActivityScreen> {
       note: _noteController.text.trim(),
       date: startTimestamp,
       isHost: true,
-      hostId: user.uid,
+      hostId: uid,
       hostName: authState.displayName.isNotEmpty ? authState.displayName : 'Host',
       hostUsername: authState.username,
-      hostPhotoUrl: authState.avatarUrl ?? user.photoURL,
+      hostPhotoUrl: authState.effectiveAvatarUrl,
+      venueId: widget.prefilledBooking?.venueId,
       venueName: _venueName,
-      venueLocation: '$_venueName · Bhavnagar',
+      venueLocation: widget.prefilledBooking?.venueAddress ?? '$_venueName · Bhavnagar',
       venueConfirmed: true,
+      linkedBookingId: widget.prefilledBooking?.bookingId,
       equipment: _equipmentController.text.trim().isEmpty ? 'None' : _equipmentController.text.trim(),
       durationMinutes: _durationMinutes,
       status: 'scheduled',
@@ -271,10 +271,11 @@ class _CreateActivityScreenState extends State<CreateActivityScreen> {
     try {
       final activityId = await ActivityRepository().createActivity(
         activity: newActivity,
-        hostUid: user.uid,
+        hostUid: uid,
         hostName: authState.displayName.isNotEmpty ? authState.displayName : 'Host',
         hostUsername: authState.username,
-        hostPhotoUrl: authState.avatarUrl ?? user.photoURL,
+        hostPhotoUrl: authState.effectiveAvatarUrl,
+        linkedBookingId: widget.prefilledBooking?.bookingId,
       );
 
       if (!mounted) return;
@@ -282,13 +283,6 @@ class _CreateActivityScreenState extends State<CreateActivityScreen> {
       if (activityId != null) {
         final createdActivity = newActivity.copyWith(id: activityId);
         ActivitiesController().addActivity(createdActivity);
-
-        if (widget.prefilledBooking != null) {
-          await BookingRepository().linkGameToBooking(
-            widget.prefilledBooking!.bookingId,
-            activityId,
-          );
-        }
 
         if (!mounted) return;
 

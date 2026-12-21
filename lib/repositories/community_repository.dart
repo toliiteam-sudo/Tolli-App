@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import '../models/chat_message_model.dart';
 import '../modules/chat/presenters/chat_hub_presenter.dart';
+import '../modules/communities/controllers/communities_controller.dart';
 import '../repositories/notification_repository.dart';
 import '../services/activity_backend_service.dart';
 import '../services/firestore_service.dart';
@@ -717,21 +718,18 @@ class CommunityRepository {
     }
   }
 
-  /// Stream of user's real joined communities from Firestore
+  /// Stream of user's joined communities from REST `GET /api/communities`.
   Stream<List<String>> watchJoinedCommunityIds(String uid) {
-    if (uid.isEmpty) return Stream.value([]);
-    return _firestoreService.usersCollection
-        .doc(uid)
-        .collection('joined_communities')
-        .snapshots()
-        .map((snapshot) => snapshot.docs.map((doc) => doc.id).toList())
-        .handleError((error) {
-      debugPrint('Error in watchJoinedCommunityIds stream: $error');
-      return <String>[];
-    });
+    if (uid.isEmpty) return Stream.value(const []);
+    return Stream.fromFuture(() async {
+      await CommunitiesController.instance.loadCommunities();
+      return CommunitiesController.instance.joinedCommunities
+          .map((c) => c.id)
+          .toList();
+    }());
   }
 
-  /// Join a community genuinely: creates membership and dispatches system event message ONCE
+  /// Join a community via `POST /api/communities/:communityId/join`.
   Future<bool> joinCommunity({
     required String communityId,
     required String uid,
@@ -740,88 +738,15 @@ class CommunityRepository {
     required String communityTitle,
   }) async {
     if (uid.isEmpty || communityId.isEmpty) return false;
-
-    try {
-      final memberRef = _firestoreService.communityCollection
-          .doc(communityId)
-          .collection('members')
-          .doc(uid);
-
-      final userJoinedRef = _firestoreService.usersCollection
-          .doc(uid)
-          .collection('joined_communities')
-          .doc(communityId);
-
-      final memberDoc = await memberRef.get();
-      if (!memberDoc.exists) {
-        final batch = _firestoreService.db.batch();
-
-        batch.set(memberRef, {
-          'uid': uid,
-          'name': userName,
-          'photoUrl': userPhotoUrl,
-          'joinedAt': FieldValue.serverTimestamp(),
-        });
-
-        batch.set(userJoinedRef, {
-          'communityId': communityId,
-          'title': communityTitle,
-          'joinedAt': FieldValue.serverTimestamp(),
-        });
-
-        final msgDocRef = _firestoreService.communityCollection
-            .doc(communityId)
-            .collection('messages')
-            .doc();
-
-        batch.set(msgDocRef, {
-          'senderId': uid,
-          'senderName': userName,
-          'senderPhotoUrl': userPhotoUrl,
-          'text': '$userName joined the community',
-          'type': 'system',
-          'eventType': 'user_joined',
-          'createdAt': FieldValue.serverTimestamp(),
-        });
-
-        await batch.commit();
-        debugPrint('Successfully joined community $communityId for $uid');
-      }
-      return true;
-    } catch (e) {
-      debugPrint('Error joining community: $e');
-      return false;
-    }
+    return CommunitiesController.instance.joinCommunity(communityId);
   }
 
-  /// Leave a community
+  /// Leave a community via `POST /api/communities/:communityId/leave`.
   Future<bool> leaveCommunity({
     required String communityId,
     required String uid,
   }) async {
     if (uid.isEmpty || communityId.isEmpty) return false;
-
-    try {
-      final batch = _firestoreService.db.batch();
-
-      final memberRef = _firestoreService.communityCollection
-          .doc(communityId)
-          .collection('members')
-          .doc(uid);
-      batch.delete(memberRef);
-
-      final userJoinedRef = _firestoreService.usersCollection
-          .doc(uid)
-          .collection('joined_communities')
-          .doc(communityId);
-      batch.delete(userJoinedRef);
-
-      await batch.commit();
-      debugPrint('Successfully left community $communityId for $uid');
-      return true;
-    } catch (e) {
-      debugPrint('Error leaving community: $e');
-      return false;
-    }
+    return CommunitiesController.instance.leaveCommunity(communityId);
   }
 }

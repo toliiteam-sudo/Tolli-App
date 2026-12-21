@@ -41,11 +41,15 @@
             <intent-filter>
                 <action android:name="androidx.health.ACTION_SHOW_PERMISSIONS_RATIONALE" />
             </intent-filter>
-            <!-- Android App Links for TOLII Render Domain -->
+            <!-- Android App Links for TOLII API Domain (+ legacy Render fallback) -->
             <intent-filter android:autoVerify="true">
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
+                <data
+                    android:scheme="https"
+                    android:host="api.tolii.in"
+                    android:pathPrefix="/activity" />
                 <data
                     android:scheme="https"
                     android:host="tolli-app.onrender.com"

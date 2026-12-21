@@ -9,6 +9,7 @@ class CouponModel {
   final bool isEligible;
   final int discountPaise;
   final int discountRupees;
+  final int? finalPayablePaise;
   final String? ineligibilityReason;
 
   const CouponModel({
@@ -22,10 +23,12 @@ class CouponModel {
     this.isEligible = true,
     this.discountPaise = 0,
     this.discountRupees = 0,
+    this.finalPayablePaise,
     this.ineligibilityReason,
   });
 
   factory CouponModel.fromJson(Map<String, dynamic> json) {
+    final discPaise = (json['discountPaise'] as num?)?.toInt() ?? 0;
     return CouponModel(
       code: json['code'] as String? ?? '',
       title: json['title'] as String? ?? '',
@@ -35,8 +38,9 @@ class CouponModel {
       minBookingPaise: (json['minBookingPaise'] as num?)?.toInt() ?? 0,
       maxDiscountPaise: (json['maxDiscountPaise'] as num?)?.toInt() ?? 0,
       isEligible: json['isEligible'] as bool? ?? true,
-      discountPaise: (json['discountPaise'] as num?)?.toInt() ?? 0,
-      discountRupees: (json['discountRupees'] as num?)?.toInt() ?? 0,
+      discountPaise: discPaise,
+      discountRupees: (json['discountRupees'] as num?)?.round() ?? (discPaise ~/ 100),
+      finalPayablePaise: (json['finalPayablePaise'] as num?)?.toInt(),
       ineligibilityReason: json['ineligibilityReason'] as String?,
     );
   }
@@ -53,6 +57,7 @@ class CouponModel {
       'isEligible': isEligible,
       'discountPaise': discountPaise,
       'discountRupees': discountRupees,
+      if (finalPayablePaise != null) 'finalPayablePaise': finalPayablePaise,
       'ineligibilityReason': ineligibilityReason,
     };
   }

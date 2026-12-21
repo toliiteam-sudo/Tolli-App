@@ -1,4 +1,3 @@
-import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../constants/app_colors.dart';
@@ -79,7 +78,7 @@ class _CommunityScreenState extends State<CommunityScreen> {
     final VoidCallback? onLeave = (item.isActivityGroup && item.isHostGroup)
         ? null
         : () async {
-            final uid = FirebaseAuth.instance.currentUser?.uid ?? '';
+            final uid = AuthController.instance.currentUserId ?? '';
             if (uid.isEmpty) return;
             if (item.isActivityGroup) {
               await ActivityRepository().leaveActivity(item.id, uid);
@@ -221,10 +220,7 @@ class _CommunityScreenState extends State<CommunityScreen> {
   }
 
   Future<void> _joinCommunity(ChatGroupItem community) async {
-    String uid = '';
-    try {
-      uid = FirebaseAuth.instance.currentUser?.uid ?? '';
-    } catch (_) {}
+    final uid = AuthController.instance.currentUserId ?? '';
 
     final name = AuthController.instance.state.displayName.isNotEmpty
         ? AuthController.instance.state.displayName

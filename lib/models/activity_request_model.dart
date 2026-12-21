@@ -1,5 +1,3 @@
-import 'package:cloud_firestore/cloud_firestore.dart';
-
 class ActivityRequestModel {
   final String uid;
   final String activityId;
@@ -7,6 +5,7 @@ class ActivityRequestModel {
   final String userName;
   final String userUsername;
   final String? userPhotoUrl;
+  final bool viaShareLink;
   final DateTime? requestedAt;
 
   const ActivityRequestModel({
@@ -16,38 +15,49 @@ class ActivityRequestModel {
     required this.userName,
     required this.userUsername,
     this.userPhotoUrl,
+    this.viaShareLink = false,
     this.requestedAt,
   });
 
-  factory ActivityRequestModel.fromFirestore(
-    DocumentSnapshot<Map<String, dynamic>> doc,
-  ) {
-    final data = doc.data() ?? {};
+  factory ActivityRequestModel.fromJson(
+    Map<String, dynamic> data, {
+    String? fallbackUid,
+    String? fallbackActivityId,
+  }) {
     DateTime? dt;
-    final ts = data['requestedAt'];
-    if (ts is Timestamp) {
-      dt = ts.toDate();
+    final ts = data['requestedAt'] ?? data['requested_at'];
+    if (ts is DateTime) {
+      dt = ts;
+    } else if (ts is int) {
+      dt = DateTime.fromMillisecondsSinceEpoch(ts);
+    } else if (ts is String) {
+      dt = DateTime.tryParse(ts);
     }
 
     return ActivityRequestModel(
-      uid: doc.id,
-      activityId: data['activityId'] as String? ?? '',
-      status: data['status'] as String? ?? 'pending',
-      userName: data['userName'] as String? ?? 'Player',
-      userUsername: data['userUsername'] as String? ?? '',
-      userPhotoUrl: data['userPhotoUrl'] as String?,
+      uid: (data['userId'] ?? data['user_id'] ?? data['uid'] ?? fallbackUid ?? '').toString(),
+      activityId: (data['activityId'] ?? data['activity_id'] ?? fallbackActivityId ?? '').toString(),
+      status: (data['status'] ?? 'pending').toString(),
+      userName: (data['name'] ?? data['userName'] ?? 'Player').toString(),
+      userUsername: (data['username'] ?? data['userUsername'] ?? '').toString(),
+      userPhotoUrl: (data['photoUrl'] ?? data['userPhotoUrl'])?.toString(),
+      viaShareLink: data['viaShareLink'] == true || data['via_share_link'] == 1,
       requestedAt: dt,
     );
   }
 
-  Map<String, dynamic> toFirestore() {
+  Map<String, dynamic> toJson() {
     return {
+      'userId': uid,
       'activityId': activityId,
       'status': status,
-      'userName': userName,
-      'userUsername': userUsername,
-      'userPhotoUrl': userPhotoUrl,
-      'requestedAt': FieldValue.serverTimestamp(),
+      'name': userName,
+      'username': userUsername,
+      'photoUrl': userPhotoUrl,
+      'viaShareLink': viaShareLink,
+      if (requestedAt != null) 'requestedAt': requestedAt!.toIso8601String(),
     };
   }
+
+  Map<String, dynamic> toFirestore() => toJson();
 }

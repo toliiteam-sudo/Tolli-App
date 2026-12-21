@@ -4,9 +4,11 @@ import 'package:razorpay_flutter/razorpay_flutter.dart';
 import '../constants/app_colors.dart';
 import '../constants/app_typography.dart';
 import '../controllers/auth_controller.dart';
+import '../models/booking_model.dart';
 import '../models/coupon_model.dart';
 import '../models/venue_model.dart';
-import '../services/booking_backend_service.dart';
+import '../modules/bookings/services/bookings_api_service.dart';
+import '../modules/catalog/controllers/catalog_controller.dart';
 import '../utils/app_transitions.dart';
 import '../utils/booking_time_utils.dart';
 import 'booking_status_screen.dart';
@@ -38,11 +40,16 @@ class _BookingReviewScreenState extends State<BookingReviewScreen> {
   bool _navigatedToStatusScreen = false;
 
   CouponModel? _appliedCoupon;
-  int _discountPaise = 0;
+  late int _serverCourtPricePaise;
+  int _serverDiscountPaise = 0;
+  late int _serverFinalPayablePaise;
 
   @override
   void initState() {
     super.initState();
+    _serverCourtPricePaise = widget.slot.pricePaise;
+    _serverFinalPayablePaise = widget.slot.pricePaise;
+    CatalogController.instance.loadCatalog();
     _razorpay = Razorpay();
     _razorpay.on(Razorpay.EVENT_PAYMENT_SUCCESS, _handlePaymentSuccess);
     _razorpay.on(Razorpay.EVENT_PAYMENT_ERROR, _handlePaymentError);
@@ -52,7 +59,7 @@ class _BookingReviewScreenState extends State<BookingReviewScreen> {
   @override
   void dispose() {
     if (!_navigatedToStatusScreen && _activeBookingId != null) {
-      BookingBackendService().releaseHold(bookingId: _activeBookingId!);
+      BookingsApiService().releaseHold(_activeBookingId!);
     }
     _razorpay.clear();
     super.dispose();
@@ -96,7 +103,7 @@ class _BookingReviewScreenState extends State<BookingReviewScreen> {
     final failedBookingId = _activeBookingId;
     _activeBookingId = null;
     if (failedBookingId != null) {
-      BookingBackendService().releaseHold(bookingId: failedBookingId);
+      BookingsApiService().releaseHold(failedBookingId);
     }
     setState(() {
       _isLoading = false;
@@ -149,10 +156,14 @@ class _BookingReviewScreenState extends State<BookingReviewScreen> {
     setState(() {
       if (result.isRemoved) {
         _appliedCoupon = null;
-        _discountPaise = 0;
+        _serverDiscountPaise = 0;
+        _serverFinalPayablePaise = _serverCourtPricePaise;
       } else if (result.appliedCoupon != null) {
         _appliedCoupon = result.appliedCoupon;
-        _discountPaise = result.discountPaise;
+        _serverCourtPricePaise = result.courtPricePaise ?? _serverCourtPricePaise;
+        _serverDiscountPaise = result.discountPaise;
+        _serverFinalPayablePaise =
+            result.finalPayablePaise ?? _serverCourtPricePaise;
       }
     });
   }
@@ -161,7 +172,8 @@ class _BookingReviewScreenState extends State<BookingReviewScreen> {
     HapticFeedback.lightImpact();
     setState(() {
       _appliedCoupon = null;
-      _discountPaise = 0;
+      _serverDiscountPaise = 0;
+      _serverFinalPayablePaise = _serverCourtPricePaise;
     });
   }
 
@@ -182,8 +194,11 @@ class _BookingReviewScreenState extends State<BookingReviewScreen> {
       _errorMessage = null;
     });
 
+    await CatalogController.instance.loadCatalog();
+    final razorpayMode = CatalogController.instance.appConfig.razorpayMode;
+    if (!mounted) return;
+
     final authState = AuthController.instance.state;
-    final userId = authState.uid.isNotEmpty ? authState.uid : 'anonymous_user';
     final userName = authState.displayName.isNotEmpty ? authState.displayName : 'Tolii User';
     final userEmail = authState.email.isNotEmpty ? authState.email : 'user@tolii.app';
     final rawPhone = authState.phoneNumber.replaceAll(RegExp(r'\D'), '');
@@ -191,18 +206,18 @@ class _BookingReviewScreenState extends State<BookingReviewScreen> {
         ? rawPhone.substring(2)
         : (rawPhone.isNotEmpty ? rawPhone : '9999999999');
 
-    // 1. Call Backend to place slot hold & create Razorpay Order with coupon discount applied
-    final prepRes = await BookingBackendService().preparePayment(
-      userId: userId,
-      venue: widget.venue,
-      court: widget.court,
-      slot: widget.slot,
-      sportId: widget.court.sportId,
-      sportName: widget.court.sportId,
+    // 1. Call Backend to place slot hold & calculate authoritative total + create Razorpay Order
+    final prepRes = await BookingsApiService().preparePayment(
+      venueId: widget.venue.id,
+      courtId: widget.court.id,
+      date: widget.slot.date,
+      startTime: widget.slot.startTime,
+      durationMinutes: widget.slot.durationMinutes,
       couponCode: _appliedCoupon?.code,
+      sportId: widget.court.sportId,
     );
 
-    if (!prepRes.success || prepRes.bookingId == null || prepRes.razorpayOrderId == null) {
+    if (!prepRes.success || prepRes.bookingId == null) {
       if (!mounted) return;
       setState(() {
         _isLoading = false;
@@ -214,19 +229,62 @@ class _BookingReviewScreenState extends State<BookingReviewScreen> {
     _activeBookingId = prepRes.bookingId;
     _activeRazorpayOrderId = prepRes.razorpayOrderId;
 
-    // 2. Validate Gateway Key from server
-    final razorpayKey = prepRes.keyId;
-    if (razorpayKey == null || razorpayKey.isEmpty || razorpayKey == 'rzp_test_UNCONFIGURED') {
+    setState(() {
+      if (prepRes.courtPricePaise != null) {
+        _serverCourtPricePaise = prepRes.courtPricePaise!;
+      }
+      if (prepRes.discountPaise != null) {
+        _serverDiscountPaise = prepRes.discountPaise!;
+      }
+      if (prepRes.amountPaise != null) {
+        _serverFinalPayablePaise = prepRes.amountPaise!;
+      }
+    });
+
+    // Zero-payable bookings (100% promo coverage) are immediately CONFIRMED on backend
+    if (prepRes.amountPaise == 0 ||
+        prepRes.booking?.bookingStatus == BookingStatus.confirmed) {
+      _navigatedToStatusScreen = true;
+      if (!mounted) return;
+      Navigator.of(context).pushReplacement(
+        AppTransitions.slidePageRoute(
+          BookingStatusScreen(
+            statusType: BookingStatusDisplayType.success,
+            bookingId: prepRes.bookingId!,
+            preloadedBooking: prepRes.booking,
+            customMessage: prepRes.message,
+          ),
+        ),
+      );
+      return;
+    }
+
+    if (prepRes.razorpayOrderId == null || prepRes.razorpayOrderId!.isEmpty) {
       if (!mounted) return;
       setState(() {
         _isLoading = false;
-        _errorMessage = 'Payment gateway key is not configured on the server. Please configure RAZORPAY_KEY_ID in server environment.';
+        _errorMessage = 'Server did not return a valid payment order ID.';
+      });
+      return;
+    }
+
+    // 2. Validate Gateway Key from server (respecting configured mode)
+    final razorpayKey = prepRes.keyId;
+    if (razorpayKey == null ||
+        razorpayKey.isEmpty ||
+        razorpayKey == 'rzp_test_UNCONFIGURED') {
+      await BookingsApiService().releaseHold(prepRes.bookingId!);
+      _activeBookingId = null;
+      if (!mounted) return;
+      setState(() {
+        _isLoading = false;
+        _errorMessage = 'Payment gateway key ($razorpayMode mode) is not configured on the server.';
       });
       return;
     }
 
     // 3. Open Razorpay Checkout Modal with exact server-calculated amount
-    final finalPayablePaise = prepRes.amountPaise ?? (widget.slot.pricePaise - _discountPaise);
+    final finalPayablePaise = prepRes.amountPaise ?? _serverFinalPayablePaise;
     final options = {
       'key': razorpayKey,
       'amount': finalPayablePaise,
@@ -239,6 +297,10 @@ class _BookingReviewScreenState extends State<BookingReviewScreen> {
         'email': userEmail,
         'name': userName,
       },
+      'notes': {
+        'mode': razorpayMode,
+        'bookingId': prepRes.bookingId,
+      },
       'theme': {
         'color': '#063E9E',
       }
@@ -246,8 +308,6 @@ class _BookingReviewScreenState extends State<BookingReviewScreen> {
 
     try {
       _razorpay.open(options);
-      // Razorpay sheet is now active. Reset loading so the button is not
-      // permanently disabled if the user dismisses the sheet and returns here.
       if (mounted) {
         setState(() {
           _isLoading = false;
@@ -257,8 +317,9 @@ class _BookingReviewScreenState extends State<BookingReviewScreen> {
       debugPrint('[Razorpay Checkout Error]: $e');
       if (!mounted) return;
       final failedBookingId = _activeBookingId;
+      _activeBookingId = null;
       if (failedBookingId != null) {
-        BookingBackendService().releaseHold(bookingId: failedBookingId);
+        BookingsApiService().releaseHold(failedBookingId);
       }
       setState(() {
         _isLoading = false;
@@ -269,9 +330,9 @@ class _BookingReviewScreenState extends State<BookingReviewScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final courtPriceRupees = (widget.slot.pricePaise / 100).toInt();
-    final discountRupees = (_discountPaise / 100).toInt();
-    final totalRupees = (courtPriceRupees - discountRupees).clamp(0, 999999);
+    final courtPriceRupees = (_serverCourtPricePaise / 100).round();
+    final discountRupees = (_serverDiscountPaise / 100).round();
+    final totalRupees = (_serverFinalPayablePaise / 100).round();
 
     return Scaffold(
       backgroundColor: const Color(0xFFF8FAFC),
@@ -371,24 +432,10 @@ class _BookingReviewScreenState extends State<BookingReviewScreen> {
                         children: [
                           ClipRRect(
                             borderRadius: BorderRadius.circular(12),
-                            child: Image.asset(
+                            child: _buildVenueThumb(
                               widget.venue.imageAssets.isNotEmpty
                                   ? widget.venue.imageAssets.first
                                   : '',
-                              width: 68,
-                              height: 68,
-                              cacheWidth: 220,
-                              fit: BoxFit.cover,
-                              errorBuilder: (ctx, err, stack) => Container(
-                                width: 68,
-                                height: 68,
-                                color: const Color(0xFFEEF4FF),
-                                child: const Icon(
-                                  Icons.sports_rounded,
-                                  color: AppColors.primary,
-                                  size: 28,
-                                ),
-                              ),
                             ),
                           ),
                           const SizedBox(width: 14),
@@ -660,7 +707,7 @@ class _BookingReviewScreenState extends State<BookingReviewScreen> {
                           ),
                           const SizedBox(height: 8),
                           _buildPriceLine('Convenience Charges & Taxes', '₹0', isSubdued: true),
-                          if (_discountPaise > 0) ...[
+                          if (_serverDiscountPaise > 0) ...[
                             const SizedBox(height: 8),
                             _buildPriceLine(
                               'Coupon Discount (${_appliedCoupon?.code ?? 'PROMO'})',
@@ -697,7 +744,7 @@ class _BookingReviewScreenState extends State<BookingReviewScreen> {
                     ),
                     const SizedBox(height: 16),
 
-                    // Card 5: Cancellation & Rescheduling Policy
+                    // Card 5: Cancellation & Refund Policy Tiers
                     Container(
                       padding: const EdgeInsets.all(14),
                       decoration: BoxDecoration(
@@ -715,15 +762,40 @@ class _BookingReviewScreenState extends State<BookingReviewScreen> {
                           ),
                           const SizedBox(width: 10),
                           Expanded(
-                            child: Text(
-                              widget.venue.cancellationPolicy.isNotEmpty
-                                  ? widget.venue.cancellationPolicy
-                                  : 'Free cancellation up to 24 hours before your slot time. 100% refund guarantee.',
-                              style: AppTypography.caption.copyWith(
-                                fontSize: 12,
-                                color: const Color(0xFF64748B),
-                                height: 1.35,
-                              ),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  'Cancellation & Refund Policy',
+                                  style: AppTypography.titleMedium.copyWith(
+                                    fontSize: 12.5,
+                                    fontWeight: FontWeight.w700,
+                                    color: AppColors.textDark,
+                                  ),
+                                ),
+                                const SizedBox(height: 4),
+                                Text(
+                                  '• 24+ hours before start: 100% refund\n'
+                                  '• 12–24 hours before start: 50% refund\n'
+                                  '• Under 12 hours: 0% (no refund)',
+                                  style: AppTypography.caption.copyWith(
+                                    fontSize: 12,
+                                    color: const Color(0xFF64748B),
+                                    height: 1.4,
+                                  ),
+                                ),
+                                if (widget.venue.cancellationPolicy.isNotEmpty) ...[
+                                  const SizedBox(height: 4),
+                                  Text(
+                                    widget.venue.cancellationPolicy,
+                                    style: AppTypography.caption.copyWith(
+                                      fontSize: 11.5,
+                                      color: const Color(0xFF94A3B8),
+                                      height: 1.35,
+                                    ),
+                                  ),
+                                ],
+                              ],
                             ),
                           ),
                         ],
@@ -789,6 +861,37 @@ class _BookingReviewScreenState extends State<BookingReviewScreen> {
           ],
         ),
       ),
+    );
+  }
+
+  Widget _buildVenueThumb(String src) {
+    Widget fallback() => Container(
+          width: 68,
+          height: 68,
+          color: const Color(0xFFEEF4FF),
+          child: const Icon(
+            Icons.sports_rounded,
+            color: AppColors.primary,
+            size: 28,
+          ),
+        );
+    if (src.isEmpty) return fallback();
+    if (isVenueNetworkImage(src)) {
+      return Image.network(
+        src,
+        width: 68,
+        height: 68,
+        fit: BoxFit.cover,
+        errorBuilder: (_, _, _) => fallback(),
+      );
+    }
+    return Image.asset(
+      src,
+      width: 68,
+      height: 68,
+      cacheWidth: 220,
+      fit: BoxFit.cover,
+      errorBuilder: (_, _, _) => fallback(),
     );
   }
 

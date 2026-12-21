@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../constants/app_assets.dart';
@@ -41,13 +40,7 @@ class _ActivityDetailScreenState extends State<ActivityDetailScreen> {
   StreamSubscription<List<PlayerModel>>? _participantsSubscription;
   StreamSubscription<ActivityMembershipStatus>? _membershipSubscription;
 
-  String get _safeCurrentUid {
-    try {
-      return FirebaseAuth.instance.currentUser?.uid ?? '';
-    } catch (_) {
-      return '';
-    }
-  }
+  String get _safeCurrentUid => AuthController.instance.currentUserId ?? '';
 
   @override
   void initState() {
@@ -1715,6 +1708,32 @@ class _ActivityDetailScreenState extends State<ActivityDetailScreen> {
           ),
         );
 
+      case ActivityMembershipStatus.waitlisted:
+        return Container(
+          height: 52,
+          decoration: BoxDecoration(
+            color: const Color(0xFFFEF3C7),
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: const Color(0xFFFDE68A), width: 1.2),
+          ),
+          alignment: Alignment.center,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(Icons.hourglass_bottom_rounded, color: Color(0xFFD97706), size: 18),
+              const SizedBox(width: 6),
+              Text(
+                'On Waitlist',
+                style: AppTypography.buttonText.copyWith(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w700,
+                  color: const Color(0xFFD97706),
+                ),
+              ),
+            ],
+          ),
+        );
+
       case ActivityMembershipStatus.notJoined:
         if (activity.status == 'cancelled') {
           return Container(
@@ -1891,15 +1910,20 @@ class _ActivityDetailScreenState extends State<ActivityDetailScreen> {
             setState(() {
               _isActionInProgress = false;
               if (result.success) {
-                if (result.status == 'pending' || requiresHostApproval) {
+                if (result.status == 'waitlisted') {
+                  _membershipStatus = ActivityMembershipStatus.waitlisted;
+                } else if (result.status == 'pending' || requiresHostApproval) {
                   _membershipStatus = ActivityMembershipStatus.pending;
                 } else if (result.status == 'joined') {
                   _membershipStatus = ActivityMembershipStatus.joined;
-                  _activity = _activity.copyWith(
-                    joinedPlayers: _activity.joinedPlayers + 1,
-                    participantIds: [...(_activity.participantIds ?? []), currentUid],
-                  );
+                  _activity = result.activity ??
+                      _activity.copyWith(
+                        joinedPlayers: _activity.joinedPlayers + 1,
+                        participantIds: [...(_activity.participantIds ?? []), currentUid],
+                      );
                 }
+              } else if (result.code == 'INVITE_ONLY') {
+                _activity = _activity.copyWith(isInviteOnly: true);
               }
             });
 
@@ -1925,6 +1949,17 @@ class _ActivityDetailScreenState extends State<ActivityDetailScreen> {
                   ),
                 );
               }
+              return;
+            }
+
+            if (result.code == 'INVITE_ONLY') {
+              messenger.showSnackBar(
+                SnackBar(
+                  content: Text(result.message),
+                  backgroundColor: const Color(0xFFD97706),
+                  behavior: SnackBarBehavior.floating,
+                ),
+              );
               return;
             }
 

@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import '../constants/app_colors.dart';
 import '../constants/app_typography.dart';
 import '../controllers/auth_controller.dart';
+import '../modules/catalog/controllers/catalog_controller.dart';
 import '../widgets/auth_step_progress.dart';
 import '../widgets/custom_button.dart';
 import 'create_profile_screen.dart';
@@ -23,33 +24,11 @@ class InterestsScreen extends StatefulWidget {
 class _InterestsScreenState extends State<InterestsScreen> {
   late AuthController _controller;
 
-  final List<String> _activities = [
-    'Box Cricket',
-    'Football',
-    'Badminton',
-    'Pickleball',
-    'Table Tennis',
-    'Basketball',
-    'Running',
-    'Cycling',
-    'Gaming',
-    'Hiking',
-    'Yoga',
-    'Dance',
-    'Gym',
-    'Shopping',
-    'Photography',
-    'Volleyball',
-    'Movies',
-    'Walking',
-    'Hangouts',
-    'Cafe Hangouts',
-  ];
-
   @override
   void initState() {
     super.initState();
     _controller = widget.authController;
+    CatalogController.instance.loadCatalog();
   }
 
   void _handleBackNavigation() {
@@ -124,7 +103,7 @@ class _InterestsScreenState extends State<InterestsScreen> {
         ),
         body: SafeArea(
           child: AnimatedBuilder(
-            animation: _controller,
+            animation: Listenable.merge([_controller, CatalogController.instance]),
             builder: (context, child) {
               final selectedCount = _controller.state.selectedInterests.length;
 
@@ -168,7 +147,9 @@ class _InterestsScreenState extends State<InterestsScreen> {
                           Wrap(
                             spacing: 10,
                             runSpacing: 12,
-                            children: _activities.map((activity) {
+                            children: CatalogController.instance.interestOptions
+                                .map((sport) => sport.name)
+                                .map((activity) {
                               final isSelected =
                                   _controller.isInterestSelected(activity);
 

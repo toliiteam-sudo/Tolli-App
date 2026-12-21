@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import '../constants/app_colors.dart';
 import '../constants/app_typography.dart';
 import '../models/venue_model.dart';
+import '../modules/venues/controllers/venues_controller.dart';
 import '../utils/app_transitions.dart';
 import 'location_map_screen.dart';
 import 'select_court_date_slot_screen.dart';
@@ -22,11 +23,23 @@ class VenueDetailScreen extends StatefulWidget {
 class _VenueDetailScreenState extends State<VenueDetailScreen> {
   int _currentImageIndex = 0;
   late final PageController _imageController;
+  late VenueModel _venue;
 
   @override
   void initState() {
     super.initState();
+    _venue = widget.venue;
     _imageController = PageController();
+    _loadLatestVenueDetails();
+  }
+
+  Future<void> _loadLatestVenueDetails() async {
+    final fresh = await VenuesController.instance.fetchVenueDetail(widget.venue.id);
+    if (fresh != null && mounted) {
+      setState(() {
+        _venue = fresh;
+      });
+    }
   }
 
   @override
@@ -39,7 +52,7 @@ class _VenueDetailScreenState extends State<VenueDetailScreen> {
     HapticFeedback.lightImpact();
     Navigator.of(context).push(
       AppTransitions.slidePageRoute(
-        SelectCourtDateSlotScreen(venue: widget.venue),
+        SelectCourtDateSlotScreen(venue: _venue),
       ),
     );
   }
@@ -49,10 +62,10 @@ class _VenueDetailScreenState extends State<VenueDetailScreen> {
     Navigator.of(context).push(
       MaterialPageRoute(
         builder: (_) => LocationMapScreen(
-          venueName: widget.venue.name,
-          address: widget.venue.address,
-          latitude: widget.venue.latitude,
-          longitude: widget.venue.longitude,
+          venueName: _venue.name,
+          address: _venue.address,
+          latitude: _venue.latitude,
+          longitude: _venue.longitude,
         ),
       ),
     );
@@ -60,7 +73,7 @@ class _VenueDetailScreenState extends State<VenueDetailScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final venue = widget.venue;
+    final venue = _venue;
     final images = venue.imageAssets;
 
     return Scaffold(
@@ -108,20 +121,31 @@ class _VenueDetailScreenState extends State<VenueDetailScreen> {
                         },
                         itemBuilder: (context, index) {
                           final img = images.isNotEmpty ? images[index] : '';
+                          Widget errorBox() => Container(
+                                color: const Color(0xFF1E293B),
+                                child: const Icon(
+                                  Icons.sports_rounded,
+                                  size: 64,
+                                  color: Colors.white30,
+                                ),
+                              );
+                          if (img.isEmpty) return errorBox();
+                          if (isVenueNetworkImage(img)) {
+                            return Image.network(
+                              img,
+                              width: double.infinity,
+                              height: double.infinity,
+                              fit: BoxFit.cover,
+                              errorBuilder: (_, _, _) => errorBox(),
+                            );
+                          }
                           return Image.asset(
                             img,
                             width: double.infinity,
                             height: double.infinity,
                             cacheWidth: 900,
                             fit: BoxFit.cover,
-                            errorBuilder: (ctx, err, stack) => Container(
-                              color: const Color(0xFF1E293B),
-                              child: const Icon(
-                                Icons.sports_rounded,
-                                size: 64,
-                                color: Colors.white30,
-                              ),
-                            ),
+                            errorBuilder: (ctx, err, stack) => errorBox(),
                           );
                         },
                       ),

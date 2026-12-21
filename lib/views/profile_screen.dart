@@ -6,6 +6,10 @@ import '../constants/app_typography.dart';
 import '../controllers/activities_controller.dart';
 import '../controllers/auth_controller.dart';
 import '../models/activity_model.dart';
+import '../modules/catalog/controllers/catalog_controller.dart';
+import '../modules/profile/controllers/profile_controller.dart';
+import '../modules/profile/models/activity_summary_model.dart';
+import '../services/google_fit_service.dart';
 import '../widgets/toli_confirmation_dialog.dart';
 import '../widgets/toli_header.dart';
 import '../widgets/toli_refresh_indicator.dart';
@@ -25,6 +29,28 @@ class ProfileScreen extends StatefulWidget {
 }
 
 class _ProfileScreenState extends State<ProfileScreen> {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _refreshProfileData();
+    });
+  }
+
+  Future<void> _refreshProfileData() async {
+    CatalogController.instance.loadCatalog();
+    await AuthController.instance.refreshProfile();
+    final fitService = GoogleFitService();
+    if (fitService.isConnected) {
+      await ProfileController.instance.syncTodayFitness(
+        steps: fitService.todaySteps,
+        calories: fitService.todayCalories,
+        distanceKm: fitService.todayDistanceKm,
+      );
+    }
+    await ProfileController.instance.loadActivitySummary();
+  }
+
   void _openEditProfile() async {
     HapticFeedback.lightImpact();
     final state = AuthController.instance.state;
@@ -58,6 +84,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
             ? List<String>.from(result['interestedActivities'])
             : null,
       );
+      if (saved) {
+        ProfileController.instance.loadActivitySummary();
+      }
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
@@ -168,13 +197,15 @@ class _ProfileScreenState extends State<ProfileScreen> {
             }
 
             return ListenableBuilder(
-              listenable: controller,
+              listenable: Listenable.merge([controller, ProfileController.instance]),
               builder: (context, _) {
                 final userGames = controller.userActivities;
+                final profileCtrl = ProfileController.instance;
+                final summary = profileCtrl.summary;
 
                 return ToliRefreshIndicator(
                   onRefresh: () async {
-                    await Future.delayed(const Duration(milliseconds: 1000));
+                    await _refreshProfileData();
                     if (mounted) {
                       setState(() {});
                     }
@@ -341,7 +372,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                         ),
                   const SizedBox(height: 20),
 
-                  // 4. Active Level Card (Screenshot 1)
+                  // 4. Active Level Card (Dynamic from /api/users/me/activity-summary)
                   Container(
                     padding: const EdgeInsets.all(16),
                     decoration: BoxDecoration(
@@ -359,13 +390,26 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(
-                          'Active Level',
-                          style: AppTypography.titleMedium.copyWith(
-                            fontSize: 15,
-                            fontWeight: FontWeight.w800,
-                            color: const Color(0xFF0F172A),
-                          ),
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Text(
+                              'Active Level',
+                              style: AppTypography.titleMedium.copyWith(
+                                fontSize: 15,
+                                fontWeight: FontWeight.w800,
+                                color: const Color(0xFF0F172A),
+                              ),
+                            ),
+                            Text(
+                              '${summary.gamesPlayedCount} played • ${summary.gamesHostedCount} hosted • ${summary.bookingsCount} bookings',
+                              style: AppTypography.caption.copyWith(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w600,
+                                color: const Color(0xFF64748B),
+                              ),
+                            ),
+                          ],
                         ),
                         const SizedBox(height: 16),
                         Row(
@@ -373,23 +417,23 @@ class _ProfileScreenState extends State<ProfileScreen> {
                           children: [
                             _buildActiveLevelItem(
                               icon: Icons.local_fire_department_outlined,
-                              label: 'Warming up',
-                              isActive: false,
+                              label: 'Starter',
+                              isActive: summary.activeLevel.toLowerCase() == 'starter',
+                            ),
+                            _buildActiveLevelItem(
+                              icon: Icons.local_fire_department_outlined,
+                              label: 'Rising',
+                              isActive: summary.activeLevel.toLowerCase() == 'rising',
                             ),
                             _buildActiveLevelItem(
                               icon: Icons.local_fire_department_rounded,
                               label: 'Active',
-                              isActive: true,
+                              isActive: summary.activeLevel.toLowerCase() == 'active',
                             ),
                             _buildActiveLevelItem(
-                              icon: Icons.local_fire_department_outlined,
-                              label: 'Super Active',
-                              isActive: false,
-                            ),
-                            _buildActiveLevelItem(
-                              icon: Icons.local_fire_department_outlined,
-                              label: 'On fire',
-                              isActive: false,
+                              icon: Icons.local_fire_department_rounded,
+                              label: 'Pro Athlete',
+                              isActive: summary.activeLevel.toLowerCase() == 'pro athlete',
                             ),
                           ],
                         ),
@@ -406,7 +450,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                               ),
                             ),
                             FractionallySizedBox(
-                              widthFactor: 0.45,
+                              widthFactor: summary.progressFactor.clamp(0.05, 1.0),
                               child: Container(
                                 height: 5,
                                 decoration: BoxDecoration(
@@ -701,7 +745,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                   }),
                   const SizedBox(height: 20),
 
-                  // 7. Recent Activity (Screenshot 1)
+                  // 7. Recent Activity (Dynamic from /api/users/me/activity-summary)
                   Text(
                     'Recent Activity',
                     style: AppTypography.headline.copyWith(
@@ -711,21 +755,40 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     ),
                   ),
                   const SizedBox(height: 12),
-                  _buildRecentActivityItem(
-                    icon: Icons.emoji_events_outlined,
-                    iconBgColor: const Color(0xFFE6F7F0),
-                    iconColor: const Color(0xFF10B981),
-                    title: 'Won a Football match',
-                    subtitle: '3 days ago',
-                  ),
-                  const SizedBox(height: 10),
-                  _buildRecentActivityItem(
-                    icon: Icons.groups_outlined,
-                    iconBgColor: const Color(0xFFEEF4FF),
-                    iconColor: const Color(0xFF2563EB),
-                    title: 'Joined Pickleball group',
-                    subtitle: '1 week ago',
-                  ),
+                  if (profileCtrl.isLoadingSummary && summary.recentFeed.isEmpty)
+                    const Center(
+                      child: Padding(
+                        padding: EdgeInsets.symmetric(vertical: 16),
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      ),
+                    )
+                  else if (summary.recentFeed.isEmpty)
+                    _buildRecentActivityItem(
+                      icon: Icons.sports_handball_outlined,
+                      iconBgColor: const Color(0xFFEEF4FF),
+                      iconColor: const Color(0xFF2563EB),
+                      title: 'No recent activity yet',
+                      subtitle: 'Join a game or book a venue to see your updates here.',
+                    )
+                  else
+                    ...summary.recentFeed.asMap().entries.map((entry) {
+                      final feedItem = entry.value;
+                      final visual = _visualForFeedItem(feedItem);
+                      return Padding(
+                        padding: EdgeInsets.only(
+                          bottom: entry.key == summary.recentFeed.length - 1 ? 0 : 10,
+                        ),
+                        child: _buildRecentActivityItem(
+                          icon: visual.icon,
+                          iconBgColor: visual.bgColor,
+                          iconColor: visual.color,
+                          title: feedItem.title,
+                          subtitle: feedItem.timeAgoLabel.isNotEmpty
+                              ? feedItem.timeAgoLabel
+                              : feedItem.category,
+                        ),
+                      );
+                    }),
                   const SizedBox(height: 28),
 
                   // 8. Solid Red Log Out Button (Screenshot 1)
@@ -769,6 +832,31 @@ class _ProfileScreenState extends State<ProfileScreen> {
 ),
 );
 }
+
+  ({IconData icon, Color bgColor, Color color}) _visualForFeedItem(
+    RecentActivityFeedItem item,
+  ) {
+    switch (item.category.toLowerCase()) {
+      case 'booking':
+        return (
+          icon: Icons.stadium_outlined,
+          bgColor: const Color(0xFFE6F7F0),
+          color: const Color(0xFF10B981),
+        );
+      case 'community':
+        return (
+          icon: Icons.groups_outlined,
+          bgColor: const Color(0xFFEEF4FF),
+          color: const Color(0xFF2563EB),
+        );
+      default:
+        return (
+          icon: Icons.emoji_events_outlined,
+          bgColor: const Color(0xFFFFF7ED),
+          color: const Color(0xFFF59E0B),
+        );
+    }
+  }
 
   Widget _buildActiveLevelItem({
     required IconData icon,

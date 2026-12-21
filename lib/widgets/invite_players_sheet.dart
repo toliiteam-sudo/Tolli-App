@@ -63,7 +63,7 @@ class _InvitePlayersBottomSheetState extends State<InvitePlayersBottomSheet> {
         } else {
           ToliShareService.shareTextRaw(
             context,
-            text: 'Check out activities on TOLII! ${DeepLinkService.renderBaseUrl}',
+            text: 'Check out activities on TOLII! ${DeepLinkService.canonicalBaseUrl}',
           );
         }
         break;
@@ -77,7 +77,7 @@ class _InvitePlayersBottomSheetState extends State<InvitePlayersBottomSheet> {
       case 'copy':
         final url = widget.activity != null && widget.activity!.id.isNotEmpty
             ? DeepLinkService.buildActivityShareUrl(widget.activity!.id)
-            : DeepLinkService.renderBaseUrl;
+            : DeepLinkService.canonicalBaseUrl;
         ToliShareService.copyLink(context, url: url, message: 'Invite link copied to clipboard!');
         break;
       case 'external':

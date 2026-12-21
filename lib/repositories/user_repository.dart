@@ -1,109 +1,116 @@
-import 'dart:io';
-import 'package:cloud_firestore/cloud_firestore.dart';
-import 'package:firebase_storage/firebase_storage.dart';
 import 'package:flutter/foundation.dart';
 import '../models/user_profile_model.dart';
-import '../services/firestore_service.dart';
+import '../modules/catalog/controllers/catalog_controller.dart';
+import '../modules/profile/services/profile_api_service.dart';
 
+/// Module 2 REST-backed UserRepository replacing legacy Firestore & Firebase Storage calls.
 class UserRepository {
-  final FirestoreService _firestoreService = FirestoreService.instance;
+  final ProfileApiService _apiService;
+
+  UserRepository({ProfileApiService? apiService})
+      : _apiService = apiService ?? ProfileApiService();
 
   Future<UserProfileModel?> getUserProfile(String uid) async {
     try {
-      final doc = await _firestoreService.usersCollection.doc(uid).get();
-      if (doc.exists && doc.data() != null) {
-        return UserProfileModel.fromSnapshot(doc);
-      }
+      final user = await _apiService.getMe();
+      return UserProfileModel(
+        uid: user.id.isNotEmpty ? user.id : uid,
+        firstName: user.firstName,
+        lastName: user.lastName,
+        username: user.username,
+        normalizedUsername: user.username.trim().toLowerCase(),
+        email: user.email,
+        phoneNumber: user.phoneNumber,
+        photoUrl: user.photoUrl,
+        selectedCity: user.selectedCity,
+        selectedState: user.selectedState,
+        areaLocality: user.areaLocality,
+        streetAddress: user.streetAddress,
+        pincode: user.pincode,
+        landmark: user.landmark,
+        locationSummary: user.locationSummary,
+        latitude: user.latitude,
+        longitude: user.longitude,
+        gender: user.gender,
+        interests: user.interests,
+        authProvider: user.authProvider,
+        isProfileComplete: user.isProfileComplete,
+        createdAt: user.createdAt,
+      );
     } catch (e) {
-      debugPrint('Error fetching user profile from Firestore for uid $uid: $e');
+      debugPrint('[UserRepository] getUserProfile error: $e');
+      return null;
     }
-    return null;
   }
 
   Future<bool> saveUserProfile(UserProfileModel profile) async {
     try {
-      final data = profile.toMap();
-      if (profile.createdAt == null) {
-        final existing = await _firestoreService.usersCollection.doc(profile.uid).get();
-        if (existing.exists && existing.data()?['createdAt'] != null) {
-          data.remove('createdAt');
-        }
-      }
-      await _firestoreService.usersCollection
-          .doc(profile.uid)
-          .set(data, SetOptions(merge: true));
+      await _apiService.updateMe({
+        if (profile.firstName.isNotEmpty) 'firstName': profile.firstName,
+        'lastName': profile.lastName,
+        if (profile.username.isNotEmpty) 'username': profile.username,
+        if (profile.photoUrl != null && profile.photoUrl!.isNotEmpty)
+          'photoUrl': profile.photoUrl,
+        if (profile.phoneNumber.isNotEmpty) 'phoneNumber': profile.phoneNumber,
+        if (profile.gender != null) 'gender': profile.gender,
+        if (profile.selectedCity.isNotEmpty) 'selectedCity': profile.selectedCity,
+        if (profile.selectedState.isNotEmpty) 'selectedState': profile.selectedState,
+        if (profile.areaLocality.isNotEmpty) 'areaLocality': profile.areaLocality,
+        if (profile.streetAddress.isNotEmpty)
+          'streetAddress': profile.streetAddress,
+        if (profile.pincode.isNotEmpty) 'pincode': profile.pincode,
+        if (profile.landmark.isNotEmpty) 'landmark': profile.landmark,
+        if (profile.locationSummary.isNotEmpty)
+          'locationSummary': profile.locationSummary,
+        if (profile.latitude != null) 'latitude': profile.latitude,
+        if (profile.longitude != null) 'longitude': profile.longitude,
+        'interests': CatalogController.instance.resolveInterestSlugs(profile.interests),
+        'isProfileComplete': profile.isProfileComplete,
+      });
       return true;
     } catch (e) {
-      debugPrint('Error saving user profile to Firestore for uid ${profile.uid}: $e');
+      debugPrint('[UserRepository] saveUserProfile error: $e');
       return false;
     }
   }
 
-  /// Upload user's local profile photo to Firebase Storage and return its download URL
+  /// Upload user's local profile photo via `POST /api/media/upload` (`purpose: 'profile_photo'`).
   Future<String?> uploadProfilePhoto({
     required String uid,
     required String filePath,
   }) async {
     try {
-      final file = File(filePath);
-      if (!await file.exists()) return null;
-      final bytes = await file.readAsBytes();
-      final ref = FirebaseStorage.instance
-          .ref()
-          .child('profile_photos')
-          .child('$uid.jpg');
-      final task = await ref.putData(
-        bytes,
-        SettableMetadata(contentType: 'image/jpeg'),
-      );
-      return await task.ref.getDownloadURL();
+      return await _apiService.uploadProfilePhoto(filePath);
     } catch (e) {
-      debugPrint('Error uploading profile photo for uid $uid: $e');
+      debugPrint('[UserRepository] uploadProfilePhoto error: $e');
       return null;
     }
   }
 
-  /// Delete user profile doc and owned username handle from Firestore
   Future<bool> deleteUserAccountData({
     required String uid,
     String? username,
   }) async {
     try {
-      final batch = _firestoreService.db.batch();
-      batch.delete(_firestoreService.usersCollection.doc(uid));
-      if (username != null && username.trim().isNotEmpty) {
-        final norm = username.trim().toLowerCase();
-        final unameDoc = await _firestoreService.usernamesCollection.doc(norm).get();
-        if (unameDoc.exists && unameDoc.data()?['uid'] == uid) {
-          batch.delete(_firestoreService.usernamesCollection.doc(norm));
-        }
-      }
-      await batch.commit();
+      await _apiService.deleteMe();
       return true;
     } catch (e) {
-      debugPrint('Error deleting Firestore account data for uid $uid: $e');
+      debugPrint('[UserRepository] deleteUserAccountData error: $e');
       return false;
     }
   }
 
   Future<bool> updateProfileData(String uid, Map<String, dynamic> data) async {
     try {
-      final updateData = Map<String, dynamic>.from(data);
-      updateData['updatedAt'] = FieldValue.serverTimestamp();
-      await _firestoreService.usersCollection.doc(uid).update(updateData);
+      await _apiService.updateMe(data);
       return true;
     } catch (e) {
-      debugPrint('Error updating user profile data for uid $uid: $e');
+      debugPrint('[UserRepository] updateProfileData error: $e');
       return false;
     }
   }
 
-  Stream<UserProfileModel?> streamUserProfile(String uid) {
-    return _firestoreService.usersCollection.doc(uid).snapshots().map((doc) {
-      if (doc.exists && doc.data() != null) {
-        return UserProfileModel.fromSnapshot(doc);
-      }
-      return null;
-    });
+  Stream<UserProfileModel?> streamUserProfile(String uid) async* {
+    yield await getUserProfile(uid);
   }
 }

@@ -5,6 +5,7 @@ import 'package:image_picker/image_picker.dart';
 import '../constants/app_colors.dart';
 import '../constants/app_typography.dart';
 import '../controllers/auth_controller.dart';
+import '../modules/catalog/controllers/catalog_controller.dart';
 import '../widgets/toli_confirmation_dialog.dart';
 import 'welcome_screen.dart';
 
@@ -52,20 +53,6 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
   late List<String> _interestedActivities;
 
   final List<String> _genders = ['Male', 'Female', 'Other'];
-  final List<String> _availableSports = [
-    'Cricket',
-    'Badminton',
-    'Football',
-    'Pickleball',
-    'Basketball',
-    'Tennis',
-    'Swimming',
-    'Running',
-    'Gaming',
-    'Photography',
-    'Cycling',
-    'Yoga',
-  ];
 
   @override
   void initState() {
@@ -78,7 +65,9 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
     _locationController = TextEditingController(text: widget.initialLocation);
     _selectedGender = _genders.contains(widget.initialGender) ? widget.initialGender : 'Male';
     _profileImagePath = widget.initialProfileImagePath;
-    _interestedActivities = List<String>.from(widget.initialInterestedActivities);
+    _interestedActivities =
+        CatalogController.instance.resolveInterestLabels(widget.initialInterestedActivities);
+    CatalogController.instance.loadCatalog();
   }
 
   Future<void> _pickProfileImage() async {
@@ -228,40 +217,56 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
                 ),
               ),
               const SizedBox(height: 14),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: _availableSports.map((sport) {
-                  final isSelected = _interestedActivities.contains(sport);
-                  return GestureDetector(
-                    onTap: () {
-                      HapticFeedback.lightImpact();
-                      setState(() {
-                        if (isSelected) {
-                          _interestedActivities.remove(sport);
-                        } else {
-                          _interestedActivities.add(sport);
-                        }
-                      });
-                      (ctx as Element).markNeedsBuild();
+              ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxHeight: MediaQuery.of(ctx).size.height * 0.45,
+                ),
+                child: SingleChildScrollView(
+                  child: ListenableBuilder(
+                    listenable: CatalogController.instance,
+                    builder: (context, _) {
+                      final availableSports = <String>{
+                        ...CatalogController.instance.interestOptions.map((s) => s.name),
+                        ..._interestedActivities,
+                      }.toList();
+                      return Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: availableSports.map((sport) {
+                          final isSelected = _interestedActivities.contains(sport);
+                          return GestureDetector(
+                            onTap: () {
+                              HapticFeedback.lightImpact();
+                              setState(() {
+                                if (isSelected) {
+                                  _interestedActivities.remove(sport);
+                                } else {
+                                  _interestedActivities.add(sport);
+                                }
+                              });
+                              (ctx as Element).markNeedsBuild();
+                            },
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                              decoration: BoxDecoration(
+                                color: isSelected ? AppColors.primary : const Color(0xFFEEF4FF),
+                                borderRadius: BorderRadius.circular(18),
+                              ),
+                              child: Text(
+                                sport,
+                                style: TextStyle(
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w600,
+                                  color: isSelected ? Colors.white : const Color(0xFF2563EB),
+                                ),
+                              ),
+                            ),
+                          );
+                        }).toList(),
+                      );
                     },
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                      decoration: BoxDecoration(
-                        color: isSelected ? AppColors.primary : const Color(0xFFEEF4FF),
-                        borderRadius: BorderRadius.circular(18),
-                      ),
-                      child: Text(
-                        sport,
-                        style: TextStyle(
-                          fontSize: 12.5,
-                          fontWeight: FontWeight.w600,
-                          color: isSelected ? Colors.white : const Color(0xFF2563EB),
-                        ),
-                      ),
-                    ),
-                  );
-                }).toList(),
+                  ),
+                ),
               ),
               const SizedBox(height: 20),
               GestureDetector(

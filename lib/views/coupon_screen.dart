@@ -3,16 +3,20 @@ import 'package:flutter/services.dart';
 import '../constants/app_colors.dart';
 import '../constants/app_typography.dart';
 import '../models/coupon_model.dart';
-import '../services/booking_backend_service.dart';
+import '../modules/bookings/services/bookings_api_service.dart';
 
 class CouponScreenResult {
   final CouponModel? appliedCoupon;
   final int discountPaise;
+  final int? finalPayablePaise;
+  final int? courtPricePaise;
   final bool isRemoved;
 
   const CouponScreenResult({
     this.appliedCoupon,
     this.discountPaise = 0,
+    this.finalPayablePaise,
+    this.courtPricePaise,
     this.isRemoved = false,
   });
 }
@@ -69,8 +73,7 @@ class _CouponScreenState extends State<CouponScreen> {
       _errorMessage = null;
     });
 
-    final res = await BookingBackendService().getCoupons(
-      userId: widget.userId,
+    final res = await BookingsApiService().getCoupons(
       venueId: widget.venueId,
       sportId: widget.sportId,
       amountPaise: widget.courtPricePaise,
@@ -80,6 +83,9 @@ class _CouponScreenState extends State<CouponScreen> {
     setState(() {
       _isLoading = false;
       _coupons = res.coupons;
+      if (!res.success && res.coupons.isEmpty) {
+        _errorMessage = res.message;
+      }
     });
   }
 
@@ -93,9 +99,8 @@ class _CouponScreenState extends State<CouponScreen> {
       _errorMessage = null;
     });
 
-    final res = await BookingBackendService().validateCoupon(
+    final res = await BookingsApiService().validateCoupon(
       code: cleanCode,
-      userId: widget.userId,
       venueId: widget.venueId,
       sportId: widget.sportId,
       amountPaise: widget.courtPricePaise,
@@ -117,6 +122,7 @@ class _CouponScreenState extends State<CouponScreen> {
         isEligible: true,
         discountPaise: res.discountPaise ?? 0,
         discountRupees: res.discountRupees ?? 0,
+        finalPayablePaise: res.finalPayablePaise,
       );
 
       _inputController.clear();
@@ -126,6 +132,8 @@ class _CouponScreenState extends State<CouponScreen> {
         CouponScreenResult(
           appliedCoupon: coupon,
           discountPaise: res.discountPaise ?? 0,
+          finalPayablePaise: res.finalPayablePaise,
+          courtPricePaise: res.courtPricePaise,
         ),
       );
     } else {

@@ -1,6 +1,6 @@
-import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 import '../constants/app_assets.dart';
+import 'activity_request_model.dart';
 
 enum SportCategory {
   boxCricket,
@@ -29,6 +29,7 @@ enum ActivityMembershipStatus {
   host,
   joined,
   pending,
+  waitlisted,
   notJoined,
 }
 
@@ -43,6 +44,18 @@ enum SkillLevel {
   final Color textColor;
 
   const SkillLevel(this.label, this.backgroundColor, this.textColor);
+
+  static SkillLevel fromRaw(String? raw) {
+    if (raw == null || raw.trim().isEmpty) return SkillLevel.allLevels;
+    final clean = raw.trim().toLowerCase();
+    for (final level in SkillLevel.values) {
+      if (level.name.toLowerCase() == clean ||
+          level.label.toLowerCase() == clean) {
+        return level;
+      }
+    }
+    return SkillLevel.allLevels;
+  }
 }
 
 class ActivityModel {
@@ -62,21 +75,26 @@ class ActivityModel {
   final String? hostName;
   final String? hostUsername;
   final String? hostPhotoUrl;
+  final String? venueId;
   final String? venueName;
   final String? venueLocation;
   final bool venueConfirmed;
   final List<PlayerModel>? players;
   final List<String>? participantIds;
+  final List<ActivityRequestModel>? pendingRequests;
+  final ActivityMembershipStatus? membershipStatus;
   final bool isInviteOnly;
   final String city;
   final double? latitude;
   final double? longitude;
+  final double? distanceKm;
   final String equipment;
   final int durationMinutes;
   final String status; // 'scheduled', 'live', 'completed', 'cancelled'
   final List<String> coHostIds;
   final bool allowWaitlist;
   final bool isPrivate;
+  final String? linkedBookingId;
 
   const ActivityModel({
     required this.id,
@@ -95,21 +113,26 @@ class ActivityModel {
     this.hostName,
     this.hostUsername,
     this.hostPhotoUrl,
+    this.venueId,
     this.venueName,
     this.venueLocation,
     this.venueConfirmed = true,
     this.players,
     this.participantIds,
+    this.pendingRequests,
+    this.membershipStatus,
     this.isInviteOnly = true,
     this.city = 'Bhavnagar',
     this.latitude,
     this.longitude,
+    this.distanceKm,
     this.equipment = 'None',
     this.durationMinutes = 60,
     this.status = 'scheduled',
     this.coHostIds = const [],
     this.allowWaitlist = false,
     this.isPrivate = false,
+    this.linkedBookingId,
   });
 
   DateTime? get endTimestamp =>
@@ -172,6 +195,37 @@ class ActivityModel {
 
   String get priceText => '₹$pricePerPerson/person';
 
+  static SportCategory parseSportCategory(String? raw) {
+    if (raw == null || raw.trim().isEmpty) return SportCategory.boxCricket;
+    final clean = raw.trim().toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '');
+    for (final cat in SportCategory.values) {
+      if (cat.name.toLowerCase() == clean) return cat;
+    }
+    if (clean.contains('cricket')) return SportCategory.boxCricket;
+    if (clean.contains('cafe') || clean.contains('coffee')) return SportCategory.cafeHangout;
+    if (clean.contains('hangout')) return SportCategory.cafeHangout;
+    return SportCategory.boxCricket;
+  }
+
+  static ActivityMembershipStatus? parseMembershipStatus(String? raw) {
+    if (raw == null || raw.trim().isEmpty) return null;
+    switch (raw.trim().toLowerCase()) {
+      case 'host':
+        return ActivityMembershipStatus.host;
+      case 'joined':
+        return ActivityMembershipStatus.joined;
+      case 'pending':
+        return ActivityMembershipStatus.pending;
+      case 'waitlisted':
+        return ActivityMembershipStatus.waitlisted;
+      case 'notjoined':
+      case 'not_joined':
+        return ActivityMembershipStatus.notJoined;
+      default:
+        return null;
+    }
+  }
+
   static String getIconForCategory(SportCategory category) {
     switch (category) {
       case SportCategory.boxCricket:
@@ -215,96 +269,149 @@ class ActivityModel {
     }
   }
 
-  factory ActivityModel.fromFirestore(
-    DocumentSnapshot<Map<String, dynamic>> doc, {
+  factory ActivityModel.fromJson(
+    Map<String, dynamic> data, {
+    String? idOverride,
     String? currentUid,
   }) {
-    final data = doc.data() ?? {};
-    final String hostId = data['hostId'] as String? ?? '';
-
-    SportCategory category = SportCategory.boxCricket;
-    final catStr = data['sportCategory'] as String?;
-    if (catStr != null) {
-      category = SportCategory.values.firstWhere(
-        (e) => e.name == catStr,
-        orElse: () => SportCategory.boxCricket,
-      );
-    }
-
-    SkillLevel skill = SkillLevel.allLevels;
-    final skillStr = data['skillLevel'] as String?;
-    if (skillStr != null) {
-      skill = SkillLevel.values.firstWhere(
-        (e) => e.name == skillStr,
-        orElse: () => SkillLevel.allLevels,
-      );
-    }
+    final String hostId = (data['hostId'] ?? data['host_id'] ?? '').toString();
+    final category = parseSportCategory(
+      (data['sportCategory'] ?? data['sport_category'])?.toString(),
+    );
+    final skill = SkillLevel.fromRaw(
+      (data['skillLevel'] ?? data['skill_level'])?.toString(),
+    );
 
     DateTime? date;
-    final ts = data['date'] ?? data['startTimestamp'] ?? data['bookingDate'];
-    if (ts is Timestamp) {
-      date = ts.toDate();
+    final ts = data['startTimestampMs'] ??
+        data['start_timestamp_ms'] ??
+        data['startTimestamp'] ??
+        data['date'];
+    if (ts is DateTime) {
+      date = ts;
     } else if (ts is num) {
       date = DateTime.fromMillisecondsSinceEpoch(ts.toInt());
     } else if (ts is String) {
       date = DateTime.tryParse(ts);
     }
 
-    final String title = data['title'] as String? ?? 'Sports Activity';
-    final String venueName = data['venueName'] as String? ?? 'Bhavnagar';
-    final String iconAsset = data['iconAsset'] as String? ?? getIconForCategory(category);
-    final String subtitle = data['subtitle'] as String? ?? '$venueName · Bhavnagar';
+    final rawPlayers = data['participants'] ?? data['players'];
+    List<PlayerModel>? parsedPlayers;
+    if (rawPlayers is List) {
+      parsedPlayers = rawPlayers
+          .whereType<Map>()
+          .map((m) => PlayerModel.fromJson(Map<String, dynamic>.from(m)))
+          .toList();
+    }
 
     final rawParticipantIds = data['participantIds'];
     final List<String> participantIds = rawParticipantIds is List
         ? rawParticipantIds.map((e) => e.toString()).toList()
-        : (hostId.isNotEmpty ? [hostId] : []);
+        : parsedPlayers != null
+            ? parsedPlayers.map((p) => p.id).where((id) => id.isNotEmpty).toList()
+            : (hostId.isNotEmpty ? [hostId] : <String>[]);
 
-    final int durationMinutes = (data['durationMinutes'] as num?)?.toInt() ?? 60;
+    final rawPendingReqs = data['pendingRequests'];
+    List<ActivityRequestModel>? parsedRequests;
+    if (rawPendingReqs is List) {
+      parsedRequests = rawPendingReqs
+          .whereType<Map>()
+          .map(
+            (m) => ActivityRequestModel.fromJson(
+              Map<String, dynamic>.from(m),
+              fallbackActivityId: (idOverride ?? data['id'] ?? '').toString(),
+            ),
+          )
+          .toList();
+    }
+
+    final parsedMembership = parseMembershipStatus(
+      (data['membershipStatus'] ?? data['membership_status'])?.toString(),
+    );
+
+    final bool derivedHost = parsedMembership == ActivityMembershipStatus.host ||
+        (currentUid != null && currentUid.isNotEmpty && hostId == currentUid) ||
+        data['isHost'] == true;
+
+    String? resolvedHostName = data['hostName']?.toString() ?? data['hostDisplayName']?.toString();
+    String? resolvedHostUsername = data['hostUsername']?.toString();
+    String? resolvedHostPhoto = data['hostPhotoUrl']?.toString();
+    if (parsedPlayers != null && parsedPlayers.isNotEmpty) {
+      final hostPlayer = parsedPlayers.where((p) => p.isHost || p.id == hostId).toList();
+      if (hostPlayer.isNotEmpty) {
+        resolvedHostName ??= hostPlayer.first.name;
+        resolvedHostPhoto ??= hostPlayer.first.avatarUrl;
+      }
+    }
+
+    final String title = (data['title'] ?? 'Sports Activity').toString();
+    final String? venueName = data['venueName']?.toString() ?? data['venue_name']?.toString();
+    final String city = (data['city'] ?? 'Bhavnagar').toString();
+    final String iconAsset =
+        (data['iconAsset'] as String?) ?? getIconForCategory(category);
+    final String subtitle = (data['subtitle']?.toString().isNotEmpty == true)
+        ? data['subtitle'].toString()
+        : '${venueName ?? city} · $city';
 
     return ActivityModel(
-      id: doc.id,
+      id: (idOverride ?? data['id'] ?? '').toString(),
       title: title,
       subtitle: subtitle,
       iconAsset: iconAsset,
       sportCategory: category,
       skillLevel: skill,
-      joinedPlayers: (data['joinedPlayers'] as num?)?.toInt() ?? 1,
-      totalPlayers: (data['totalPlayers'] as num?)?.toInt() ?? 8,
-      pricePerPerson: (data['pricePerPerson'] as num?)?.toInt() ?? 0,
-      note: data['note'] as String? ?? 'No equipment needed',
+      joinedPlayers:
+          (data['joinedPlayers'] ?? data['joined_players'] as num?)?.toInt() ?? 1,
+      totalPlayers:
+          (data['totalPlayers'] ?? data['total_players'] as num?)?.toInt() ?? 8,
+      pricePerPerson:
+          (data['pricePerPerson'] ?? data['price_per_person'] as num?)?.toInt() ?? 0,
+      note: (data['note'] ?? data['description'] ?? 'No equipment needed').toString(),
       date: date,
-      isHost: currentUid != null && currentUid.isNotEmpty && hostId == currentUid,
-      hostId: hostId,
-      hostName: data['hostName'] as String? ?? 'Host',
-      hostUsername: data['hostUsername'] as String? ?? '',
-      hostPhotoUrl: data['hostPhotoUrl'] as String?,
+      isHost: derivedHost,
+      hostId: hostId.isNotEmpty ? hostId : null,
+      hostName: resolvedHostName ?? 'Host',
+      hostUsername: resolvedHostUsername ?? '',
+      hostPhotoUrl: resolvedHostPhoto,
+      venueId: (data['venueId'] ?? data['venue_id'])?.toString(),
       venueName: venueName,
-      venueLocation: data['venueLocation'] as String? ?? venueName,
-      venueConfirmed: data['venueConfirmed'] as bool? ?? true,
+      venueLocation:
+          (data['venueLocation'] ?? data['venue_location'] ?? venueName ?? city).toString(),
+      venueConfirmed: data['venueConfirmed'] == null
+          ? true
+          : (data['venueConfirmed'] == true || data['venueConfirmed'] == 1),
+      players: parsedPlayers,
       participantIds: participantIds,
-      isInviteOnly: data['isInviteOnly'] as bool? ?? true,
-      city: data['city'] as String? ?? 'Bhavnagar',
+      pendingRequests: parsedRequests,
+      membershipStatus: parsedMembership,
+      isInviteOnly: data['isInviteOnly'] == null
+          ? true
+          : (data['isInviteOnly'] == true || data['is_invite_only'] == 1),
+      city: city,
       latitude: (data['latitude'] as num?)?.toDouble(),
       longitude: (data['longitude'] as num?)?.toDouble(),
-      equipment: data['equipment'] as String? ?? 'None',
-      durationMinutes: durationMinutes,
-      status: data['status'] as String? ?? 'scheduled',
+      distanceKm: (data['distanceKm'] as num?)?.toDouble(),
+      equipment: (data['equipment'] ?? 'None').toString(),
+      durationMinutes:
+          (data['durationMinutes'] ?? data['duration_minutes'] as num?)?.toInt() ?? 60,
+      status: (data['status'] ?? 'scheduled').toString(),
       coHostIds: data['coHostIds'] is List
           ? (data['coHostIds'] as List).map((e) => e.toString()).toList()
           : const [],
-      allowWaitlist: data['allowWaitlist'] as bool? ?? false,
-      isPrivate: data['isPrivate'] as bool? ?? false,
+      allowWaitlist: data['allowWaitlist'] == true || data['allow_waitlist'] == 1,
+      isPrivate: data['isPrivate'] == true || data['is_private'] == 1,
+      linkedBookingId: (data['linkedBookingId'] ?? data['linked_booking_id'])?.toString(),
     );
   }
 
-  Map<String, dynamic> toFirestore() {
+  Map<String, dynamic> toJson() {
     final Map<String, dynamic> data = {
+      'id': id,
       'title': title,
       'subtitle': subtitle,
       'iconAsset': iconAsset,
       'sportCategory': sportCategory.name,
-      'skillLevel': skillLevel.name,
+      'skillLevel': skillLevel.label,
       'joinedPlayers': joinedPlayers,
       'totalPlayers': totalPlayers,
       'pricePerPerson': pricePerPerson,
@@ -313,6 +420,7 @@ class ActivityModel {
       'hostName': hostName,
       'hostUsername': hostUsername,
       'hostPhotoUrl': hostPhotoUrl,
+      if (venueId != null && venueId!.isNotEmpty) 'venueId': venueId,
       'venueName': venueName,
       'venueLocation': venueLocation,
       'venueConfirmed': venueConfirmed,
@@ -327,21 +435,17 @@ class ActivityModel {
       'coHostIds': coHostIds,
       'allowWaitlist': allowWaitlist,
       'isPrivate': isPrivate,
-      'createdAt': FieldValue.serverTimestamp(),
-      'updatedAt': FieldValue.serverTimestamp(),
+      if (linkedBookingId != null && linkedBookingId!.isNotEmpty)
+        'linkedBookingId': linkedBookingId,
     };
 
     if (date != null) {
-      data['date'] = Timestamp.fromDate(date!);
-      data['startTimestamp'] = Timestamp.fromDate(date!);
-      final end = endTimestamp;
-      if (end != null) {
-        data['endTimestamp'] = Timestamp.fromDate(end);
-      }
+      data['startTimestampMs'] = date!.millisecondsSinceEpoch;
     }
-
     return data;
   }
+
+  Map<String, dynamic> toFirestore() => toJson();
 
   ActivityModel copyWith({
     String? id,
@@ -360,21 +464,26 @@ class ActivityModel {
     String? hostName,
     String? hostUsername,
     String? hostPhotoUrl,
+    String? venueId,
     String? venueName,
     String? venueLocation,
     bool? venueConfirmed,
     List<PlayerModel>? players,
     List<String>? participantIds,
+    List<ActivityRequestModel>? pendingRequests,
+    ActivityMembershipStatus? membershipStatus,
     bool? isInviteOnly,
     String? city,
     double? latitude,
     double? longitude,
+    double? distanceKm,
     String? equipment,
     int? durationMinutes,
     String? status,
     List<String>? coHostIds,
     bool? allowWaitlist,
     bool? isPrivate,
+    String? linkedBookingId,
   }) {
     return ActivityModel(
       id: id ?? this.id,
@@ -393,21 +502,26 @@ class ActivityModel {
       hostName: hostName ?? this.hostName,
       hostUsername: hostUsername ?? this.hostUsername,
       hostPhotoUrl: hostPhotoUrl ?? this.hostPhotoUrl,
+      venueId: venueId ?? this.venueId,
       venueName: venueName ?? this.venueName,
       venueLocation: venueLocation ?? this.venueLocation,
       venueConfirmed: venueConfirmed ?? this.venueConfirmed,
       players: players ?? this.players,
       participantIds: participantIds ?? this.participantIds,
+      pendingRequests: pendingRequests ?? this.pendingRequests,
+      membershipStatus: membershipStatus ?? this.membershipStatus,
       isInviteOnly: isInviteOnly ?? this.isInviteOnly,
       city: city ?? this.city,
       latitude: latitude ?? this.latitude,
       longitude: longitude ?? this.longitude,
+      distanceKm: distanceKm ?? this.distanceKm,
       equipment: equipment ?? this.equipment,
       durationMinutes: durationMinutes ?? this.durationMinutes,
       status: status ?? this.status,
       coHostIds: coHostIds ?? this.coHostIds,
       allowWaitlist: allowWaitlist ?? this.allowWaitlist,
       isPrivate: isPrivate ?? this.isPrivate,
+      linkedBookingId: linkedBookingId ?? this.linkedBookingId,
     );
   }
 }
@@ -415,7 +529,7 @@ class ActivityModel {
 class PlayerModel {
   final String id;
   final String name;
-  final String role; // 'HOST' or 'MEMBER'
+  final String role; // 'HOST', 'CO_HOST', or 'MEMBER'
   final String skill; // 'Intermediate', 'Advanced', 'Beginner'
   final String? avatarAsset;
   final String? avatarUrl;
@@ -437,32 +551,35 @@ class PlayerModel {
     this.isInvited = false,
   });
 
-  factory PlayerModel.fromFirestore(
-    DocumentSnapshot<Map<String, dynamic>> doc,
-  ) {
-    final data = doc.data() ?? {};
+  factory PlayerModel.fromJson(Map<String, dynamic> data, [String? fallbackId]) {
+    final role = (data['role'] ?? 'MEMBER').toString();
+    final isHostFlag = data['isHost'] == true || data['is_host'] == 1 || role == 'HOST';
+    final username = data['username']?.toString();
     return PlayerModel(
-      id: doc.id,
-      name: data['name'] as String? ?? 'Player',
-      role: data['role'] as String? ?? 'MEMBER',
-      skill: data['skill'] as String? ?? 'Intermediate',
-      avatarUrl: data['avatarUrl'] as String?,
-      isHost: data['isHost'] as bool? ?? (data['role'] == 'HOST'),
-      subtitle: data['subtitle'] as String?,
+      id: (data['userId'] ?? data['user_id'] ?? data['id'] ?? fallbackId ?? '').toString(),
+      name: (data['name'] ?? 'Player').toString(),
+      role: role,
+      skill: (data['skillLabel'] ?? data['skill'] ?? 'Intermediate').toString(),
+      avatarUrl: (data['photoUrl'] ?? data['avatarUrl'])?.toString(),
+      isHost: isHostFlag,
+      subtitle: data['subtitle']?.toString() ??
+          (username != null && username.isNotEmpty ? '@$username' : null),
     );
   }
 
-  Map<String, dynamic> toFirestore() {
+  Map<String, dynamic> toJson() {
     return {
+      'userId': id,
       'name': name,
       'role': role,
-      'skill': skill,
-      'avatarUrl': avatarUrl,
+      'skillLabel': skill,
+      'photoUrl': avatarUrl,
       'isHost': isHost,
       'subtitle': subtitle,
-      'joinedAt': FieldValue.serverTimestamp(),
     };
   }
+
+  Map<String, dynamic> toFirestore() => toJson();
 
   PlayerModel copyWith({
     String? id,

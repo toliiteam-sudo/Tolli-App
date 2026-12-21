@@ -3,7 +3,8 @@ import 'package:flutter/services.dart';
 import '../constants/app_colors.dart';
 import '../constants/app_typography.dart';
 import '../models/booking_model.dart';
-import '../services/booking_backend_service.dart';
+import '../modules/bookings/controllers/bookings_controller.dart';
+import '../modules/bookings/services/bookings_api_service.dart';
 import '../utils/app_transitions.dart';
 import '../utils/booking_time_utils.dart';
 import 'create_activity_screen.dart';
@@ -25,6 +26,7 @@ class BookingStatusScreen extends StatefulWidget {
   final String? razorpayPaymentId;
   final String? razorpaySignature;
   final String? customMessage;
+  final BookingModel? preloadedBooking;
 
   const BookingStatusScreen({
     super.key,
@@ -34,6 +36,7 @@ class BookingStatusScreen extends StatefulWidget {
     this.razorpayPaymentId,
     this.razorpaySignature,
     this.customMessage,
+    this.preloadedBooking,
   });
 
   @override
@@ -49,15 +52,18 @@ class _BookingStatusScreenState extends State<BookingStatusScreen> {
   void initState() {
     super.initState();
     _currentStatus = widget.statusType;
+    _confirmedBooking = widget.preloadedBooking;
     _statusMessage = widget.customMessage;
 
     if (_currentStatus == BookingStatusDisplayType.processing) {
       _verifyPaymentWithBackend();
+    } else if (_currentStatus == BookingStatusDisplayType.success) {
+      BookingsController.instance.loadMyBookings();
     }
   }
 
   Future<void> _verifyPaymentWithBackend() async {
-    final res = await BookingBackendService().verifyPayment(
+    final res = await BookingsApiService().verifyPayment(
       bookingId: widget.bookingId,
       razorpayOrderId: widget.razorpayOrderId ?? '',
       razorpayPaymentId: widget.razorpayPaymentId ?? '',
@@ -67,9 +73,15 @@ class _BookingStatusScreenState extends State<BookingStatusScreen> {
     if (!mounted) return;
 
     if (res.success) {
+      BookingsController.instance.loadMyBookings();
       setState(() {
         _currentStatus = BookingStatusDisplayType.success;
         _confirmedBooking = res.booking;
+        _statusMessage = res.message;
+      });
+    } else if (res.isConflictRefundPending) {
+      setState(() {
+        _currentStatus = BookingStatusDisplayType.slotUnavailable;
         _statusMessage = res.message;
       });
     } else {

@@ -7,6 +7,8 @@ import '../constants/app_typography.dart';
 import '../controllers/activities_controller.dart';
 import '../controllers/auth_controller.dart';
 import '../models/activity_model.dart';
+import '../modules/catalog/controllers/catalog_controller.dart';
+import '../modules/catalog/models/catalog_models.dart';
 import '../services/deep_link_service.dart';
 import '../utils/app_transitions.dart';
 import '../widgets/custom_bottom_nav_bar.dart';
@@ -65,6 +67,7 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   void initState() {
     super.initState();
+    CatalogController.instance.loadCatalog();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted && DeepLinkService.instance.hasPendingActivity) {
         DeepLinkService.instance.consumeAndOpenPendingActivity(context, fromLogin: true);
@@ -74,7 +77,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Future<void> _handleRefresh() async {
     try {
-      await Future.delayed(const Duration(milliseconds: 1200));
+      await CatalogController.instance.loadCatalog(forceRefresh: true);
       if (mounted) {
         setState(() {});
       }
@@ -198,7 +201,9 @@ class _HomeScreenState extends State<HomeScreen> {
                       padding: const EdgeInsets.only(top: 14, bottom: 26),
                       child: RepaintBoundary(
                         child: MarketingBannerCarousel(
+                          onExploreTap: () => _onTabTapped(1),
                           onPopularNearYouTap: () => _onTabTapped(3),
+                          onHostTap: _openCreateActivity,
                         ),
                       ),
                     ),
@@ -352,105 +357,104 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Widget _buildExploreCategories() {
-    final categories = [
-      {
-        'title': 'Box Cricket',
-        'icon': AppAssets.cricketPng,
-        'bg': AppColors.categoryCricketBg,
-      },
-      {
-        'title': 'Pickleball',
-        'icon': AppAssets.pickelballPng,
-        'bg': AppColors.categoryPickleballBg,
-      },
-      {
-        'title': 'Café',
-        'icon': AppAssets.cafePng,
-        'bg': AppColors.categoryCafeBg,
-      },
-      {
-        'title': 'Badminton',
-        'icon': AppAssets.badmintonPng,
-        'bg': AppColors.categoryCricketBg,
-      },
-    ];
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          'Explore what you love',
-          style: AppTypography.headline.copyWith(
-            fontWeight: FontWeight.w700,
-            fontSize: 18,
-            color: AppColors.textDark,
-          ),
-        ),
-        const SizedBox(height: 14),
-        SizedBox(
-          height: 110,
-          child: ListView.separated(
-            scrollDirection: Axis.horizontal,
-            physics: const BouncingScrollPhysics(),
-            itemCount: categories.length,
-            separatorBuilder: (context, index) => const SizedBox(width: 14),
-            itemBuilder: (context, index) {
-              final item = categories[index];
-              return GestureDetector(
-                onTap: () {
-                  setState(() {
-                    _currentIndex = 1;
-                  });
-                },
-                child: Container(
-                  width: 100,
-                  height: 110,
-                  decoration: BoxDecoration(
-                    color: item['bg'] as Color,
-                    borderRadius: BorderRadius.circular(18),
-                  ),
-                  padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 6),
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Container(
-                        width: 44,
-                        height: 44,
-                        decoration: const BoxDecoration(
-                          color: Color(0x18000000),
-                          shape: BoxShape.circle,
-                        ),
-                        padding: const EdgeInsets.all(8),
-                        child: Image.asset(
-                          item['icon'] as String,
-                          fit: BoxFit.contain,
-                          errorBuilder: (ctx, err, stack) => const Icon(
-                            Icons.sports_rounded,
-                            size: 24,
-                            color: AppColors.textDark,
+    return ListenableBuilder(
+      listenable: CatalogController.instance,
+      builder: (context, _) {
+        final categories = CatalogController.instance.exploreCategories;
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'Explore what you love',
+              style: AppTypography.headline.copyWith(
+                fontWeight: FontWeight.w700,
+                fontSize: 18,
+                color: AppColors.textDark,
+              ),
+            ),
+            const SizedBox(height: 14),
+            SizedBox(
+              height: 110,
+              child: ListView.separated(
+                scrollDirection: Axis.horizontal,
+                physics: const BouncingScrollPhysics(),
+                itemCount: categories.length,
+                separatorBuilder: (context, index) => const SizedBox(width: 14),
+                itemBuilder: (context, index) {
+                  final item = categories[index];
+                  final hasRemoteIcon =
+                      item.iconUrl != null && item.iconUrl!.startsWith('http');
+                  return GestureDetector(
+                    onTap: () {
+                      setState(() {
+                        _currentIndex = 1;
+                      });
+                    },
+                    child: Container(
+                      width: 100,
+                      height: 110,
+                      decoration: BoxDecoration(
+                        color: item.bgColor,
+                        borderRadius: BorderRadius.circular(18),
+                      ),
+                      padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 6),
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Container(
+                            width: 44,
+                            height: 44,
+                            decoration: const BoxDecoration(
+                              color: Color(0x18000000),
+                              shape: BoxShape.circle,
+                            ),
+                            padding: const EdgeInsets.all(8),
+                            child: hasRemoteIcon
+                                ? Image.network(
+                                    item.iconUrl!,
+                                    fit: BoxFit.contain,
+                                    errorBuilder: (ctx, err, stack) => Image.asset(
+                                      item.localIconAsset,
+                                      fit: BoxFit.contain,
+                                      errorBuilder: (_, _, _) => const Icon(
+                                        Icons.sports_rounded,
+                                        size: 24,
+                                        color: AppColors.textDark,
+                                      ),
+                                    ),
+                                  )
+                                : Image.asset(
+                                    item.localIconAsset,
+                                    fit: BoxFit.contain,
+                                    errorBuilder: (ctx, err, stack) => const Icon(
+                                      Icons.sports_rounded,
+                                      size: 24,
+                                      color: AppColors.textDark,
+                                    ),
+                                  ),
                           ),
-                        ),
+                          const SizedBox(height: 10),
+                          Text(
+                            item.name,
+                            textAlign: TextAlign.center,
+                            style: AppTypography.titleMedium.copyWith(
+                              fontWeight: FontWeight.w600,
+                              fontSize: 12.5,
+                              color: AppColors.textDark,
+                            ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ],
                       ),
-                      const SizedBox(height: 10),
-                      Text(
-                        item['title'] as String,
-                        textAlign: TextAlign.center,
-                        style: AppTypography.titleMedium.copyWith(
-                          fontWeight: FontWeight.w600,
-                          fontSize: 12.5,
-                          color: AppColors.textDark,
-                        ),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ],
-                  ),
-                ),
-              );
-            },
-          ),
-        ),
-      ],
+                    ),
+                  );
+                },
+              ),
+            ),
+          ],
+        );
+      },
     );
   }
 
@@ -1062,10 +1066,14 @@ class _UpcomingActivityCarouselState extends State<UpcomingActivityCarousel> {
 
 class MarketingBannerCarousel extends StatefulWidget {
   final VoidCallback? onPopularNearYouTap;
+  final VoidCallback? onExploreTap;
+  final VoidCallback? onHostTap;
 
   const MarketingBannerCarousel({
     super.key,
     this.onPopularNearYouTap,
+    this.onExploreTap,
+    this.onHostTap,
   });
 
   @override
@@ -1077,30 +1085,6 @@ class _MarketingBannerCarouselState extends State<MarketingBannerCarousel> {
   Timer? _timer;
   int _currentIndex = 300;
   bool _isUserDragging = false;
-
-  static const List<Map<String, dynamic>> _marketingBanners = [
-    {
-      'badge': 'TOLII EXCLUSIVE',
-      'title': 'Find Your Next Game',
-      'subtitle': 'Discover sports and activities happening near you.',
-      'gradient': [Color(0xFF063E9E), Color(0xFF0284C7)],
-      'asset': AppAssets.sportsPng,
-    },
-    {
-      'badge': 'POPULAR NEAR YOU',
-      'title': 'Meet. Play. Repeat.',
-      'subtitle': 'Connect with local players for matches today.',
-      'gradient': [Color(0xFF0F172A), Color(0xFF063E9E)],
-      'asset': AppAssets.playersPng,
-    },
-    {
-      'badge': 'COMMUNITY SPECIAL',
-      'title': 'Host Your Own Match',
-      'subtitle': 'Gather your squad and book local venues effortlessly.',
-      'gradient': [Color(0xFF1E1B4B), Color(0xFF4338CA)],
-      'asset': AppAssets.cricketPng,
-    },
-  ];
 
   @override
   void initState() {
@@ -1114,7 +1098,7 @@ class _MarketingBannerCarouselState extends State<MarketingBannerCarousel> {
 
   void _startAutoScroll() {
     _timer?.cancel();
-    if (_marketingBanners.length <= 1) return;
+    if (CatalogController.instance.banners.length <= 1) return;
     _timer = Timer.periodic(const Duration(seconds: 4), (timer) {
       if (!mounted || !_pageController.hasClients || _isUserDragging) return;
       final int currentPage = _pageController.page?.round() ?? _currentIndex;
@@ -1135,78 +1119,103 @@ class _MarketingBannerCarouselState extends State<MarketingBannerCarousel> {
     super.dispose();
   }
 
+  VoidCallback? _resolveTapCallback(BannerModel item) {
+    final route = (item.ctaRoute ?? '').trim().toLowerCase();
+    switch (route) {
+      case 'tab:explore':
+        return widget.onExploreTap;
+      case 'tab:venues':
+        return widget.onPopularNearYouTap;
+      case 'action:host':
+        return widget.onHostTap;
+      default:
+        if (item.badge.toUpperCase() == 'POPULAR NEAR YOU') {
+          return widget.onPopularNearYouTap;
+        }
+        return null;
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
-    if (_marketingBanners.isEmpty) return const SizedBox.shrink();
+    return ListenableBuilder(
+      listenable: CatalogController.instance,
+      builder: (context, _) {
+        final banners = CatalogController.instance.banners;
+        if (banners.isEmpty) return const SizedBox.shrink();
 
-    final int totalCount = _marketingBanners.length;
-    final int activeDotIndex = _currentIndex % totalCount;
+        final int totalCount = banners.length;
+        final int activeDotIndex = _currentIndex % totalCount;
 
-    return Column(
-      children: [
-        SizedBox(
-          height: 175,
-          child: NotificationListener<ScrollNotification>(
-            onNotification: (scrollNotification) {
-              if (scrollNotification is ScrollStartNotification && scrollNotification.dragDetails != null) {
-                _isUserDragging = true;
-              } else if (scrollNotification is ScrollEndNotification) {
-                if (_isUserDragging) {
-                  _isUserDragging = false;
-                  _startAutoScroll();
-                }
-              }
-              return false;
-            },
-            child: PageView.builder(
-              controller: _pageController,
-              padEnds: false,
-              physics: const BouncingScrollPhysics(),
-              itemCount: totalCount * 1000,
-              onPageChanged: (index) {
-                setState(() {
-                  _currentIndex = index;
-                });
-              },
-              itemBuilder: (context, index) {
-                final item = _marketingBanners[index % totalCount];
-                return Padding(
-                  padding: const EdgeInsets.only(left: 16, right: 0),
-                  child: _buildCreativeCard(item),
-                );
-              },
-            ),
-          ),
-        ),
-        const SizedBox(height: 8),
-
-        // Indicator Dots
-        Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: List.generate(totalCount, (index) {
-            final bool isSelected = activeDotIndex == index;
-            return AnimatedContainer(
-              duration: const Duration(milliseconds: 300),
-              margin: const EdgeInsets.symmetric(horizontal: 3),
-              width: isSelected ? 16 : 6,
-              height: 6,
-              decoration: BoxDecoration(
-                color: isSelected ? AppColors.primary : const Color(0xFFCBD5E1),
-                borderRadius: BorderRadius.circular(3),
+        return Column(
+          children: [
+            SizedBox(
+              height: 175,
+              child: NotificationListener<ScrollNotification>(
+                onNotification: (scrollNotification) {
+                  if (scrollNotification is ScrollStartNotification &&
+                      scrollNotification.dragDetails != null) {
+                    _isUserDragging = true;
+                  } else if (scrollNotification is ScrollEndNotification) {
+                    if (_isUserDragging) {
+                      _isUserDragging = false;
+                      _startAutoScroll();
+                    }
+                  }
+                  return false;
+                },
+                child: PageView.builder(
+                  controller: _pageController,
+                  padEnds: false,
+                  physics: const BouncingScrollPhysics(),
+                  itemCount: totalCount * 1000,
+                  onPageChanged: (index) {
+                    setState(() {
+                      _currentIndex = index;
+                    });
+                  },
+                  itemBuilder: (context, index) {
+                    final item = banners[index % totalCount];
+                    return Padding(
+                      padding: const EdgeInsets.only(left: 16, right: 0),
+                      child: _buildCreativeCard(item),
+                    );
+                  },
+                ),
               ),
-            );
-          }),
-        ),
-      ],
+            ),
+            const SizedBox(height: 8),
+
+            // Indicator Dots
+            Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: List.generate(totalCount, (index) {
+                final bool isSelected = activeDotIndex == index;
+                return AnimatedContainer(
+                  duration: const Duration(milliseconds: 300),
+                  margin: const EdgeInsets.symmetric(horizontal: 3),
+                  width: isSelected ? 16 : 6,
+                  height: 6,
+                  decoration: BoxDecoration(
+                    color: isSelected ? AppColors.primary : const Color(0xFFCBD5E1),
+                    borderRadius: BorderRadius.circular(3),
+                  ),
+                );
+              }),
+            ),
+          ],
+        );
+      },
     );
   }
 
-  Widget _buildCreativeCard(Map<String, dynamic> item) {
-    final List<Color> colors = item['gradient'] as List<Color>;
-    final String badge = item['badge'] as String;
-    final String title = item['title'] as String;
-    final String subtitle = item['subtitle'] as String;
-    final String asset = item['asset'] as String;
+  Widget _buildCreativeCard(BannerModel item) {
+    final List<Color> colors = item.gradientColors;
+    final String badge = item.badge;
+    final String title = item.title;
+    final String subtitle = item.subtitle;
+    final bool hasRemoteImage =
+        item.imageUrl != null && item.imageUrl!.startsWith('http');
 
     final card = Container(
       width: double.infinity,
@@ -1229,15 +1238,14 @@ class _MarketingBannerCarouselState extends State<MarketingBannerCarousel> {
       padding: const EdgeInsets.all(18),
       child: Row(
         children: [
-          // Left Content Block (Non-interactive display only)
+          // Left Content Block
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
                 Container(
-                  padding: const EdgeInsets.symmetric(
-                      horizontal: 8, vertical: 3),
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                   decoration: BoxDecoration(
                     color: const Color(0x33FFFFFF),
                     borderRadius: BorderRadius.circular(6),
@@ -1291,26 +1299,43 @@ class _MarketingBannerCarouselState extends State<MarketingBannerCarousel> {
               shape: BoxShape.circle,
             ),
             padding: const EdgeInsets.all(14),
-            child: Image.asset(
-              asset,
-              cacheWidth: 240,
-              fit: BoxFit.contain,
-              errorBuilder: (ctx, err, stack) => const Icon(
-                Icons.sports_rounded,
-                color: Colors.white,
-                size: 40,
-              ),
-            ),
+            child: hasRemoteImage
+                ? Image.network(
+                    item.imageUrl!,
+                    cacheWidth: 240,
+                    fit: BoxFit.contain,
+                    errorBuilder: (ctx, err, stack) => Image.asset(
+                      item.localAsset,
+                      cacheWidth: 240,
+                      fit: BoxFit.contain,
+                      errorBuilder: (_, _, _) => const Icon(
+                        Icons.sports_rounded,
+                        color: Colors.white,
+                        size: 40,
+                      ),
+                    ),
+                  )
+                : Image.asset(
+                    item.localAsset,
+                    cacheWidth: 240,
+                    fit: BoxFit.contain,
+                    errorBuilder: (ctx, err, stack) => const Icon(
+                      Icons.sports_rounded,
+                      color: Colors.white,
+                      size: 40,
+                    ),
+                  ),
           ),
         ],
       ),
     );
 
-    if (badge == 'POPULAR NEAR YOU' && widget.onPopularNearYouTap != null) {
+    final tapCallback = _resolveTapCallback(item);
+    if (tapCallback != null) {
       return GestureDetector(
         onTap: () {
           HapticFeedback.lightImpact();
-          widget.onPopularNearYouTap!();
+          tapCallback();
         },
         child: card,
       );

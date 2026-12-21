@@ -7,6 +7,10 @@ import '../../../core/network/api_client.dart';
 import '../../../core/network/api_exception.dart';
 import '../../../core/storage/secure_token_storage.dart';
 import '../../../utils/username_validator.dart';
+import '../../bookings/controllers/bookings_controller.dart';
+import '../../catalog/controllers/catalog_controller.dart';
+import '../../communities/controllers/communities_controller.dart';
+import '../../profile/controllers/profile_controller.dart';
 import '../models/auth_model.dart';
 import '../models/auth_session_models.dart';
 import '../services/auth_api_service.dart';
@@ -42,9 +46,13 @@ class AuthController extends ChangeNotifier {
   void configureDependencies({
     AuthApiService? apiService,
     TokenStorage? tokenStorage,
+    bool? hasActiveJwtSession,
+    String? userId,
   }) {
     if (apiService != null) _apiService = apiService;
     if (tokenStorage != null) _tokenStorage = tokenStorage;
+    if (hasActiveJwtSession != null) _hasActiveJwtSession = hasActiveJwtSession;
+    if (userId != null) _state.userId = userId;
   }
 
   AuthModel get state => _state;
@@ -463,10 +471,11 @@ class AuthController extends ChangeNotifier {
     _state.gender = user.gender;
     if (user.photoUrl != null && user.photoUrl!.isNotEmpty) {
       _state.avatarUrl = user.photoUrl;
+      _state.profileImagePath = null;
     } else if (_state.googlePhotoUrl != null && _state.googlePhotoUrl!.isNotEmpty) {
       _state.avatarUrl = _state.googlePhotoUrl;
     }
-    _state.selectedInterests = List<String>.from(user.interests);
+    _state.selectedInterests = CatalogController.instance.resolveInterestLabels(user.interests);
     _state.authProvider = user.authProvider;
     _state.profileCreatedAt = user.createdAt;
     _state.isProfileComplete = user.isProfileComplete;
@@ -774,11 +783,22 @@ class AuthController extends ChangeNotifier {
       if (_state.profileImagePath != null && _state.profileImagePath!.isNotEmpty) {
         try {
           final uploadedUrl = await _apiService.uploadProfilePhoto(_state.profileImagePath!);
-          if (uploadedUrl != null && uploadedUrl.isNotEmpty) {
-            _state.avatarUrl = uploadedUrl;
+          if (uploadedUrl == null || uploadedUrl.isEmpty) {
+            _state.authError = 'Failed to upload profile photo. Please try again.';
+            notifyListeners();
+            return false;
           }
+          _state.avatarUrl = uploadedUrl;
+          _state.profileImagePath = null;
+        } on ApiException catch (e) {
+          _state.authError = e.message;
+          notifyListeners();
+          return false;
         } catch (uploadErr) {
-          debugPrint('[AuthController] Profile photo upload skipped: $uploadErr');
+          debugPrint('[AuthController] Profile photo upload error: $uploadErr');
+          _state.authError = 'Failed to upload profile photo. Please try again.';
+          notifyListeners();
+          return false;
         }
       }
 
@@ -806,7 +826,7 @@ class AuthController extends ChangeNotifier {
         if (_state.latitude != null) 'latitude': _state.latitude,
         if (_state.longitude != null) 'longitude': _state.longitude,
         if (_state.gender != null) 'gender': _state.gender,
-        'interests': _state.selectedInterests,
+        'interests': CatalogController.instance.resolveInterestSlugs(_state.selectedInterests),
         'isProfileComplete': true,
       };
 
@@ -842,6 +862,17 @@ class AuthController extends ChangeNotifier {
       _state.authError = 'Failed to save profile to server. Please check your connection.';
       notifyListeners();
       return false;
+    }
+  }
+
+  Future<void> refreshProfile() async {
+    if (!isAuthenticated) return;
+    try {
+      final user = await _apiService.getMe();
+      await _applyRemoteUser(user);
+      notifyListeners();
+    } catch (e) {
+      debugPrint('[AuthController] refreshProfile warning: $e');
     }
   }
 
@@ -917,6 +948,9 @@ class AuthController extends ChangeNotifier {
     _state.otpError = null;
     _state.otp = '';
     _resetProfileFieldsForNewSession();
+    ProfileController.instance.clear();
+    BookingsController.instance.clear();
+    CommunitiesController.instance.clear();
     _state.currentStep = 1;
     notifyListeners();
   }

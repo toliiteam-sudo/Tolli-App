@@ -1,13 +1,12 @@
 import 'dart:async';
-import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../constants/app_colors.dart';
 import '../controllers/auth_controller.dart';
 import '../models/activity_model.dart';
+import '../modules/activities/services/activities_api_service.dart';
 import '../repositories/activity_repository.dart';
 import '../views/activity_detail_screen.dart';
-import 'activity_backend_service.dart';
 
 class DeepLinkService {
   static final DeepLinkService _instance = DeepLinkService._internal();
@@ -15,8 +14,10 @@ class DeepLinkService {
   static DeepLinkService get instance => _instance;
   DeepLinkService._internal();
 
-  static const String renderHost = 'tolli-app.onrender.com';
-  static const String renderBaseUrl = 'https://$renderHost';
+  static const String canonicalHost = 'api.tolii.in';
+  static const String canonicalBaseUrl = 'https://$canonicalHost';
+  static const String renderBaseUrl = canonicalBaseUrl;
+  static const String legacyRenderHost = 'tolli-app.onrender.com';
 
   static const MethodChannel _methodChannel = MethodChannel('com.tolli.app/deep_links');
   static const EventChannel _eventChannel = EventChannel('com.tolli.app/deep_links/events');
@@ -29,15 +30,16 @@ class DeepLinkService {
   StreamSubscription<dynamic>? _linkSub;
 
   String? get pendingActivityId => _pendingActivityId;
-  bool get hasPendingActivity => _pendingActivityId != null && _pendingActivityId!.isNotEmpty;
+  bool get hasPendingActivity =>
+      _pendingActivityId != null && _pendingActivityId!.isNotEmpty;
 
   /// Canonical share URL for every TOLII activity
   static String buildActivityShareUrl(String activityId) {
     final cleanId = activityId.trim();
-    return '$renderBaseUrl/activity/${Uri.encodeComponent(cleanId)}';
+    return '$canonicalBaseUrl/activity/${Uri.encodeComponent(cleanId)}';
   }
 
-  /// Extracts an Activity document ID from supported App Links, Universal Links, or custom schemes
+  /// Extracts an Activity ID from supported App Links, Universal Links, or custom schemes.
   static String? extractActivityId(String? rawUrl) {
     if (rawUrl == null || rawUrl.trim().isEmpty) return null;
     final uri = Uri.tryParse(rawUrl.trim());
@@ -45,16 +47,22 @@ class DeepLinkService {
 
     // 1. Custom scheme: tolii://activity/<id> or tolli://activity/<id>
     final scheme = uri.scheme.toLowerCase();
-    if ((scheme == 'tolii' || scheme == 'tolli') && uri.host.toLowerCase() == 'activity') {
+    if ((scheme == 'tolii' || scheme == 'tolli') &&
+        uri.host.toLowerCase() == 'activity') {
       final segs = uri.pathSegments.where((s) => s.trim().isNotEmpty).toList();
       if (segs.isEmpty) return null;
       return Uri.decodeComponent(segs.first).trim();
     }
 
-    // 2. HTTPS Render App Link / Universal Link (or legacy domain)
+    // 2. HTTPS App Link / Universal Link (canonical api.tolii.in + legacy hosts)
     if (scheme == 'https' || scheme == 'http') {
       final host = uri.host.toLowerCase();
-      if (host == renderHost || host == 'tolii.app' || host == 'www.tolii.app') {
+      if (host == canonicalHost ||
+          host == 'tolii.in' ||
+          host == 'www.tolii.in' ||
+          host == 'tolii.app' ||
+          host == 'www.tolii.app' ||
+          host == legacyRenderHost) {
         final segs = uri.pathSegments.where((s) => s.trim().isNotEmpty).toList();
         if (segs.length >= 2 && segs.first.toLowerCase() == 'activity') {
           final candidate = Uri.decodeComponent(segs[1]).trim();
@@ -69,7 +77,8 @@ class DeepLinkService {
   void setPendingActivityId(String? activityId, {bool fromAuthRedirect = false}) {
     final clean = activityId?.trim();
     _pendingActivityId = (clean != null && clean.isNotEmpty) ? clean : null;
-    _pendingOpenedFromAuthRedirect = fromAuthRedirect && _pendingActivityId != null;
+    _pendingOpenedFromAuthRedirect =
+        fromAuthRedirect && _pendingActivityId != null;
   }
 
   void clearPendingActivity() {
@@ -110,7 +119,7 @@ class DeepLinkService {
     if (activityId == null || activityId.isEmpty) return;
 
     _pendingActivityId = activityId;
-    unawaited(ActivityBackendService().trackShareEvent(
+    unawaited(ActivitiesApiService().trackShareEvent(
       activityId: activityId,
       eventType: 'link_opened',
     ));
@@ -118,7 +127,7 @@ class DeepLinkService {
     if (!openImmediatelyIfReady) return;
 
     final auth = AuthController.instance;
-    if (auth.isFirebaseAuthenticated && auth.state.isProfileComplete) {
+    if (auth.isAuthenticated && auth.state.isProfileComplete) {
       final ctx = navigatorKey.currentContext;
       if (ctx != null) {
         unawaited(consumeAndOpenPendingActivity(ctx));
@@ -126,8 +135,11 @@ class DeepLinkService {
     }
   }
 
-  /// Opens any pending shared activity once authenticated; clears pending ID cleanly
-  Future<void> consumeAndOpenPendingActivity(BuildContext context, {bool fromLogin = false}) async {
+  /// Opens any pending shared activity once authenticated; clears pending ID cleanly.
+  Future<void> consumeAndOpenPendingActivity(
+    BuildContext context, {
+    bool fromLogin = false,
+  }) async {
     final activityId = _pendingActivityId;
     if (activityId == null || activityId.isEmpty) return;
 
@@ -135,7 +147,7 @@ class DeepLinkService {
     clearPendingActivity();
 
     if (wasFromRedirect) {
-      unawaited(ActivityBackendService().trackShareEvent(
+      unawaited(ActivitiesApiService().trackShareEvent(
         activityId: activityId,
         eventType: 'login_completed',
       ));
@@ -149,26 +161,27 @@ class DeepLinkService {
     String activityId, {
     bool openedFromShareLink = true,
   }) async {
-    String currentUid = '';
-    try {
-      currentUid = FirebaseAuth.instance.currentUser?.uid ?? '';
-    } catch (_) {}
+    final currentUid = AuthController.instance.currentUserId ?? '';
 
-    // 1. Try live Firestore document first when authenticated
     ActivityModel? activity;
     if (currentUid.isNotEmpty) {
-      activity = await ActivityRepository().getActivityById(activityId, currentUid: currentUid);
+      activity = await ActivityRepository().getActivityById(
+        activityId,
+        currentUid: currentUid,
+      );
     }
 
-    // 2. Fallback / supplement with public server endpoint for accurate invalid/deleted/private/cancelled checks
     if (activity == null) {
-      final publicResult = await ActivityBackendService().fetchPublicActivity(activityId);
+      final publicResult = await ActivitiesApiService().fetchPublicActivity(activityId);
       if (!context.mounted) return;
 
-      if (!publicResult.found || publicResult.restricted || publicResult.activity == null) {
+      if (!publicResult.found ||
+          publicResult.restricted ||
+          publicResult.activity == null) {
         _showUnavailableNotice(
           context,
-          publicResult.message ?? 'This shared activity is unavailable or may have been deleted.',
+          publicResult.message ??
+              'This shared activity is unavailable or may have been deleted.',
         );
         return;
       }
@@ -178,7 +191,6 @@ class DeepLinkService {
 
     if (activity == null || !context.mounted) return;
 
-    // Warn on terminal states before/inside detail screen while letting user view status cleanly
     final nav = navigatorKey.currentState ?? Navigator.of(context);
     await nav.push(
       MaterialPageRoute(
@@ -203,17 +215,18 @@ class DeepLinkService {
     );
   }
 
-  /// Launches WhatsApp directly on Android if installed; returns false so callers can fall back to share_plus
+  /// Launches WhatsApp directly on Android if installed; returns false so callers can fall back to share_plus.
   static Future<bool> tryShareViaWhatsApp(String text) async {
     try {
-      final result = await _methodChannel.invokeMethod<bool>('shareToWhatsApp', {'text': text});
+      final result =
+          await _methodChannel.invokeMethod<bool>('shareToWhatsApp', {'text': text});
       return result == true;
     } catch (_) {
       return false;
     }
   }
 
-  /// Opens coordinates in Google Maps app (or browser Maps fallback) on Android/iOS
+  /// Opens coordinates in Google Maps app (or browser Maps fallback) on Android/iOS.
   static Future<bool> openInGoogleMaps({
     required double latitude,
     required double longitude,

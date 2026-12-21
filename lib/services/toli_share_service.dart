@@ -115,7 +115,7 @@ $url''';
 $userLoc
 
 Connect on TOLII:
-${DeepLinkService.renderBaseUrl}/user/$username''';
+${DeepLinkService.canonicalBaseUrl}/user/$username''';
 
     await shareTextRaw(
       context,
@@ -139,7 +139,7 @@ ${DeepLinkService.renderBaseUrl}/user/$username''';
 $description
 
 Join the squad:
-${DeepLinkService.renderBaseUrl}/community/$communityHandle''';
+${DeepLinkService.canonicalBaseUrl}/community/$communityHandle''';
 
     await shareTextRaw(
       context,
@@ -165,7 +165,7 @@ ${DeepLinkService.renderBaseUrl}/community/$communityHandle''';
 Location: $address
 $ratingStr
 View venue on TOLII:
-${DeepLinkService.renderBaseUrl}/venue/$id''';
+${DeepLinkService.canonicalBaseUrl}/venue/$id''';
 
     await shareTextRaw(
       context,

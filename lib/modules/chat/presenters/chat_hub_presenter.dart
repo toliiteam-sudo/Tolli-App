@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:math' as math;
-import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import '../../../constants/app_colors.dart';
 import '../../../controllers/activities_controller.dart';
@@ -9,12 +8,14 @@ import '../../../controllers/notification_controller.dart';
 import '../../../models/activity_model.dart';
 import '../../../repositories/community_repository.dart';
 import '../../../utils/activity_schedule_validator.dart';
+import '../../communities/controllers/communities_controller.dart';
 import '../models/chat_module_models.dart';
 
 /// Presenter for the Chat hub screen, separating active activity groups and public communities.
 class ChatHubPresenter extends ChangeNotifier {
   final CommunityRepository _communityRepo;
   final ActivitiesController _activitiesController;
+  final CommunitiesController _communitiesController = CommunitiesController.instance;
 
   ChatFilterTab _selectedTab = ChatFilterTab.activities;
   String _searchQuery = '';
@@ -24,91 +25,16 @@ class ChatHubPresenter extends ChangeNotifier {
   final Map<String, String> _latestPreviewByRoom = {};
   final Map<String, String> _latestTimeByRoom = {};
   final Map<String, StreamSubscription<List<ChatMessageModel>>> _roomMsgSubs = {};
-  StreamSubscription<List<String>>? _joinedSubscription;
   StreamSubscription<List<ActivityConversationSummary>>? _conversationsSubscription;
 
-  static final Map<String, ChatGroupItem> discoverAndLocalCatalog = {
-    'comm_1': const ChatGroupItem(
-      id: 'comm_1',
-      title: 'Box Cricket Bhavnagar',
-      lastMessage: 'Tap to view live chat',
-      time: '',
-      icon: Icons.sports_cricket_rounded,
-      iconColor: Color(0xFF0284C7),
-      iconBgColor: Color(0xFFE0F2FE),
-      avatarInitials: 'BC',
-      membersCount: 'Local Group',
-    ),
-    'comm_2': const ChatGroupItem(
-      id: 'comm_2',
-      title: 'Weekend Cyclists 🚴',
-      lastMessage: 'Tap to view live chat',
-      time: '',
-      icon: Icons.directions_bike_rounded,
-      iconColor: Color(0xFF16A34A),
-      iconBgColor: Color(0xFFDCFCE7),
-      avatarInitials: 'WC',
-      membersCount: 'Local Group',
-    ),
-    'comm_3': const ChatGroupItem(
-      id: 'comm_3',
-      title: 'Pickleball Players',
-      lastMessage: 'Tap to view live chat',
-      time: '',
-      icon: Icons.sports_tennis_rounded,
-      iconColor: Color(0xFFD97706),
-      iconBgColor: Color(0xFFFEF3C7),
-      avatarInitials: 'PB',
-      membersCount: 'Local Group',
-    ),
-    'comm_4': const ChatGroupItem(
-      id: 'comm_4',
-      title: 'Bhavnagar Football',
-      lastMessage: 'Tap to view live chat',
-      time: '',
-      icon: Icons.sports_soccer_rounded,
-      iconColor: Color(0xFF7C3AED),
-      iconBgColor: Color(0xFFF3E8FF),
-      avatarInitials: 'BF',
-      membersCount: 'Local Group',
-    ),
-    'disc_1': const ChatGroupItem(
-      id: 'disc_1',
-      title: 'Sports & Games',
-      lastMessage: 'Tap to join group chat',
-      time: '',
-      icon: Icons.sports_cricket_rounded,
-      iconColor: Color(0xFF0284C7),
-      iconBgColor: Color(0xFFE8F0FE),
-      avatarInitials: 'SG',
-      membersCount: 'Open Community',
-      description: 'Connect with local sports players in your city. Find players for cricket, football, badminton, and more.',
-    ),
-    'disc_2': const ChatGroupItem(
-      id: 'disc_2',
-      title: 'Cycling Crew',
-      lastMessage: 'Morning rides planned!',
-      time: 'Just now',
-      icon: Icons.directions_bike_rounded,
-      iconColor: Color(0xFF16A34A),
-      iconBgColor: Color(0xFFE6F7ED),
-      avatarInitials: 'CC',
-      membersCount: '95+ members',
-      description: 'Explore scenic routes around Bhavnagar with fellow cycling enthusiasts every weekend!',
-    ),
-    'disc_3': const ChatGroupItem(
-      id: 'disc_3',
-      title: 'Weekend Out',
-      lastMessage: 'Takhteshwar hike coming up!',
-      time: 'Just now',
-      icon: Icons.hiking_rounded,
-      iconColor: Color(0xFFEA580C),
-      iconBgColor: Color(0xFFFFF1E8),
-      avatarInitials: 'WO',
-      membersCount: '110+ members',
-      description: 'Outdoor meetups, nature walks, hikes, and weekend getaways with fun active groups!',
-    ),
-  };
+  /// Dynamic catalog map backed by `GET /api/communities` (replacing hardcoded mocks).
+  static Map<String, ChatGroupItem> get discoverAndLocalCatalog {
+    final ctrl = CommunitiesController.instance;
+    return {
+      for (final c in [...ctrl.joinedCommunities, ...ctrl.discoverCommunities])
+        c.id: c.toChatGroupItem(),
+    };
+  }
 
   ChatHubPresenter({
     CommunityRepository? communityRepo,
@@ -123,6 +49,7 @@ class ChatHubPresenter extends ChangeNotifier {
   void init() {
     AuthController.instance.addListener(_onAuthChanged);
     _activitiesController.addListener(_onActivitiesChanged);
+    _communitiesController.addListener(_onCommunitiesChanged);
     NotificationController.instance.addListener(_onNotificationsChanged);
     _bindStreams();
   }
@@ -131,8 +58,8 @@ class ChatHubPresenter extends ChangeNotifier {
   void dispose() {
     AuthController.instance.removeListener(_onAuthChanged);
     _activitiesController.removeListener(_onActivitiesChanged);
+    _communitiesController.removeListener(_onCommunitiesChanged);
     NotificationController.instance.removeListener(_onNotificationsChanged);
-    _joinedSubscription?.cancel();
     _conversationsSubscription?.cancel();
     _clearRoomMessageSubs();
     super.dispose();
@@ -159,6 +86,8 @@ class ChatHubPresenter extends ChangeNotifier {
   }
 
   void refresh() {
+    _communitiesController.loadCommunities();
+    _activitiesController.refresh();
     _bindStreams();
     notifyListeners();
   }
@@ -168,22 +97,22 @@ class ChatHubPresenter extends ChangeNotifier {
     _syncRoomUnreadWatchers();
     notifyListeners();
   }
+  void _onCommunitiesChanged() {
+    _joinedCommunityIds = _communitiesController.joinedCommunities.map((c) => c.id).toSet();
+    _syncRoomUnreadWatchers();
+    notifyListeners();
+  }
   void _onNotificationsChanged() => notifyListeners();
 
-  String _currentUid() {
-    try {
-      return FirebaseAuth.instance.currentUser?.uid ?? '';
-    } catch (_) {
-      return '';
-    }
-  }
+  String _currentUid() => AuthController.instance.currentUserId ?? '';
 
   void _bindStreams() {
-    _joinedSubscription?.cancel();
     _conversationsSubscription?.cancel();
     _clearRoomMessageSubs();
     _messageUnreadByRoom.clear();
     final uid = _currentUid();
+
+    _communitiesController.loadCommunities();
 
     if (uid.isEmpty) {
       _joinedCommunityIds = <String>{};
@@ -191,12 +120,6 @@ class ChatHubPresenter extends ChangeNotifier {
       notifyListeners();
       return;
     }
-
-    _joinedSubscription = _communityRepo.watchJoinedCommunityIds(uid).listen((ids) {
-      _joinedCommunityIds = ids.toSet();
-      _syncRoomUnreadWatchers();
-      notifyListeners();
-    });
 
     _conversationsSubscription = _communityRepo.watchUserActivityConversations(uid).listen((convs) {
       _activityConversations = convs;
@@ -385,20 +308,10 @@ class ChatHubPresenter extends ChangeNotifier {
 
   List<ChatGroupItem> get allJoinedCommunities {
     final unreadMap = _mergedUnreadByRoom;
-    return _joinedCommunityIds.map((id) {
-      final key = 'comm:$id';
-      final unread = unreadMap[key] ?? 0;
-      final base = discoverAndLocalCatalog[id] ??
-          ChatGroupItem(
-            id: id,
-            title: id,
-            lastMessage: 'Tap to view live chat',
-            time: '',
-            icon: Icons.groups_rounded,
-            iconColor: AppColors.primary,
-            iconBgColor: const Color(0xFFE0F2FE),
-            avatarInitials: id.length >= 2 ? id.substring(0, 2).toUpperCase() : 'CM',
-          );
+    return _communitiesController.joinedCommunities.map((dto) {
+      final base = dto.toChatGroupItem();
+      final key = 'comm:${dto.id}';
+      final unread = math.max(base.unreadCount, unreadMap[key] ?? 0);
       return base.copyWith(
         unreadCount: unread,
         lastMessage: _latestPreviewByRoom[key] ?? base.lastMessage,
@@ -417,12 +330,8 @@ class ChatHubPresenter extends ChangeNotifier {
       allJoinedCommunities.where(_matchesQuery).toList();
 
   List<ChatGroupItem> get filteredDiscoverCommunities {
-    final discover = [
-      discoverAndLocalCatalog['disc_1']!,
-      discoverAndLocalCatalog['disc_2']!,
-      discoverAndLocalCatalog['disc_3']!,
-    ];
-    return discover
+    return _communitiesController.discoverCommunities
+        .map((dto) => dto.toChatGroupItem())
         .where((item) => !_joinedCommunityIds.contains(item.id) && _matchesQuery(item))
         .toList();
   }

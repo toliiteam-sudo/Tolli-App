@@ -3,7 +3,7 @@ import 'package:flutter/services.dart';
 import '../constants/app_colors.dart';
 import '../constants/app_typography.dart';
 import '../models/booking_model.dart';
-import '../services/booking_backend_service.dart';
+import '../modules/bookings/controllers/bookings_controller.dart';
 import '../utils/app_transitions.dart';
 import '../utils/booking_time_utils.dart';
 import '../widgets/toli_confirmation_dialog.dart';
@@ -30,6 +30,17 @@ class _BookingDetailScreenState extends State<BookingDetailScreen> {
   void initState() {
     super.initState();
     _currentBooking = widget.booking;
+    _refreshFromServer();
+  }
+
+  Future<void> _refreshFromServer() async {
+    final fresh =
+        await BookingsController.instance.refreshBooking(widget.booking.bookingId);
+    if (fresh != null && mounted) {
+      setState(() {
+        _currentBooking = fresh;
+      });
+    }
   }
 
   void _openDirections() {
@@ -85,15 +96,16 @@ class _BookingDetailScreenState extends State<BookingDetailScreen> {
       _isCancelling = true;
     });
 
-    final res = await BookingBackendService().cancelBooking(
-      bookingId: _currentBooking.bookingId,
-      userId: _currentBooking.userId,
-    );
+    final res = await BookingsController.instance
+        .cancelBooking(_currentBooking.bookingId);
 
     if (!mounted) return;
 
     setState(() {
       _isCancelling = false;
+      if (res.success && res.booking != null) {
+        _currentBooking = res.booking!;
+      }
     });
 
     if (res.success) {
@@ -401,8 +413,23 @@ class _BookingDetailScreenState extends State<BookingDetailScreen> {
                     ),
                     const SizedBox(height: 10),
                     _buildPriceRow('Amount Paid', '₹${booking.finalAmountRupees.toInt()}'),
+                    if (booking.discountPaise > 0) ...[
+                      const SizedBox(height: 6),
+                      _buildPriceRow(
+                        'Coupon Discount',
+                        '- ₹${booking.discountRupees.toInt()}',
+                        isSubdued: true,
+                      ),
+                    ],
                     const SizedBox(height: 6),
                     _buildPriceRow('Payment Status', booking.paymentStatus, isSubdued: true),
+                    if (booking.refundAmountPaise != null && booking.refundAmountPaise! > 0) ...[
+                      const SizedBox(height: 6),
+                      _buildPriceRow(
+                        'Refund (${booking.refundStatus ?? 'PENDING'})',
+                        '₹${(booking.refundAmountPaise! / 100).round()}',
+                      ),
+                    ],
                     if (booking.razorpayPaymentId != null) ...[
                       const SizedBox(height: 6),
                       _buildPriceRow('Razorpay Txn ID', booking.razorpayPaymentId!, isSubdued: true),

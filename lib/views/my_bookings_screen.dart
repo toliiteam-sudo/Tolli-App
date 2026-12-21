@@ -1,10 +1,9 @@
-    import 'package:flutter/material.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../constants/app_colors.dart';
 import '../constants/app_typography.dart';
-import '../controllers/auth_controller.dart';
 import '../models/booking_model.dart';
-import '../repositories/booking_repository.dart';
+import '../modules/bookings/controllers/bookings_controller.dart';
 import '../utils/app_transitions.dart';
 import '../utils/booking_time_utils.dart';
 import '../widgets/toli_empty_state.dart';
@@ -22,12 +21,15 @@ class MyBookingsScreen extends StatefulWidget {
 class _MyBookingsScreenState extends State<MyBookingsScreen>
     with SingleTickerProviderStateMixin {
   late TabController _tabController;
-  final BookingRepository _bookingRepo = BookingRepository();
+  final BookingsController _bookingsController = BookingsController.instance;
 
   @override
   void initState() {
     super.initState();
     _tabController = TabController(length: 3, vsync: this);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _bookingsController.loadMyBookings();
+    });
   }
 
   @override
@@ -56,8 +58,6 @@ class _MyBookingsScreenState extends State<MyBookingsScreen>
 
   @override
   Widget build(BuildContext context) {
-    final userId = AuthController.instance.state.uid;
-
     return Scaffold(
       backgroundColor: const Color(0xFFF8FAFC),
       appBar: AppBar(
@@ -115,17 +115,26 @@ class _MyBookingsScreenState extends State<MyBookingsScreen>
         ),
       ),
       body: SafeArea(
-        child: StreamBuilder<List<BookingModel>>(
-          stream: _bookingRepo.streamUserBookings(userId),
-          builder: (context, snapshot) {
-            if (snapshot.connectionState == ConnectionState.waiting &&
-                !snapshot.hasData) {
+        child: ListenableBuilder(
+          listenable: _bookingsController,
+          builder: (context, _) {
+            final allBookings = _bookingsController.bookings;
+            if (_bookingsController.isLoading && allBookings.isEmpty) {
               return const Center(
                 child: CircularProgressIndicator(color: AppColors.primary),
               );
             }
 
-            final allBookings = snapshot.data ?? [];
+            if (_bookingsController.errorMessage != null && allBookings.isEmpty) {
+              return ToliEmptyState(
+                title: 'Unable to Load Bookings',
+                subtitle: _bookingsController.errorMessage!,
+                mainIcon: Icons.wifi_off_rounded,
+                primaryCtaText: 'Retry',
+                onPrimaryCtaPressed: () => _bookingsController.loadMyBookings(),
+              );
+            }
+
             final nowMs = DateTime.now().millisecondsSinceEpoch;
 
             final upcomingBookings = allBookings.where((b) {
@@ -143,7 +152,9 @@ class _MyBookingsScreenState extends State<MyBookingsScreen>
             final cancelledBookings = allBookings.where((b) {
               return b.bookingStatus == BookingStatus.cancelled ||
                   b.bookingStatus == BookingStatus.refundPending ||
-                  b.bookingStatus == BookingStatus.refunded;
+                  b.bookingStatus == BookingStatus.conflictRefundPending ||
+                  b.bookingStatus == BookingStatus.refunded ||
+                  b.bookingStatus == BookingStatus.paymentFailed;
             }).toList();
 
             return TabBarView(
@@ -174,10 +185,7 @@ class _MyBookingsScreenState extends State<MyBookingsScreen>
     }
 
     return ToliRefreshIndicator(
-      onRefresh: () async {
-        await Future.delayed(const Duration(milliseconds: 800));
-        if (mounted) setState(() {});
-      },
+      onRefresh: () => _bookingsController.loadMyBookings(),
       child: ListView.builder(
         physics: const AlwaysScrollableScrollPhysics(
           parent: BouncingScrollPhysics(),

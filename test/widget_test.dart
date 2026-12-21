@@ -1,12 +1,19 @@
+import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:tolii/core/network/api_client.dart';
+import 'package:tolii/core/storage/secure_token_storage.dart';
 import 'package:tolii/main.dart';
 import 'package:tolii/constants/app_assets.dart';
 import 'package:tolii/controllers/activities_controller.dart';
 import 'package:tolii/controllers/notification_controller.dart';
 import 'package:tolii/models/activity_model.dart';
 import 'package:tolii/models/notification_model.dart';
+import 'package:tolii/modules/communities/controllers/communities_controller.dart';
+import 'package:tolii/modules/communities/services/communities_api_service.dart';
 import 'package:tolii/views/community_screen.dart';
 import 'package:tolii/views/home_screen.dart';
 import 'package:tolii/views/nearby_activities_screen.dart';
@@ -357,6 +364,57 @@ void main() {
 
   testWidgets('CommunityScreen filters search results and shows created activity groups',
       (WidgetTester tester) async {
+    final apiClient = ApiClient(
+      tokenStorage: MemoryTokenStorage(),
+      httpClient: MockClient((request) async {
+        if (request.url.path == '/api/communities') {
+          return http.Response(
+            jsonEncode({
+              'success': true,
+              'joinedCommunities': [
+                {
+                  'id': 'sports_games',
+                  'title': 'Sports & Games',
+                  'description': 'Local turf & court players',
+                  'avatarInitials': 'SG',
+                  'memberCount': 120,
+                  'isJoined': true,
+                },
+              ],
+              'discoverCommunities': [
+                {
+                  'id': 'cycling_crew',
+                  'title': 'Cycling Crew',
+                  'description': 'Morning coastal rides',
+                  'avatarInitials': 'CC',
+                  'memberCount': 85,
+                  'isJoined': false,
+                },
+                {
+                  'id': 'weekend_out',
+                  'title': 'Weekend Out',
+                  'description': 'Weekend meetups & outdoor games',
+                  'avatarInitials': 'WO',
+                  'memberCount': 64,
+                  'isJoined': false,
+                },
+              ],
+            }),
+            200,
+          );
+        }
+        return http.Response('{}', 200);
+      }),
+    );
+    CommunitiesController.instance.configureForTest(
+      apiService: CommunitiesApiService(client: apiClient),
+    );
+    addTearDown(() {
+      CommunitiesController.instance.configureForTest(
+        apiService: CommunitiesApiService(),
+      );
+    });
+
     final activitiesController = ActivitiesController();
     activitiesController.reset();
     activitiesController.addActivity(

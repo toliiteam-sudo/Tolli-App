@@ -257,6 +257,7 @@ class _SelectCourtDateSlotScreenState extends State<SelectCourtDateSlotScreen> {
         dateStr: selectedDateStr,
         startTime: _selectedStartTime!,
         durationMinutes: _selectedDurationMinutes,
+        serverSlots: _latestSlots,
         utcOffsetMinutes: widget.venue.utcOffsetMinutes,
       );
     } else {
@@ -337,6 +338,7 @@ class _SelectCourtDateSlotScreenState extends State<SelectCourtDateSlotScreen> {
             dateStr: _formatDateString(_selectedDate),
             startTime: _selectedStartTime!,
             durationMinutes: diffMins,
+            serverSlots: _latestSlots,
             utcOffsetMinutes: widget.venue.utcOffsetMinutes,
           );
         });
@@ -360,6 +362,7 @@ class _SelectCourtDateSlotScreenState extends State<SelectCourtDateSlotScreen> {
         dateStr: _formatDateString(_selectedDate),
         startTime: time,
         durationMinutes: effectiveDuration,
+        serverSlots: _latestSlots,
         utcOffsetMinutes: widget.venue.utcOffsetMinutes,
       );
     });

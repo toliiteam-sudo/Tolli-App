@@ -5,6 +5,7 @@ import 'package:image_picker/image_picker.dart';
 import '../constants/app_colors.dart';
 import '../constants/app_typography.dart';
 import '../controllers/auth_controller.dart';
+import '../modules/catalog/controllers/catalog_controller.dart';
 import '../widgets/auth_step_progress.dart';
 import '../widgets/custom_button.dart';
 import 'home_screen.dart';
@@ -48,6 +49,7 @@ class _CreateProfileScreenState extends State<CreateProfileScreen> {
     _phoneController = TextEditingController(text: state.phoneNumber);
     _selectedGender = state.gender;
     _profileImagePath = state.profileImagePath;
+    CatalogController.instance.loadCatalog();
   }
 
   Future<void> _pickProfileImage() async {
@@ -210,15 +212,11 @@ class _CreateProfileScreenState extends State<CreateProfileScreen> {
             const SizedBox(height: 16),
             Expanded(
               child: AnimatedBuilder(
-                animation: _controller,
+                animation: Listenable.merge([_controller, CatalogController.instance]),
                 builder: (context, _) {
-                  final allActivities = [
-                    'Box Cricket', 'Football', 'Badminton', 'Pickleball',
-                    'Table Tennis', 'Basketball', 'Running', 'Cycling',
-                    'Gaming', 'Hiking', 'Yoga', 'Dance', 'Gym',
-                    'Shopping', 'Photography', 'Volleyball', 'Movies',
-                    'Walking', 'Hangouts', 'Cafe Hangouts',
-                  ];
+                  final allActivities = CatalogController.instance.interestOptions
+                      .map((sport) => sport.name)
+                      .toList();
                   return SingleChildScrollView(
                     child: Wrap(
                       spacing: 8,

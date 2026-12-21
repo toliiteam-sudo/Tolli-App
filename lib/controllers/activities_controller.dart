@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import '../controllers/auth_controller.dart';
 import '../models/activity_model.dart';
@@ -11,6 +10,8 @@ class ActivitiesController extends ChangeNotifier {
 
   final ActivityRepository _activityRepository = ActivityRepository();
   StreamSubscription<List<ActivityModel>>? _activitiesSubscription;
+  StreamSubscription<List<ActivityModel>>? _userActivitiesSubscription;
+  String? _boundAuthUid;
 
   int _selectedDateIndex = 0;
   String _selectedFilterId = 'all';
@@ -31,10 +32,12 @@ class ActivitiesController extends ChangeNotifier {
 
   List<DateItemModel> get dates => _dates;
   List<FilterChipModel> get filters => _filters;
-  List<ActivityModel> get userActivities => _userActivities.where((a) => !a.isExpired).toList();
+  List<ActivityModel> get userActivities =>
+      _userActivities.where((a) => !a.isExpired).toList();
   List<PlayerModel> get quickInvites => _quickInvites;
 
-  bool isRequestPending(String activityId) => _pendingRequestActivityIds.contains(activityId);
+  bool isRequestPending(String activityId) =>
+      _pendingRequestActivityIds.contains(activityId);
 
   void addPendingRequest(String activityId) {
     _pendingRequestActivityIds.add(activityId);
@@ -43,51 +46,69 @@ class ActivitiesController extends ChangeNotifier {
 
   ActivitiesController._internal() {
     _initializeData();
+    _boundAuthUid = AuthController.instance.currentUserId;
+    AuthController.instance.addListener(_onAuthStateChanged);
     _startRealtimeSubscription();
-    try {
-      FirebaseAuth.instance.authStateChanges().listen((user) {
-        _startRealtimeSubscription();
-      });
-    } catch (e) {
-      debugPrint('FirebaseAuth authStateChanges omitted in non-Firebase test environment: $e');
-    }
   }
 
-  StreamSubscription<List<ActivityModel>>? _userActivitiesSubscription;
+  void _onAuthStateChanged() {
+    final nextUid = AuthController.instance.currentUserId;
+    if (nextUid != _boundAuthUid) {
+      _boundAuthUid = nextUid;
+      if (nextUid == null || nextUid.isEmpty) {
+        _pendingRequestActivityIds.clear();
+      }
+      _startRealtimeSubscription();
+    }
+  }
 
   void _startRealtimeSubscription() {
     _activitiesSubscription?.cancel();
     _userActivitiesSubscription?.cancel();
-    try {
-      final currentUid = FirebaseAuth.instance.currentUser?.uid;
 
-      _activitiesSubscription = _activityRepository
-          .watchActivities(currentUid: currentUid)
-          .listen((firestoreActivities) {
-        // Authoritative server stream: remove expired, cancelled, or deleted activities.
-        _allActivities = firestoreActivities.where((a) => !a.isExpired).toList();
+    final currentUid = AuthController.instance.currentUserId;
+    final authState = AuthController.instance.state;
+
+    _activitiesSubscription = _activityRepository
+        .watchActivities(
+          currentUid: currentUid,
+          city: authState.selectedCity.isNotEmpty ? authState.selectedCity : null,
+          lat: authState.latitude,
+          lng: authState.longitude,
+          radiusKm: _selectedFilterId == 'distance' ? 25 : null,
+        )
+        .listen((remoteActivities) {
+      _allActivities = remoteActivities.where((a) => !a.isExpired).toList();
+      notifyListeners();
+    }, onError: (error) {
+      debugPrint('Error fetching explore activities: $error');
+    });
+
+    if (currentUid != null && currentUid.isNotEmpty) {
+      _userActivitiesSubscription = _activityRepository
+          .watchUserUpcomingActivities(currentUid)
+          .listen((upcoming) {
+        _userActivities = upcoming.where((a) => !a.isExpired).toList();
         notifyListeners();
       }, onError: (error) {
-        debugPrint('Error listening to real-time activities: $error');
+        debugPrint('Error fetching upcoming activities: $error');
       });
 
-      if (currentUid != null && currentUid.isNotEmpty) {
-        _userActivitiesSubscription = _activityRepository
-            .watchUserUpcomingActivities(currentUid)
-            .listen((upcoming) {
-          // Authoritative server stream: excludes expired, cancelled, deleted, and left activities.
-          _userActivities = upcoming.where((a) => !a.isExpired).toList();
-          notifyListeners();
-        }, onError: (error) {
-          debugPrint('Error listening to user upcoming activities: $error');
-        });
-      } else {
-        _userActivities = [];
+      _activityRepository.getMyJoinedAndPendingActivities(currentUid).then((mine) {
+        _pendingRequestActivityIds
+          ..clear()
+          ..addAll(mine.pendingRequests.map((a) => a.id));
         notifyListeners();
-      }
-    } catch (e) {
-      debugPrint('Firebase streams omitted in non-Firebase test environment: $e');
+      }).catchError((_) {});
+    } else {
+      _userActivities = [];
+      _pendingRequestActivityIds.clear();
+      notifyListeners();
     }
+  }
+
+  Future<void> refresh() async {
+    _startRealtimeSubscription();
   }
 
   void reset() {
@@ -144,19 +165,20 @@ class ActivitiesController extends ChangeNotifier {
   }
 
   List<ActivityModel> get activities {
-    // 1. Filter out expired or cancelled activities
     final nonExpired = _allActivities.where((a) {
-      if (a.status == 'cancelled' || a.status == 'completed' || a.status == 'expired') {
+      if (a.status == 'cancelled' ||
+          a.status == 'completed' ||
+          a.status == 'expired') {
         return false;
       }
-      if (a.isExpired) {
-        return false;
-      }
+      if (a.isExpired) return false;
       return true;
     }).toList();
 
-    // 2. Filter by selected date strip only when specific date filter is selected
-    if (_selectedFilterId == 'date' && _dates.isNotEmpty && _selectedDateIndex >= 0 && _selectedDateIndex < _dates.length) {
+    if (_selectedFilterId == 'date' &&
+        _dates.isNotEmpty &&
+        _selectedDateIndex >= 0 &&
+        _selectedDateIndex < _dates.length) {
       final selectedDate = _dates[_selectedDateIndex].date;
       final filtered = nonExpired.where((a) {
         if (a.date == null) return false;
@@ -167,7 +189,6 @@ class ActivitiesController extends ChangeNotifier {
       return filtered.isNotEmpty ? filtered : nonExpired;
     }
 
-    // Default 'all': Return all non-expired activities sorted chronologically
     return nonExpired;
   }
 
@@ -184,8 +205,10 @@ class ActivitiesController extends ChangeNotifier {
   void selectDateByDateTime(DateTime targetDate) {
     final now = DateTime.now();
     final today = DateTime(now.year, now.month, now.day);
-    final normalizedTarget = DateTime(targetDate.year, targetDate.month, targetDate.day);
-    final clampedTarget = normalizedTarget.isBefore(today) ? today : normalizedTarget;
+    final normalizedTarget =
+        DateTime(targetDate.year, targetDate.month, targetDate.day);
+    final clampedTarget =
+        normalizedTarget.isBefore(today) ? today : normalizedTarget;
 
     final index = _dates.indexWhere((d) =>
         d.date.year == clampedTarget.year &&
@@ -233,22 +256,19 @@ class ActivitiesController extends ChangeNotifier {
 
   void updateLocation(String location) {
     _selectedLocation = location;
+    _startRealtimeSubscription();
     notifyListeners();
   }
 
   void addActivity(ActivityModel activity) {
-    // An empty id means Firestore hasn't returned the doc id yet.
-    // Inserting it would create an orphan entry that the server stream
-    // can never replace (no matching key), corrupting the list permanently.
     if (activity.id.isEmpty) return;
 
     final hostActivity = activity.copyWith(
       isHost: true,
       venueConfirmed: true,
+      membershipStatus: ActivityMembershipStatus.host,
     );
 
-    // Idempotent: skip if already present (prevents duplicates when called
-    // more than once or when the stream fires before this method returns).
     if (!_allActivities.any((a) => a.id == hostActivity.id)) {
       _allActivities.insert(0, hostActivity);
     }
@@ -266,11 +286,13 @@ class ActivitiesController extends ChangeNotifier {
       updatedActivity,
       previousActivity: previousActivity,
     );
-    final allIndex = _allActivities.indexWhere((a) => a.id == updatedActivity.id);
+    final allIndex =
+        _allActivities.indexWhere((a) => a.id == updatedActivity.id);
     if (allIndex != -1) {
       _allActivities[allIndex] = updatedActivity;
     }
-    final userIndex = _userActivities.indexWhere((a) => a.id == updatedActivity.id);
+    final userIndex =
+        _userActivities.indexWhere((a) => a.id == updatedActivity.id);
     if (userIndex != -1) {
       _userActivities[userIndex] = updatedActivity;
     }
@@ -287,12 +309,14 @@ class ActivitiesController extends ChangeNotifier {
     return success;
   }
 
-  Future<bool> removePlayerFromActivity(String activityId, String playerId) async {
+  Future<bool> removePlayerFromActivity(
+      String activityId, String playerId) async {
     return _activityRepository.removeParticipant(activityId, playerId);
   }
 
   @override
   void dispose() {
+    AuthController.instance.removeListener(_onAuthStateChanged);
     _activitiesSubscription?.cancel();
     _userActivitiesSubscription?.cancel();
     super.dispose();

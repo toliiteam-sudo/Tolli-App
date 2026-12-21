@@ -1,4 +1,4 @@
-import 'package:cloud_firestore/cloud_firestore.dart';
+import 'venue_model.dart';
 
 enum BookingStatus {
   pending,
@@ -92,6 +92,8 @@ class BookingModel {
   final String? appliedCouponCode;
   final int? holdExpiresAt;
   final String cancellationPolicySnapshot;
+  final int? refundAmountPaise;
+  final String? refundStatus;
   final String? createdGameId;
   final double? venueLatitude;
   final double? venueLongitude;
@@ -129,6 +131,8 @@ class BookingModel {
     this.appliedCouponCode,
     this.holdExpiresAt,
     required this.cancellationPolicySnapshot,
+    this.refundAmountPaise,
+    this.refundStatus,
     this.createdGameId,
     this.venueLatitude,
     this.venueLongitude,
@@ -143,12 +147,14 @@ class BookingModel {
 
   Map<String, dynamic> toMap() {
     return {
+      'id': bookingId,
       'bookingId': bookingId,
       'userId': userId,
       'venueId': venueId,
       'venueName': venueName,
       'venueAddress': venueAddress,
       'venueImageAsset': venueImageAsset,
+      'venueImageUrl': venueImageAsset,
       'courtId': courtId,
       'courtName': courtName,
       'slotId': slotId,
@@ -158,7 +164,9 @@ class BookingModel {
       'startTime': startTime,
       'endTime': endTime,
       'startTimestamp': startTimestamp,
+      'startTimestampMs': startTimestamp,
       'endTimestamp': endTimestamp,
+      'endTimestampMs': endTimestamp,
       'durationMinutes': durationMinutes,
       'amountPaise': amountPaise,
       'discountPaise': discountPaise,
@@ -172,64 +180,84 @@ class BookingModel {
       'razorpayPaymentId': razorpayPaymentId,
       'appliedCouponCode': appliedCouponCode,
       'holdExpiresAt': holdExpiresAt,
+      'holdExpiresAtMs': holdExpiresAt,
       'cancellationPolicySnapshot': cancellationPolicySnapshot,
+      if (refundAmountPaise != null) 'refundAmountPaise': refundAmountPaise,
+      if (refundStatus != null) 'refundStatus': refundStatus,
       'createdGameId': createdGameId,
       'venueLatitude': venueLatitude,
       'venueLongitude': venueLongitude,
-      'createdAt': Timestamp.fromDate(createdAt),
-      'updatedAt': Timestamp.fromDate(updatedAt),
+      'createdAt': createdAt.toIso8601String(),
+      'updatedAt': updatedAt.toIso8601String(),
     };
   }
 
   factory BookingModel.fromMap(Map<String, dynamic> map, [String? docId]) {
     DateTime parseDate(dynamic val) {
-      if (val is Timestamp) return val.toDate();
+      if (val is DateTime) return val;
       if (val is int) return DateTime.fromMillisecondsSinceEpoch(val);
       if (val is String) return DateTime.tryParse(val) ?? DateTime.now();
       return DateTime.now();
     }
 
-    return BookingModel(
-      bookingId: docId ?? map['bookingId'] ?? '',
-      userId: map['userId'] ?? '',
-      venueId: map['venueId'] ?? '',
-      venueName: map['venueName'] ?? '',
-      venueAddress: map['venueAddress'] ?? '',
-      venueImageAsset: map['venueImageAsset'] ?? '',
-      courtId: map['courtId'] ?? '',
-      courtName: map['courtName'] ?? '',
-      slotId: map['slotId'] ?? '',
-      sportId: map['sportId'] ?? '',
-      sportName: map['sportName'] ?? '',
-      bookingDate: map['bookingDate'] ?? '',
-      startTime: map['startTime'] ?? '',
-      endTime: map['endTime'] ?? '',
-      startTimestamp: (map['startTimestamp'] as num?)?.toInt() ?? 0,
-      endTimestamp: (map['endTimestamp'] as num?)?.toInt() ?? 0,
-      durationMinutes: (map['durationMinutes'] as num?)?.toInt() ?? 60,
-      amountPaise: (map['amountPaise'] as num?)?.toInt() ?? 0,
-      discountPaise: (map['discountPaise'] as num?)?.toInt() ?? 0,
-      feePaise: (map['feePaise'] as num?)?.toInt() ?? 0,
-      finalAmountPaise: (map['finalAmountPaise'] as num?)?.toInt() ?? 0,
-      currency: map['currency'] ?? 'INR',
-      bookingStatus: BookingStatusExtension.fromString(map['bookingStatus'] ?? 'PENDING'),
-      paymentStatus: map['paymentStatus'] ?? 'CREATED',
-      paymentId: map['paymentId'],
-      razorpayOrderId: map['razorpayOrderId'],
-      razorpayPaymentId: map['razorpayPaymentId'],
-      appliedCouponCode: map['appliedCouponCode'] as String?,
-      holdExpiresAt: (map['holdExpiresAt'] as num?)?.toInt(),
-      cancellationPolicySnapshot: map['cancellationPolicySnapshot'] ?? 'Standard policy',
-      createdGameId: map['createdGameId'],
-      venueLatitude: (map['venueLatitude'] as num?)?.toDouble(),
-      venueLongitude: (map['venueLongitude'] as num?)?.toDouble(),
-      createdAt: parseDate(map['createdAt']),
-      updatedAt: parseDate(map['updatedAt']),
-    );
-  }
+    final rawImage = (map['venueImageUrl'] ?? map['venueImageAsset'] ?? '').toString();
+    final created = parseDate(map['createdAt'] ?? map['created_at']);
+    final updated = parseDate(map['updatedAt'] ?? map['updated_at'] ?? map['createdAt']);
 
-  factory BookingModel.fromFirestore(DocumentSnapshot doc) {
-    final data = doc.data() as Map<String, dynamic>? ?? {};
-    return BookingModel.fromMap(data, doc.id);
+    return BookingModel(
+      bookingId: (docId ?? map['bookingId'] ?? map['id'] ?? '').toString(),
+      userId: (map['userId'] ?? map['user_id'] ?? '').toString(),
+      venueId: (map['venueId'] ?? map['venue_id'] ?? '').toString(),
+      venueName: (map['venueName'] ?? map['venue_name'] ?? '').toString(),
+      venueAddress: (map['venueAddress'] ?? map['venue_address'] ?? '').toString(),
+      venueImageAsset: resolveVenueImageSource(rawImage),
+      courtId: (map['courtId'] ?? map['court_id'] ?? '').toString(),
+      courtName: (map['courtName'] ?? map['court_name'] ?? '').toString(),
+      slotId: (map['slotId'] ?? map['slot_id'] ?? '').toString(),
+      sportId: (map['sportId'] ?? map['sport_id'] ?? '').toString(),
+      sportName: (map['sportName'] ?? map['sport_name'] ?? '').toString(),
+      bookingDate: (map['bookingDate'] ?? map['booking_date'] ?? '').toString(),
+      startTime: (map['startTime'] ?? map['start_time'] ?? '').toString(),
+      endTime: (map['endTime'] ?? map['end_time'] ?? '').toString(),
+      startTimestamp:
+          (map['startTimestampMs'] ?? map['startTimestamp'] ?? map['start_timestamp_ms'] as num?)
+                  ?.toInt() ??
+              0,
+      endTimestamp:
+          (map['endTimestampMs'] ?? map['endTimestamp'] ?? map['end_timestamp_ms'] as num?)
+                  ?.toInt() ??
+              0,
+      durationMinutes:
+          (map['durationMinutes'] ?? map['duration_minutes'] as num?)?.toInt() ?? 60,
+      amountPaise: (map['amountPaise'] ?? map['amount_paise'] as num?)?.toInt() ?? 0,
+      discountPaise: (map['discountPaise'] ?? map['discount_paise'] as num?)?.toInt() ?? 0,
+      feePaise: (map['feePaise'] ?? map['fee_paise'] as num?)?.toInt() ?? 0,
+      finalAmountPaise:
+          (map['finalAmountPaise'] ?? map['final_amount_paise'] as num?)?.toInt() ?? 0,
+      currency: (map['currency'] ?? 'INR').toString(),
+      bookingStatus: BookingStatusExtension.fromString(
+        (map['bookingStatus'] ?? map['booking_status'] ?? 'PENDING').toString(),
+      ),
+      paymentStatus: (map['paymentStatus'] ?? map['payment_status'] ?? 'CREATED').toString(),
+      paymentId: map['paymentId']?.toString(),
+      razorpayOrderId: (map['razorpayOrderId'] ?? map['razorpay_order_id'])?.toString(),
+      razorpayPaymentId: (map['razorpayPaymentId'] ?? map['razorpay_payment_id'])?.toString(),
+      appliedCouponCode: (map['appliedCouponCode'] ?? map['applied_coupon_code'])?.toString(),
+      holdExpiresAt:
+          (map['holdExpiresAtMs'] ?? map['holdExpiresAt'] ?? map['hold_expires_at_ms'] as num?)
+              ?.toInt(),
+      cancellationPolicySnapshot: (map['cancellationPolicySnapshot'] ??
+              map['cancellation_policy_snapshot'] ??
+              '100% refund >=24h, 50% 12-24h, 0% <12h.')
+          .toString(),
+      refundAmountPaise:
+          (map['refundAmountPaise'] ?? map['refund_amount_paise'] as num?)?.toInt(),
+      refundStatus: (map['refundStatus'] ?? map['refund_status'])?.toString(),
+      createdGameId: (map['createdGameId'] ?? map['created_game_id'])?.toString(),
+      venueLatitude: (map['venueLatitude'] ?? map['venue_latitude'] as num?)?.toDouble(),
+      venueLongitude: (map['venueLongitude'] ?? map['venue_longitude'] as num?)?.toDouble(),
+      createdAt: created,
+      updatedAt: updated,
+    );
   }
 }
