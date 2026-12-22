@@ -1,5 +1,3 @@
-import 'package:cloud_firestore/cloud_firestore.dart';
-
 class UserProfileModel {
   final String uid;
   final String firstName;
@@ -60,7 +58,7 @@ class UserProfileModel {
   }
 
   Map<String, dynamic> toMap() {
-    final map = <String, dynamic>{
+    return <String, dynamic>{
       'uid': uid,
       'firstName': firstName,
       'lastName': lastName,
@@ -84,25 +82,21 @@ class UserProfileModel {
       'interests': interests,
       'authProvider': authProvider,
       'isProfileComplete': isProfileComplete,
-      'updatedAt': FieldValue.serverTimestamp(),
+      if (createdAt != null) 'createdAt': createdAt!.toUtc().toIso8601String(),
+      if (updatedAt != null) 'updatedAt': updatedAt!.toUtc().toIso8601String(),
     };
-    if (createdAt != null) {
-      map['createdAt'] = Timestamp.fromDate(createdAt!);
-    } else {
-      map['createdAt'] = FieldValue.serverTimestamp();
-    }
-    return map;
   }
 
   factory UserProfileModel.fromMap(Map<String, dynamic> map, String docId) {
     DateTime? parseTimestamp(dynamic val) {
-      if (val is Timestamp) return val.toDate();
       if (val is DateTime) return val;
+      if (val is String && val.isNotEmpty) return DateTime.tryParse(val);
+      if (val is num) return DateTime.fromMillisecondsSinceEpoch(val.toInt());
       return null;
     }
 
     return UserProfileModel(
-      uid: docId,
+      uid: docId.isNotEmpty ? docId : (map['id']?.toString() ?? ''),
       firstName: map['firstName'] as String? ?? '',
       lastName: map['lastName'] as String? ?? '',
       username: map['username'] as String? ?? '',
@@ -129,11 +123,6 @@ class UserProfileModel {
       createdAt: parseTimestamp(map['createdAt']),
       updatedAt: parseTimestamp(map['updatedAt']),
     );
-  }
-
-  factory UserProfileModel.fromSnapshot(DocumentSnapshot doc) {
-    final data = doc.data() as Map<String, dynamic>? ?? {};
-    return UserProfileModel.fromMap(data, doc.id);
   }
 
   UserProfileModel copyWith({

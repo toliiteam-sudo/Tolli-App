@@ -1,5 +1,3 @@
-import 'package:cloud_firestore/cloud_firestore.dart';
-
 enum ChatMessageDeliveryStatus {
   sent, // single grey tick
   delivered, // double grey tick
@@ -94,16 +92,56 @@ class ChatPollData {
     return userVotes != null && userVotes.contains(optionId);
   }
 
-  factory ChatPollData.fromFirestoreData(Map<String, dynamic> data) {
+  /// Parses backend `poll` / `votesSummary` payload (`question`, `allowMultiple`, `options: [{id, text, voterIds}]`).
+  factory ChatPollData.fromBackendPoll(Map<String, dynamic> data) {
+    final rawOptions = data['options'];
+    final List<ChatPollOption> parsedOptions = [];
+    final Map<String, List<String>> parsedVotes = {};
+
+    if (rawOptions is List) {
+      for (int i = 0; i < rawOptions.length; i++) {
+        final item = rawOptions[i];
+        if (item is Map) {
+          final map = Map<String, dynamic>.from(item);
+          final opt = ChatPollOption.fromMap(map, index: i);
+          parsedOptions.add(opt);
+          final rawVoters = map['voterIds'];
+          if (rawVoters is List) {
+            for (final v in rawVoters) {
+              final uid = v.toString().trim();
+              if (uid.isNotEmpty) {
+                parsedVotes.putIfAbsent(uid, () => []).add(opt.id);
+              }
+            }
+          }
+        } else if (item is String && item.trim().isNotEmpty) {
+          parsedOptions.add(ChatPollOption(id: 'opt_$i', text: item.trim()));
+        }
+      }
+    }
+
+    return ChatPollData(
+      question: (data['question'] as String?)?.trim() ?? 'Poll',
+      options: parsedOptions,
+      votes: parsedVotes,
+      allowMultiple: data['allowMultiple'] == true,
+    );
+  }
+
+  factory ChatPollData.fromMap(Map<String, dynamic> data) {
+    if (data['options'] is List) {
+      return ChatPollData.fromBackendPoll(data);
+    }
+
     final rawOptions = data['pollOptions'];
     final List<ChatPollOption> parsedOptions = [];
     if (rawOptions is List) {
       for (int i = 0; i < rawOptions.length; i++) {
         final item = rawOptions[i];
-        if (item is Map<String, dynamic>) {
-          parsedOptions.add(ChatPollOption.fromMap(item, index: i));
-        } else if (item is Map) {
-          parsedOptions.add(ChatPollOption.fromMap(Map<String, dynamic>.from(item), index: i));
+        if (item is Map) {
+          parsedOptions.add(
+            ChatPollOption.fromMap(Map<String, dynamic>.from(item), index: i),
+          );
         } else if (item is String && item.trim().isNotEmpty) {
           parsedOptions.add(ChatPollOption(id: 'opt_$i', text: item.trim()));
         }
@@ -116,7 +154,8 @@ class ChatPollData {
       rawVotes.forEach((key, value) {
         final uid = key.toString();
         if (value is List) {
-          parsedVotes[uid] = value.map((e) => e.toString()).where((s) => s.isNotEmpty).toList();
+          parsedVotes[uid] =
+              value.map((e) => e.toString()).where((s) => s.isNotEmpty).toList();
         } else if (value is String && value.isNotEmpty) {
           parsedVotes[uid] = [value];
         }
@@ -124,16 +163,19 @@ class ChatPollData {
     }
 
     return ChatPollData(
-      question: (data['pollQuestion'] as String?)?.trim() ?? (data['text'] as String?) ?? 'Poll',
+      question: (data['pollQuestion'] as String?)?.trim() ??
+          (data['text'] as String?) ??
+          'Poll',
       options: parsedOptions,
       votes: parsedVotes,
-      allowMultiple: data['allowMultiple'] as bool? ?? false,
+      allowMultiple: data['allowMultiple'] == true,
     );
   }
 }
 
 class ChatMessageModel {
   final String id;
+  final String roomId;
   final String senderId;
   final String sender;
   final String? senderPhotoUrl;
@@ -144,6 +186,7 @@ class ChatMessageModel {
   final String type; // 'text' | 'image' | 'video' | 'location' | 'poll' | 'system'
   final String? eventType;
   final String? imageUrl;
+  final String? mediaAssetId;
   final String? mediaUrl;
   final String? mediaMimeType;
   final String? mediaName;
@@ -151,9 +194,13 @@ class ChatMessageModel {
   final ChatPollData? pollData;
   final List<String> deliveredTo;
   final List<String> readBy;
+  final ChatMessageDeliveryStatus? explicitDeliveryStatus;
+  final int deliveredToCount;
+  final int readByCount;
 
   const ChatMessageModel({
     required this.id,
+    this.roomId = '',
     this.senderId = '',
     required this.sender,
     this.senderPhotoUrl,
@@ -164,6 +211,7 @@ class ChatMessageModel {
     this.type = 'text',
     this.eventType,
     this.imageUrl,
+    this.mediaAssetId,
     this.mediaUrl,
     this.mediaMimeType,
     this.mediaName,
@@ -171,10 +219,15 @@ class ChatMessageModel {
     this.pollData,
     this.deliveredTo = const [],
     this.readBy = const [],
+    this.explicitDeliveryStatus,
+    this.deliveredToCount = 0,
+    this.readByCount = 0,
   });
 
   bool get isSystem => type == 'system';
-  bool get isImage => type == 'image' || (imageUrl != null && imageUrl!.isNotEmpty && type != 'video');
+  bool get isImage =>
+      type == 'image' ||
+      (imageUrl != null && imageUrl!.isNotEmpty && type != 'video');
   bool get isVideo => type == 'video';
   bool get isLocation => type == 'location' && locationData != null;
   bool get isPoll => type == 'poll' && pollData != null;
@@ -182,48 +235,93 @@ class ChatMessageModel {
   /// Resolves WhatsApp-style tick status for the sender's messages
   ChatMessageDeliveryStatus get deliveryStatus {
     final othersRead = readBy.any((uid) => uid.isNotEmpty && uid != senderId);
-    if (othersRead) return ChatMessageDeliveryStatus.read;
-    final othersDelivered = deliveredTo.any((uid) => uid.isNotEmpty && uid != senderId);
-    if (othersDelivered) return ChatMessageDeliveryStatus.delivered;
-    return ChatMessageDeliveryStatus.sent;
+    if (othersRead || readByCount > 0 || explicitDeliveryStatus == ChatMessageDeliveryStatus.read) {
+      return ChatMessageDeliveryStatus.read;
+    }
+    final othersDelivered =
+        deliveredTo.any((uid) => uid.isNotEmpty && uid != senderId);
+    if (othersDelivered ||
+        deliveredToCount > 0 ||
+        explicitDeliveryStatus == ChatMessageDeliveryStatus.delivered) {
+      return ChatMessageDeliveryStatus.delivered;
+    }
+    return explicitDeliveryStatus ?? ChatMessageDeliveryStatus.sent;
   }
 
-  factory ChatMessageModel.fromFirestore(
-    DocumentSnapshot<Map<String, dynamic>> doc,
-    String currentUid,
-  ) {
-    final data = doc.data() ?? {};
-    final String senderId = data['senderId'] as String? ?? '';
-    final String senderName = data['senderName'] as String? ?? (data['sender'] as String? ?? 'User');
-    final String text = data['text'] as String? ?? '';
-    final String? photoUrl = data['senderPhotoUrl'] as String?;
-    final String? imageUrl = data['imageUrl'] as String?;
-    final String? mediaUrl = data['mediaUrl'] as String? ?? imageUrl;
-    final String msgType = (data['type'] as String?) ??
-        (imageUrl != null && imageUrl.isNotEmpty ? 'image' : 'text');
-
-    DateTime? createdDateTime;
-    final ts = data['createdAt'];
-    if (ts is Timestamp) {
-      createdDateTime = ts.toDate();
-    } else if (ts is String) {
-      createdDateTime = DateTime.tryParse(ts);
+  static ChatMessageDeliveryStatus? _parseDeliveryStatus(dynamic raw) {
+    switch (raw?.toString().trim().toLowerCase()) {
+      case 'read':
+        return ChatMessageDeliveryStatus.read;
+      case 'delivered':
+        return ChatMessageDeliveryStatus.delivered;
+      case 'sent':
+        return ChatMessageDeliveryStatus.sent;
+      default:
+        return null;
     }
-    createdDateTime ??= DateTime.now();
+  }
 
-    final hour = createdDateTime.hour % 12 == 0 ? 12 : createdDateTime.hour % 12;
-    final minute = createdDateTime.minute.toString().padLeft(2, '0');
-    final period = createdDateTime.hour >= 12 ? 'PM' : 'AM';
-    final timeStr = '$hour:$minute $period';
+  static DateTime _parseCreatedAt(dynamic raw) {
+    if (raw is DateTime) return raw.toLocal();
+    if (raw is num) {
+      return DateTime.fromMillisecondsSinceEpoch(raw.toInt()).toLocal();
+    }
+    if (raw is String && raw.isNotEmpty) {
+      final parsed = DateTime.tryParse(raw);
+      if (parsed != null) return parsed.toLocal();
+    }
+    return DateTime.now();
+  }
+
+  static String formatTimeLabel(DateTime dt) {
+    final local = dt.toLocal();
+    final hour = local.hour % 12 == 0 ? 12 : local.hour % 12;
+    final minute = local.minute.toString().padLeft(2, '0');
+    final period = local.hour >= 12 ? 'PM' : 'AM';
+    return '$hour:$minute $period';
+  }
+
+  factory ChatMessageModel.fromJson(
+    Map<String, dynamic> data, {
+    String currentUid = '',
+    String idOverride = '',
+  }) {
+    final String id = idOverride.isNotEmpty
+        ? idOverride
+        : (data['id']?.toString() ?? '');
+    final String roomId = (data['roomId'] ?? '').toString();
+    final String senderId = (data['senderId'] ?? '').toString();
+    final String senderName =
+        (data['senderName'] ?? data['sender'] ?? 'User').toString();
+    final String text = (data['text'] ?? '').toString();
+    final String? photoUrl = data['senderPhotoUrl']?.toString();
+    final String? mediaUrl =
+        (data['mediaUrl'] ?? data['imageUrl'])?.toString();
+    final String msgType = (data['msgType'] ??
+            data['type'] ??
+            (mediaUrl != null && mediaUrl.isNotEmpty ? 'image' : 'text'))
+        .toString();
+    final String? imageUrl = msgType == 'image'
+        ? (data['imageUrl']?.toString() ?? mediaUrl)
+        : data['imageUrl']?.toString();
+
+    final createdDateTime = _parseCreatedAt(data['createdAt']);
+    final timeStr = formatTimeLabel(createdDateTime);
 
     ChatLocationData? locationData;
     if (msgType == 'location' && data['location'] is Map) {
-      locationData = ChatLocationData.fromMap(Map<String, dynamic>.from(data['location'] as Map));
+      locationData = ChatLocationData.fromMap(
+        Map<String, dynamic>.from(data['location'] as Map),
+      );
     }
 
     ChatPollData? pollData;
-    if (msgType == 'poll' || data['pollOptions'] is List) {
-      pollData = ChatPollData.fromFirestoreData(data);
+    if (data['poll'] is Map) {
+      pollData = ChatPollData.fromBackendPoll(
+        Map<String, dynamic>.from(data['poll'] as Map),
+      );
+    } else if (msgType == 'poll' || data['pollOptions'] is List) {
+      pollData = ChatPollData.fromMap(data);
     }
 
     final deliveredList = data['deliveredTo'] is List
@@ -233,30 +331,87 @@ class ChatMessageModel {
         ? (data['readBy'] as List).map((e) => e.toString()).toList()
         : const <String>[];
 
+    final bool isSenderMe =
+        currentUid.isNotEmpty && senderId.isNotEmpty && senderId == currentUid;
+
     return ChatMessageModel(
-      id: doc.id,
+      id: id,
+      roomId: roomId,
       senderId: senderId,
-      sender: senderId == currentUid ? 'You' : senderName,
+      sender: isSenderMe ? 'You' : senderName,
       senderPhotoUrl: photoUrl,
       text: text,
       time: timeStr,
-      isMe: senderId.isNotEmpty && senderId == currentUid,
+      isMe: isSenderMe,
       createdAt: createdDateTime,
       type: msgType,
-      eventType: data['eventType'] as String?,
+      eventType: data['eventType']?.toString(),
       imageUrl: imageUrl,
+      mediaAssetId: data['mediaAssetId']?.toString(),
       mediaUrl: mediaUrl,
-      mediaMimeType: data['mediaMimeType'] as String?,
-      mediaName: data['mediaName'] as String?,
+      mediaMimeType: data['mediaMimeType']?.toString(),
+      mediaName: data['mediaName']?.toString(),
       locationData: locationData,
       pollData: pollData,
       deliveredTo: deliveredList,
       readBy: readList,
+      explicitDeliveryStatus: _parseDeliveryStatus(data['deliveryStatus']),
+      deliveredToCount: (data['deliveredToCount'] as num?)?.toInt() ?? 0,
+      readByCount: (data['readByCount'] as num?)?.toInt() ?? 0,
     );
   }
 
-  Map<String, dynamic> toFirestore() {
+  factory ChatMessageModel.fromMap(
+    Map<String, dynamic> data,
+    String currentUid, {
+    String id = '',
+  }) {
+    return ChatMessageModel.fromJson(
+      data,
+      currentUid: currentUid,
+      idOverride: id,
+    );
+  }
+
+  ChatMessageModel copyWith({
+    ChatPollData? pollData,
+    List<String>? deliveredTo,
+    List<String>? readBy,
+    ChatMessageDeliveryStatus? explicitDeliveryStatus,
+    int? deliveredToCount,
+    int? readByCount,
+  }) {
+    return ChatMessageModel(
+      id: id,
+      roomId: roomId,
+      senderId: senderId,
+      sender: sender,
+      senderPhotoUrl: senderPhotoUrl,
+      text: text,
+      time: time,
+      isMe: isMe,
+      createdAt: createdAt,
+      type: type,
+      eventType: eventType,
+      imageUrl: imageUrl,
+      mediaAssetId: mediaAssetId,
+      mediaUrl: mediaUrl,
+      mediaMimeType: mediaMimeType,
+      mediaName: mediaName,
+      locationData: locationData,
+      pollData: pollData ?? this.pollData,
+      deliveredTo: deliveredTo ?? this.deliveredTo,
+      readBy: readBy ?? this.readBy,
+      explicitDeliveryStatus: explicitDeliveryStatus ?? this.explicitDeliveryStatus,
+      deliveredToCount: deliveredToCount ?? this.deliveredToCount,
+      readByCount: readByCount ?? this.readByCount,
+    );
+  }
+
+  Map<String, dynamic> toJson() {
     return {
+      if (id.isNotEmpty) 'id': id,
+      if (roomId.isNotEmpty) 'roomId': roomId,
       'senderId': senderId,
       'senderName': sender,
       'senderPhotoUrl': senderPhotoUrl,
@@ -264,19 +419,20 @@ class ChatMessageModel {
       'type': type,
       if (eventType != null) 'eventType': eventType,
       if (imageUrl != null) 'imageUrl': imageUrl,
+      if (mediaAssetId != null) 'mediaAssetId': mediaAssetId,
       if (mediaUrl != null) 'mediaUrl': mediaUrl,
       if (mediaMimeType != null) 'mediaMimeType': mediaMimeType,
       if (mediaName != null) 'mediaName': mediaName,
       if (locationData != null) 'location': locationData!.toMap(),
-      if (pollData != null) ...{
-        'pollQuestion': pollData!.question,
-        'pollOptions': pollData!.options.map((o) => o.toMap()).toList(),
-        'pollVotes': pollData!.votes,
-        'allowMultiple': pollData!.allowMultiple,
-      },
+      if (pollData != null)
+        'poll': {
+          'question': pollData!.question,
+          'allowMultiple': pollData!.allowMultiple,
+          'options': pollData!.options.map((o) => o.text).toList(),
+        },
       'deliveredTo': deliveredTo,
       'readBy': readBy,
-      'createdAt': FieldValue.serverTimestamp(),
+      if (createdAt != null) 'createdAt': createdAt!.toUtc().toIso8601String(),
     };
   }
 }

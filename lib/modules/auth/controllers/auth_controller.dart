@@ -5,7 +5,10 @@ import 'package:google_sign_in/google_sign_in.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../../../core/network/api_client.dart';
 import '../../../core/network/api_exception.dart';
+import '../../../core/realtime/socket_service.dart';
 import '../../../core/storage/secure_token_storage.dart';
+import '../../../repositories/community_repository.dart';
+import '../../../services/push_notification_service.dart';
 import '../../../utils/username_validator.dart';
 import '../../bookings/controllers/bookings_controller.dart';
 import '../../catalog/controllers/catalog_controller.dart';
@@ -40,6 +43,9 @@ class AuthController extends ChangeNotifier {
       : _apiService = AuthApiService(),
         _tokenStorage = ApiClient.instance.tokenStorage {
     ApiClient.instance.onSessionExpired = _handleRemoteSessionExpired;
+    ApiClient.instance.onTokenRefreshed = () {
+      unawaited(SocketService.instance.reconnectWithFreshToken());
+    };
   }
 
   @visibleForTesting
@@ -88,6 +94,8 @@ class AuthController extends ChangeNotifier {
   void _handleRemoteSessionExpired() {
     _hasActiveJwtSession = false;
     _state.userId = null;
+    SocketService.instance.disconnect(clearRooms: true);
+    CommunityRepository().clearCache();
     notifyListeners();
   }
 
@@ -280,6 +288,7 @@ class AuthController extends ChangeNotifier {
       _hasActiveJwtSession = true;
       _state.isGoogleSignedIn = false;
       _state.otpError = null;
+      unawaited(SocketService.instance.connect());
       if (!_state.isProfileComplete) {
         _state.currentStep = 3;
       }
@@ -370,6 +379,7 @@ class AuthController extends ChangeNotifier {
       _state.isGoogleSignedIn = true;
       _state.authMode = 'google';
       _state.authProvider = 'google';
+      unawaited(SocketService.instance.connect());
 
       if (!_state.isProfileComplete) {
         _state.currentStep = 3;
@@ -409,6 +419,7 @@ class AuthController extends ChangeNotifier {
           final remoteUser = await _apiService.getMe();
           await _applyRemoteUser(remoteUser);
           _hasActiveJwtSession = true;
+          unawaited(SocketService.instance.connect());
         } on ApiException catch (e) {
           if (e.isTokenExpired || e.statusCode == 401 || e.statusCode == 403) {
             await _tokenStorage.clearSession();
@@ -431,6 +442,7 @@ class AuthController extends ChangeNotifier {
                   await _apiService.authenticateWithGoogleIdToken(idToken);
               await _applyRemoteUser(session.user);
               _hasActiveJwtSession = true;
+              unawaited(SocketService.instance.connect());
             }
           }
         } catch (e) {
@@ -924,7 +936,10 @@ class AuthController extends ChangeNotifier {
   }
 
   Future<void> signOut({String? fcmToken}) async {
-    await _apiService.logout(fcmToken: fcmToken);
+    final effectiveFcm = fcmToken ?? PushNotificationService.instance.currentFcmToken;
+    await _apiService.logout(fcmToken: effectiveFcm);
+    SocketService.instance.disconnect(clearRooms: true);
+    CommunityRepository().clearCache();
     try {
       await _googleSignIn.signOut();
     } catch (_) {}

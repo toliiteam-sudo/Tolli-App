@@ -1,6 +1,17 @@
+import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:tolii/constants/app_assets.dart';
+import 'package:tolii/core/network/api_client.dart';
+import 'package:tolii/core/storage/secure_token_storage.dart';
+import 'package:tolii/modules/bookings/services/bookings_api_service.dart';
+import 'package:tolii/modules/catalog/controllers/catalog_controller.dart';
+import 'package:tolii/modules/catalog/services/catalog_api_service.dart';
+import 'package:tolii/modules/venues/controllers/venues_controller.dart';
+import 'package:tolii/modules/venues/services/venues_api_service.dart';
 import 'package:tolii/repositories/venue_repository.dart';
 import 'package:tolii/views/venues_landing_screen.dart';
 import 'package:tolii/views/select_court_date_slot_screen.dart';
@@ -9,8 +20,162 @@ import 'package:tolii/widgets/custom_bottom_nav_bar.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
+  ApiClient buildVenueMockClient() {
+    final venuesJson = [
+      {
+        'id': 'venue_sidsar',
+        'name': 'Sports Arena Sidsar',
+        'address': 'Sidsar Road, Bhavnagar',
+        'city': 'Bhavnagar',
+        'latitude': 21.72,
+        'longitude': 72.13,
+        'distanceKm': 1.8,
+        'rating': 4.8,
+        'reviewsCount': 120,
+        'supportedSports': ['Box Cricket', 'Badminton'],
+        'imageUrls': [AppAssets.pickleballCourtsPng],
+        'facilities': ['Floodlights'],
+        'operatingHours': '06:00 AM - 11:00 PM',
+        'openMinute': 360,
+        'closeMinute': 1380,
+        'rules': ['Wear non-marking shoes'],
+        'cancellationPolicy': '100% refund 24h prior',
+        'startingPricePaise': 60000,
+        'isPopular': true,
+        'courts': [
+          {
+            'id': 'court_badminton_1',
+            'venueId': 'venue_sidsar',
+            'name': 'Court 1',
+            'sportId': 'Badminton',
+            'capacity': 4,
+            'surfaceType': 'Wooden',
+            'hourlyRatePaise': 60000,
+            'isActive': true,
+            'minBookingMinutes': 30,
+          },
+        ],
+      },
+      {
+        'id': 'venue_football',
+        'name': 'Victory Football Turf',
+        'address': 'Kalanala, Bhavnagar',
+        'city': 'Bhavnagar',
+        'latitude': 21.76,
+        'longitude': 72.15,
+        'distanceKm': 2.4,
+        'rating': 4.6,
+        'reviewsCount': 85,
+        'supportedSports': ['Football', 'Box Cricket'],
+        'imageUrls': [AppAssets.ahmedabadPng],
+        'facilities': ['Parking'],
+        'operatingHours': '06:00 AM - 11:00 PM',
+        'openMinute': 360,
+        'closeMinute': 1380,
+        'rules': ['Turf shoes only'],
+        'cancellationPolicy': '100% refund 24h prior',
+        'startingPricePaise': 80000,
+        'isPopular': false,
+        'courts': [
+          {
+            'id': 'court_fb_1',
+            'venueId': 'venue_football',
+            'name': 'Turf A',
+            'sportId': 'Football',
+            'capacity': 14,
+            'surfaceType': 'Turf',
+            'hourlyRatePaise': 80000,
+            'isActive': true,
+            'minBookingMinutes': 30,
+          },
+        ],
+      },
+    ];
+
+    return ApiClient(
+      tokenStorage: MemoryTokenStorage(),
+      httpClient: MockClient((request) async {
+        if (request.url.path == '/api/venues') {
+          final sport = (request.url.queryParameters['sport'] ?? '').toLowerCase();
+          final search = (request.url.queryParameters['search'] ?? '').toLowerCase();
+          final filtered = venuesJson.where((v) {
+            final sports = (v['supportedSports'] as List).map((e) => e.toString().toLowerCase());
+            final matchSport = sport.isEmpty || sport == 'all' || sports.contains(sport);
+            final matchSearch = search.isEmpty ||
+                v['name'].toString().toLowerCase().contains(search) ||
+                v['address'].toString().toLowerCase().contains(search);
+            return matchSport && matchSearch;
+          }).toList();
+          return http.Response(jsonEncode({'success': true, 'venues': filtered}), 200);
+        }
+        if (request.url.path == '/api/bookings/availability') {
+          final date = request.url.queryParameters['date'] ?? '2026-12-10';
+          return http.Response(
+            jsonEncode({
+              'success': true,
+              'isHoliday': false,
+              'serverNowMs': DateTime.now().millisecondsSinceEpoch,
+              'slots': [
+                {
+                  'id': 'slot_0800',
+                  'courtId': 'court_badminton_1',
+                  'venueId': 'venue_sidsar',
+                  'date': date,
+                  'startTime': '08:00 AM',
+                  'endTime': '08:30 AM',
+                  'startMinute': 480,
+                  'endMinute': 510,
+                  'durationMinutes': 30,
+                  'pricePaise': 30000,
+                  'status': 'AVAILABLE',
+                },
+              ],
+            }),
+            200,
+          );
+        }
+        if (request.url.path == '/api/catalog/sports') {
+          return http.Response(
+            jsonEncode({
+              'success': true,
+              'venueSports': ['All', 'Badminton', 'Box Cricket', 'Football'],
+              'exploreCategories': [],
+              'interestOptions': [],
+              'sports': [],
+            }),
+            200,
+          );
+        }
+        return http.Response('{}', 200);
+      }),
+    );
+  }
+
+  late VenueRepository venueRepo;
+
+  setUp(() {
+    SharedPreferences.setMockInitialValues({});
+    final client = buildVenueMockClient();
+    final venuesApi = VenuesApiService(client: client);
+    final bookingsApi = BookingsApiService(client: client);
+    venueRepo = VenueRepository()
+      ..configureForTest(venuesApi: venuesApi, bookingsApi: bookingsApi);
+    VenuesController.instance.configureForTest(apiService: venuesApi);
+    CatalogController.instance.configureForTest(
+      apiService: CatalogApiService(client: client),
+    );
+  });
+
+  tearDown(() {
+    VenueRepository().configureForTest(
+      venuesApi: VenuesApiService(),
+      bookingsApi: BookingsApiService(),
+    );
+    VenuesController.instance.configureForTest(apiService: VenuesApiService());
+    CatalogController.instance.configureForTest(apiService: CatalogApiService());
+  });
+
   group('VenueRepository Data & Filtering Unit Tests', () {
-    final venueRepo = VenueRepository();
 
     test('Venue repository success with data', () async {
       final venues = await venueRepo.getVenues();

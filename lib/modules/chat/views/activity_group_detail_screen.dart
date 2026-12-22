@@ -1,8 +1,8 @@
-import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../../constants/app_colors.dart';
 import '../../../constants/app_typography.dart';
+import '../../../controllers/auth_controller.dart';
 import '../../../models/activity_model.dart';
 import '../../../repositories/activity_repository.dart';
 import '../../../services/toli_share_service.dart';
@@ -43,13 +43,7 @@ class _ActivityGroupDetailScreenState extends State<ActivityGroupDetailScreen> {
     _participants = widget.initialParticipants;
   }
 
-  String _currentUid() {
-    try {
-      return FirebaseAuth.instance.currentUser?.uid ?? '';
-    } catch (_) {
-      return '';
-    }
-  }
+  String _currentUid() => AuthController.instance.currentUserId ?? '';
 
   String _formatDate(DateTime? dt) {
     if (dt == null) return 'Scheduled';

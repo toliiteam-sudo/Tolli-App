@@ -1,5 +1,3 @@
-import 'package:cloud_firestore/cloud_firestore.dart';
-
 class NotificationTypes {
   static const String joinRequest = 'join_request';
   static const String requestAccepted = 'request_accepted';
@@ -82,11 +80,15 @@ class NotificationModel {
 
   static DateTime? _parseTimestamp(dynamic raw) {
     if (raw == null) return null;
-    if (raw is Timestamp) return raw.toDate();
     if (raw is DateTime) return raw;
     if (raw is int) return DateTime.fromMillisecondsSinceEpoch(raw);
     if (raw is num) return DateTime.fromMillisecondsSinceEpoch(raw.toInt());
     if (raw is String && raw.isNotEmpty) return DateTime.tryParse(raw);
+    if (raw is Map && raw['_seconds'] is num) {
+      return DateTime.fromMillisecondsSinceEpoch(
+        ((raw['_seconds'] as num) * 1000).toInt(),
+      );
+    }
     return null;
   }
 
@@ -100,11 +102,12 @@ class NotificationModel {
     Map<String, dynamic> data, {
     String id = '',
   }) {
-    final parsedType = _asNonEmptyString(data['type']) ?? NotificationTypes.general;
+    final parsedType =
+        _asNonEmptyString(data['type']) ?? NotificationTypes.general;
     final rawIsGroup = data['isActivityGroup'];
     final bool resolvedIsGroup = rawIsGroup is bool
         ? rawIsGroup
-        : parsedType == NotificationTypes.chatMessage;
+        : (rawIsGroup == 1 || parsedType == NotificationTypes.chatMessage);
     final rawCount = data['messageCount'];
     final int count = rawCount is num ? rawCount.toInt().clamp(1, 9999) : 1;
 
@@ -114,8 +117,8 @@ class NotificationModel {
       type: parsedType,
       title: data['title']?.toString() ?? '',
       body: data['body']?.toString() ?? '',
-      createdAt: _parseTimestamp(data['createdAt']),
-      isRead: data['isRead'] == true,
+      createdAt: _parseTimestamp(data['updatedAt'] ?? data['createdAt']),
+      isRead: data['isRead'] == true || data['isRead'] == 1,
       relatedActivityId: _asNonEmptyString(data['relatedActivityId']),
       relatedCommunityId: _asNonEmptyString(data['relatedCommunityId']),
       relatedUserId: _asNonEmptyString(data['relatedUserId']),
@@ -132,37 +135,8 @@ class NotificationModel {
     );
   }
 
-  factory NotificationModel.fromFirestore(
-    DocumentSnapshot<Map<String, dynamic>> doc,
-  ) {
-    return NotificationModel.fromMap(doc.data() ?? {}, id: doc.id);
-  }
-
-  Map<String, dynamic> toFirestore() {
-    return {
-      'recipientId': recipientId,
-      'type': type,
-      'title': title,
-      'body': body,
-      'createdAt': createdAt != null
-          ? Timestamp.fromDate(createdAt!)
-          : FieldValue.serverTimestamp(),
-      'isRead': isRead,
-      'relatedActivityId': relatedActivityId,
-      'relatedCommunityId': relatedCommunityId,
-      'relatedUserId': relatedUserId,
-      if (relatedChatRoomId != null) 'relatedChatRoomId': relatedChatRoomId,
-      if (chatRoomTitle != null) 'chatRoomTitle': chatRoomTitle,
-      if (isChatNotification || isActivityGroup) 'isActivityGroup': isActivityGroup,
-      'actionType': actionType,
-      'senderId': senderId,
-      'senderName': senderName,
-      'senderPhotoUrl': senderPhotoUrl,
-      'requestStatus': requestStatus,
-      if (eventKey != null) 'eventKey': eventKey,
-      if (messageCount > 1) 'messageCount': messageCount,
-    };
-  }
+  factory NotificationModel.fromJson(Map<String, dynamic> json) =>
+      NotificationModel.fromMap(json);
 
   Map<String, dynamic> toMap() {
     return {
@@ -171,7 +145,7 @@ class NotificationModel {
       'type': type,
       'title': title,
       'body': body,
-      'createdAt': createdAt?.toIso8601String(),
+      'createdAt': createdAt?.toUtc().toIso8601String(),
       'isRead': isRead,
       'relatedActivityId': relatedActivityId,
       'relatedCommunityId': relatedCommunityId,
@@ -188,6 +162,8 @@ class NotificationModel {
       'messageCount': messageCount,
     };
   }
+
+  Map<String, dynamic> toJson() => toMap();
 
   NotificationModel copyWith({
     String? id,

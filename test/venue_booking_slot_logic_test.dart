@@ -225,11 +225,18 @@ void main() {
     });
 
     test('8. Bug 2 Verification: Today at 6 AM, 12 PM, 7 PM, 10 PM & Midnight IST', () {
-      const dateStr = '2026-12-15';
+      final targetDate = DateTime.now().toUtc().add(const Duration(days: 7));
+      final dateStr =
+          '${targetDate.year.toString().padLeft(4, '0')}-${targetDate.month.toString().padLeft(2, '0')}-${targetDate.day.toString().padLeft(2, '0')}';
       const opHours = '06:00 AM - 11:00 PM';
 
-      DateTime utcForIstTime(int hour, int minute) =>
-          DateTime.utc(2026, 12, 15, hour, minute).subtract(const Duration(minutes: 330));
+      DateTime utcForIstTime(int hour, int minute) => DateTime.utc(
+            targetDate.year,
+            targetDate.month,
+            targetDate.day,
+            hour,
+            minute,
+          ).subtract(const Duration(minutes: 330));
 
       // At 6:00 AM IST: 06:00 AM is already started -> PAST, 06:30 AM -> AVAILABLE
       final slots6am = repo.generateGranularSlots(
@@ -311,10 +318,13 @@ void main() {
       );
       expect(slotsMidnight.every((s) => s.status == 'AVAILABLE'), true);
 
+      final prevDate = targetDate.subtract(const Duration(days: 1));
+      final prevDateStr =
+          '${prevDate.year.toString().padLeft(4, '0')}-${prevDate.month.toString().padLeft(2, '0')}-${prevDate.day.toString().padLeft(2, '0')}';
       final yesterdaySlotsAtMidnight = repo.generateGranularSlots(
         venueId: 'venue_1',
         court: court,
-        dateStr: '2026-12-14',
+        dateStr: prevDateStr,
         operatingHours: opHours,
         activeBookings: const [],
         nowUtcOverride: utcForIstTime(0, 0),

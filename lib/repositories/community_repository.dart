@@ -1,16 +1,9 @@
 import 'dart:async';
-import 'dart:convert';
-import 'package:cloud_firestore/cloud_firestore.dart';
-import 'package:firebase_auth/firebase_auth.dart';
-import 'package:firebase_storage/firebase_storage.dart';
 import 'package:flutter/foundation.dart';
-import 'package:http/http.dart' as http;
+import '../core/realtime/socket_service.dart';
 import '../models/chat_message_model.dart';
-import '../modules/chat/presenters/chat_hub_presenter.dart';
+import '../modules/chat/services/chat_api_service.dart';
 import '../modules/communities/controllers/communities_controller.dart';
-import '../repositories/notification_repository.dart';
-import '../services/activity_backend_service.dart';
-import '../services/firestore_service.dart';
 
 class ActivityConversationSummary {
   final String id;
@@ -20,6 +13,7 @@ class ActivityConversationSummary {
   final DateTime? lastMessageTime;
   final int participantCount;
   final bool isActive;
+  final int unreadCount;
 
   const ActivityConversationSummary({
     required this.id,
@@ -29,104 +23,299 @@ class ActivityConversationSummary {
     this.lastMessageTime,
     required this.participantCount,
     this.isActive = true,
+    this.unreadCount = 0,
   });
 
-  factory ActivityConversationSummary.fromFirestore(
-    DocumentSnapshot<Map<String, dynamic>> doc,
-  ) {
-    final data = doc.data() ?? {};
-    final ts = data['lastMessageTime'] ?? data['createdAt'];
-    DateTime? parsedTime;
-    if (ts is Timestamp) {
-      parsedTime = ts.toDate();
-    } else if (ts is String) {
-      parsedTime = DateTime.tryParse(ts);
-    }
-
-    final participantIds = data['participantIds'];
-    final int count = participantIds is List ? participantIds.length : 1;
-
+  factory ActivityConversationSummary.fromDto(ChatRoomSummaryDto dto) {
     return ActivityConversationSummary(
-      id: doc.id,
-      activityId: data['activityId'] as String? ?? doc.id,
-      title: data['title'] as String? ?? 'Activity Chat',
-      lastMessage: data['lastMessage'] as String? ?? 'Tap to open activity group chat',
-      lastMessageTime: parsedTime,
-      participantCount: count,
-      isActive: data['isActive'] as bool? ?? true,
+      id: dto.id,
+      activityId: dto.activityId ?? dto.id,
+      title: dto.title,
+      lastMessage: dto.lastMessageText.isNotEmpty
+          ? dto.lastMessageText
+          : 'Tap to open activity group chat',
+      lastMessageTime: dto.lastMessageAt,
+      participantCount: 1,
+      isActive: dto.isActive,
+      unreadCount: dto.unreadCount,
     );
   }
 }
 
+/// Module 5 REST + Socket.IO backed repository replacing Firestore chat collections & Storage.
 class CommunityRepository {
-  final FirestoreService _firestoreService = FirestoreService.instance;
+  static final CommunityRepository _instance = CommunityRepository._internal();
+  factory CommunityRepository() => _instance;
 
-  DocumentReference<Map<String, dynamic>> _chatRoomRef(
-    String roomId,
-    bool isActivityGroup,
-  ) {
-    return (isActivityGroup
-            ? _firestoreService.conversationsCollection
-            : _firestoreService.communityCollection)
-        .doc(roomId);
+  ChatApiService _chatApi;
+  SocketService _socket;
+
+  final Map<String, List<ChatMessageModel>> _roomMessages = {};
+  final Map<String, StreamController<List<ChatMessageModel>>> _roomControllers =
+      {};
+  final Set<String> _markedReadIds = <String>{};
+
+  CommunityRepository._internal()
+      : _chatApi = ChatApiService(),
+        _socket = SocketService.instance;
+
+  /// Injectable constructor for isolated unit tests.
+  CommunityRepository.withDependencies({
+    ChatApiService? chatApi,
+    SocketService? socket,
+  })  : _chatApi = chatApi ?? ChatApiService(),
+        _socket = socket ?? SocketService.instance;
+
+  @visibleForTesting
+  void configureForTest({
+    ChatApiService? chatApi,
+    SocketService? socket,
+  }) {
+    if (chatApi != null) _chatApi = chatApi;
+    if (socket != null) _socket = socket;
+    clearCache();
   }
 
-  /// Real-time stream of activity group conversations a user participates in
-  Stream<List<ActivityConversationSummary>> watchUserActivityConversations(String uid) {
-    if (uid.isEmpty) return Stream.value([]);
-    try {
-      return _firestoreService.conversationsCollection
-          .where('participantIds', arrayContains: uid)
-          .snapshots()
-          .map((snapshot) {
-        final list = snapshot.docs
-            .map(ActivityConversationSummary.fromFirestore)
-            .where((c) => c.isActive)
-            .toList();
-        list.sort((a, b) {
-          final aMs = a.lastMessageTime?.millisecondsSinceEpoch ?? 0;
-          final bMs = b.lastMessageTime?.millisecondsSinceEpoch ?? 0;
-          return bMs.compareTo(aMs);
-        });
-        return list;
-      }).handleError((error) {
-        debugPrint('Error in watchUserActivityConversations stream: $error');
-        return <ActivityConversationSummary>[];
-      });
-    } catch (e) {
-      debugPrint('[CommunityRepository] watchUserActivityConversations uninitialized: $e');
-      return Stream.value(<ActivityConversationSummary>[]);
+  void clearCache() {
+    _roomMessages.clear();
+    _markedReadIds.clear();
+    for (final ctrl in _roomControllers.values) {
+      if (!ctrl.isClosed) ctrl.close();
     }
+    _roomControllers.clear();
   }
 
-  /// Real-time stream of community or activity-group messages ordered by creation time
+  /// Real-time + REST stream of active activity group conversations for [uid].
+  Stream<List<ActivityConversationSummary>> watchUserActivityConversations(
+    String uid,
+  ) {
+    if (uid.isEmpty) return Stream.value(const []);
+
+    late StreamController<List<ActivityConversationSummary>> controller;
+    StreamSubscription<Map<String, dynamic>>? roomUpdSub;
+    StreamSubscription<Map<String, dynamic>>? actUpdSub;
+    bool disposed = false;
+    List<ActivityConversationSummary> currentList = [];
+
+    Future<void> loadRooms() async {
+      try {
+        final rooms = await _chatApi.listRooms();
+        final list = rooms
+            .where((r) => r.roomType == 'activity_group' && r.isActive)
+            .map(ActivityConversationSummary.fromDto)
+            .toList()
+          ..sort((a, b) {
+            final aMs = a.lastMessageTime?.millisecondsSinceEpoch ?? 0;
+            final bMs = b.lastMessageTime?.millisecondsSinceEpoch ?? 0;
+            return bMs.compareTo(aMs);
+          });
+        currentList = list;
+        if (!disposed && !controller.isClosed) {
+          controller.add(List.unmodifiable(list));
+        }
+      } catch (e) {
+        debugPrint('[CommunityRepository] watchUserActivityConversations error: $e');
+        if (!disposed && !controller.isClosed && currentList.isEmpty) {
+          controller.add(const []);
+        }
+      }
+    }
+
+    controller = StreamController<List<ActivityConversationSummary>>(
+      onListen: () {
+        unawaited(_socket.connect());
+        loadRooms();
+        roomUpdSub = _socket.onRoomUpdated.listen((evt) {
+          final roomId = evt['roomId']?.toString() ?? '';
+          if (roomId.isEmpty) return;
+          final idx = currentList.indexWhere((c) => c.id == roomId);
+          if (idx == -1) {
+            loadRooms();
+            return;
+          }
+          final prev = currentList[idx];
+          final updated = ActivityConversationSummary(
+            id: prev.id,
+            activityId: prev.activityId,
+            title: prev.title,
+            lastMessage: evt['lastMessageText']?.toString() ?? prev.lastMessage,
+            lastMessageTime: DateTime.tryParse(
+                  evt['lastMessageAt']?.toString() ?? '',
+                )?.toLocal() ??
+                DateTime.now(),
+            participantCount: prev.participantCount,
+            isActive: evt['isActive'] is bool ? evt['isActive'] as bool : prev.isActive,
+            unreadCount: prev.unreadCount,
+          );
+          currentList = List.of(currentList)
+            ..[idx] = updated
+            ..removeWhere((c) => !c.isActive);
+          currentList.sort((a, b) {
+            final aMs = a.lastMessageTime?.millisecondsSinceEpoch ?? 0;
+            final bMs = b.lastMessageTime?.millisecondsSinceEpoch ?? 0;
+            return bMs.compareTo(aMs);
+          });
+          if (!disposed && !controller.isClosed) {
+            controller.add(List.unmodifiable(currentList));
+          }
+        });
+        actUpdSub = _socket.onActivityUpdated.listen((_) {
+          if (!disposed) loadRooms();
+        });
+      },
+      onCancel: () {
+        disposed = true;
+        roomUpdSub?.cancel();
+        actUpdSub?.cancel();
+        if (!controller.isClosed) controller.close();
+      },
+    );
+
+    return controller.stream;
+  }
+
+  /// Real-time + REST stream of community or activity-group messages ordered oldest -> newest.
   Stream<List<ChatMessageModel>> watchCommunityMessages({
     String communityId = 'global',
     required String currentUid,
     int limit = 50,
     bool isActivityGroup = false,
   }) {
-    try {
-      return _chatRoomRef(communityId, isActivityGroup)
-          .collection('messages')
-          .orderBy('createdAt', descending: true)
-          .limit(limit)
-          .snapshots()
-          .map((snapshot) {
-        return snapshot.docs.reversed.map((doc) {
-          return ChatMessageModel.fromFirestore(doc, currentUid);
-        }).toList();
-      }).handleError((error) {
-        debugPrint('Error in watchCommunityMessages stream: $error');
-        return <ChatMessageModel>[];
-      });
-    } catch (e) {
-      debugPrint('[CommunityRepository] Firebase uninitialized: $e');
-      return Stream.value(<ChatMessageModel>[]);
+    if (communityId.isEmpty || currentUid.isEmpty) {
+      return Stream.value(const []);
+    }
+
+    StreamSubscription<Map<String, dynamic>>? msgSub;
+    StreamSubscription<Map<String, dynamic>>? receiptSub;
+    StreamSubscription<Map<String, dynamic>>? pollSub;
+    late StreamController<List<ChatMessageModel>> controller;
+    bool disposed = false;
+
+    void emitCurrent() {
+      if (disposed || controller.isClosed) return;
+      final list = _roomMessages[communityId] ?? const [];
+      controller.add(List<ChatMessageModel>.unmodifiable(list));
+    }
+
+    controller = StreamController<List<ChatMessageModel>>(
+      onListen: () {
+        _roomControllers[communityId] = controller;
+        unawaited(() async {
+          await _socket.connect();
+          unawaited(_socket.joinRoom(communityId));
+          try {
+            final fetched = await _chatApi.getRoomMessages(
+              communityId,
+              limit: limit,
+              currentUid: currentUid,
+            );
+            _roomMessages[communityId] = fetched;
+            emitCurrent();
+          } catch (e) {
+            debugPrint('[CommunityRepository] getRoomMessages error: $e');
+            emitCurrent();
+          }
+        }());
+
+        msgSub = _socket.onMessageNew.listen((raw) {
+          final room = raw['roomId']?.toString() ?? '';
+          if (room != communityId) return;
+          final msg = ChatMessageModel.fromJson(raw, currentUid: currentUid);
+          _upsertRoomMessage(
+            communityId,
+            msg,
+            clientTempId: raw['clientTempId']?.toString(),
+          );
+          emitCurrent();
+          if (!msg.isMe && msg.id.isNotEmpty && !msg.isSystem) {
+            unawaited(_socket.emitDelivered(communityId, messageIds: [msg.id]));
+          }
+        });
+
+        receiptSub = _socket.onReceiptUpdated.listen((raw) {
+          final room = raw['roomId']?.toString() ?? '';
+          final msgId = raw['messageId']?.toString() ?? '';
+          if (room != communityId || msgId.isEmpty) return;
+          final list = _roomMessages[communityId];
+          if (list == null) return;
+          final idx = list.indexWhere((m) => m.id == msgId);
+          if (idx == -1) return;
+
+          final statusRaw = raw['deliveryStatus']?.toString().toLowerCase();
+          final nextStatus = statusRaw == 'read'
+              ? ChatMessageDeliveryStatus.read
+              : statusRaw == 'delivered'
+                  ? ChatMessageDeliveryStatus.delivered
+                  : ChatMessageDeliveryStatus.sent;
+
+          final updated = list[idx].copyWith(
+            explicitDeliveryStatus: nextStatus,
+            deliveredToCount:
+                (raw['deliveredToCount'] as num?)?.toInt() ??
+                    list[idx].deliveredToCount,
+            readByCount:
+                (raw['readByCount'] as num?)?.toInt() ?? list[idx].readByCount,
+          );
+          _roomMessages[communityId] = List.of(list)..[idx] = updated;
+          emitCurrent();
+        });
+
+        pollSub = _socket.onPollUpdated.listen((raw) {
+          final room = raw['roomId']?.toString() ?? '';
+          final msgId = raw['messageId']?.toString() ?? '';
+          final summary = raw['votesSummary'];
+          if (room != communityId || msgId.isEmpty || summary is! Map) return;
+          final list = _roomMessages[communityId];
+          if (list == null) return;
+          final idx = list.indexWhere((m) => m.id == msgId);
+          if (idx == -1) return;
+
+          final nextPoll =
+              ChatPollData.fromBackendPoll(Map<String, dynamic>.from(summary));
+          _roomMessages[communityId] = List.of(list)
+            ..[idx] = list[idx].copyWith(pollData: nextPoll);
+          emitCurrent();
+        });
+      },
+      onCancel: () {
+        disposed = true;
+        msgSub?.cancel();
+        receiptSub?.cancel();
+        pollSub?.cancel();
+        if (identical(_roomControllers[communityId], controller)) {
+          _roomControllers.remove(communityId);
+        }
+        unawaited(_socket.leaveRoom(communityId));
+        if (!controller.isClosed) controller.close();
+      },
+    );
+
+    return controller.stream;
+  }
+
+  void _upsertRoomMessage(
+    String roomId,
+    ChatMessageModel message, {
+    String? clientTempId,
+  }) {
+    final list = List<ChatMessageModel>.from(_roomMessages[roomId] ?? const []);
+    if (clientTempId != null && clientTempId.isNotEmpty) {
+      list.removeWhere((m) => m.id == clientTempId);
+    }
+    final existingIdx = list.indexWhere((m) => m.id == message.id);
+    if (existingIdx != -1) {
+      list[existingIdx] = message;
+    } else {
+      list.add(message);
+    }
+    _roomMessages[roomId] = list;
+    final ctrl = _roomControllers[roomId];
+    if (ctrl != null && !ctrl.isClosed) {
+      ctrl.add(List<ChatMessageModel>.unmodifiable(list));
     }
   }
 
-  /// Send a community or activity-group text message
+  /// Send a community or activity-group text message via Socket.IO or REST fallback.
   Future<bool> sendCommunityMessage({
     String communityId = 'global',
     required String senderId,
@@ -137,162 +326,94 @@ class CommunityRepository {
     String? roomTitle,
   }) async {
     final trimmed = text.trim();
-    if (trimmed.isEmpty) return false;
-
-    try {
-      final roomRef = _chatRoomRef(communityId, isActivityGroup);
-      final msgDocRef = roomRef.collection('messages').doc();
-
-      await msgDocRef.set({
-        'senderId': senderId,
-        'senderName': senderName,
-        'senderPhotoUrl': senderPhotoUrl,
-        'text': trimmed,
-        'type': 'text',
-        'deliveredTo': [senderId],
-        'readBy': [senderId],
-        'createdAt': FieldValue.serverTimestamp(),
-      });
-
-      if (isActivityGroup) {
-        await roomRef.update({
-          'lastMessage': '$senderName: $trimmed',
-          'lastMessageTime': FieldValue.serverTimestamp(),
-        }).catchError((_) {});
-      }
-
-      unawaited(_dispatchChatMessageNotification(
-        roomId: communityId,
-        isActivityGroup: isActivityGroup,
-        senderId: senderId,
-        senderName: senderName,
-        senderPhotoUrl: senderPhotoUrl,
-        messagePreview: trimmed,
-        messageType: 'text',
-        messageId: msgDocRef.id,
-        roomTitle: roomTitle,
-      ));
-
-      debugPrint('Successfully sent message in "$communityId" (activityGroup=$isActivityGroup)');
-      return true;
-    } catch (e) {
-      debugPrint('Error sending message: $e');
+    if (trimmed.isEmpty || communityId.isEmpty || senderId.isEmpty) {
       return false;
     }
+
+    return _sendViaSocketOrRest(
+      roomId: communityId,
+      senderId: senderId,
+      payload: {
+        'type': 'text',
+        'text': trimmed,
+      },
+      restSender: (tempId) => _chatApi.sendMessage(
+        roomId: communityId,
+        type: 'text',
+        clientTempId: tempId,
+        text: trimmed,
+        currentUid: senderId,
+      ),
+    );
   }
 
-  /// Send a centered WhatsApp-style system event pill inside a group chat
+  /// System event pills are inserted server-side on Activity/Community joins & leaves.
   Future<bool> sendSystemMessage({
     required String communityId,
     required String actorId,
     required String text,
     String eventType = 'system_event',
     bool isActivityGroup = true,
-  }) async {
-    if (communityId.isEmpty || actorId.isEmpty || text.trim().isEmpty) return false;
-    try {
-      final roomRef = _chatRoomRef(communityId, isActivityGroup);
-      final msgDocRef = roomRef.collection('messages').doc();
-      await msgDocRef.set({
-        'senderId': actorId,
-        'senderName': 'System',
-        'text': text.trim(),
-        'type': 'system',
-        'eventType': eventType,
-        'deliveredTo': [actorId],
-        'readBy': [actorId],
-        'createdAt': FieldValue.serverTimestamp(),
-      });
-      if (isActivityGroup) {
-        await roomRef.update({
-          'lastMessage': text.trim(),
-          'lastMessageTime': FieldValue.serverTimestamp(),
-        }).catchError((_) {});
-      }
-      return true;
-    } catch (e) {
-      debugPrint('Error sending system message: $e');
-      return false;
-    }
-  }
+  }) async =>
+      true;
 
-  /// Upload image or video media to Firebase Storage, falling back cleanly when Storage is unavailable.
-  Future<String?> uploadChatMedia({
+  /// Uploads chat photo (<=10MB) or video (<=25MB) via `POST /api/media/upload`.
+  Future<ChatMediaUploadResult?> uploadChatMediaWithMeta({
     required String communityId,
     required dynamic mediaFile, // XFile
     bool isVideo = false,
   }) async {
-    final Uint8List bytes;
+    final List<int> bytes;
     try {
-      bytes = await mediaFile.readAsBytes();
+      final raw = await mediaFile.readAsBytes();
+      bytes = List<int>.from(raw as Iterable);
     } catch (e) {
-      debugPrint('Error reading chat media bytes: $e');
+      debugPrint('[CommunityRepository] Error reading chat media bytes: $e');
       return null;
     }
 
-    final fileName = '${DateTime.now().millisecondsSinceEpoch}_${mediaFile.name}';
-    final folder = isVideo ? 'chat_videos' : 'chat_images';
-    final contentType = isVideo ? 'video/mp4' : 'image/jpeg';
+    const maxImageBytes = 10 * 1024 * 1024;
+    const maxVideoBytes = 25 * 1024 * 1024;
+    if (!isVideo && bytes.length > maxImageBytes) {
+      debugPrint('[CommunityRepository] Image exceeds 10MB limit.');
+      return null;
+    }
+    if (isVideo && bytes.length > maxVideoBytes) {
+      debugPrint('[CommunityRepository] Video exceeds 25MB limit.');
+      return null;
+    }
 
     try {
-      final ref = FirebaseStorage.instance
-          .ref()
-          .child(folder)
-          .child(communityId)
-          .child(fileName);
-      final uploadTask = await ref.putData(
-        bytes,
-        SettableMetadata(contentType: contentType),
+      final rawName = mediaFile.name?.toString() ?? '';
+      return await _chatApi.uploadChatMedia(
+        bytes: bytes,
+        filename: rawName,
+        isVideo: isVideo,
       );
-      return await uploadTask.ref.getDownloadURL();
     } catch (e) {
-      debugPrint('Firebase Storage unavailable ($e); attempting Render media fallback...');
-    }
-
-    if (isVideo || bytes.length > 680 * 1024) {
-      debugPrint('Media fallback skipped (video=$isVideo, size=${bytes.length} bytes).');
+      debugPrint('[CommunityRepository] Media upload failed: $e');
       return null;
     }
-
-    final b64 = base64Encode(bytes);
-    try {
-      final token = await FirebaseAuth.instance.currentUser?.getIdToken();
-      if (token != null && token.isNotEmpty) {
-        final resp = await http
-            .post(
-              Uri.parse('${ActivityBackendService.baseUrl}/api/chat-media/upload'),
-              headers: {
-                'Content-Type': 'application/json',
-                'Authorization': 'Bearer $token',
-              },
-              body: jsonEncode({
-                'communityId': communityId,
-                'contentType': contentType,
-                'dataBase64': b64,
-              }),
-            )
-            .timeout(const Duration(seconds: 12));
-        if (resp.statusCode == 200) {
-          final parsed = jsonDecode(resp.body) as Map<String, dynamic>;
-          final url = parsed['url'] as String?;
-          if (url != null && url.isNotEmpty) return url;
-        }
-      }
-    } catch (e) {
-      debugPrint('Render media upload fallback skipped: $e');
-    }
-
-    // Immediate offline/pre-deploy fallback for compact JPEG photos (<650 KB)
-    return 'data:$contentType;base64,$b64';
   }
 
-  /// Upload image to Firebase Storage and return download URL
+  Future<String?> uploadChatMedia({
+    required String communityId,
+    required dynamic mediaFile,
+    bool isVideo = false,
+  }) async {
+    final res = await uploadChatMediaWithMeta(
+      communityId: communityId,
+      mediaFile: mediaFile,
+      isVideo: isVideo,
+    );
+    return res?.url;
+  }
+
   Future<String?> uploadChatImage({
     required String communityId,
-    required dynamic imageFile, // XFile
-  }) async {
-    return uploadChatMedia(communityId: communityId, mediaFile: imageFile, isVideo: false);
-  }
+    required dynamic imageFile,
+  }) =>
+      uploadChatMedia(communityId: communityId, mediaFile: imageFile, isVideo: false);
 
   /// Send an image message
   Future<bool> sendImageMessage({
@@ -301,52 +422,38 @@ class CommunityRepository {
     required String senderName,
     String? senderPhotoUrl,
     required String imageUrl,
+    String? mediaAssetId,
+    String? mediaMimeType,
+    String? mediaName,
     String text = '📷 Photo',
     bool isActivityGroup = false,
     String? roomTitle,
   }) async {
-    try {
-      final roomRef = _chatRoomRef(communityId, isActivityGroup);
-      final msgDocRef = roomRef.collection('messages').doc();
-
-      await msgDocRef.set({
-        'senderId': senderId,
-        'senderName': senderName,
-        'senderPhotoUrl': senderPhotoUrl,
-        'text': text,
+    return _sendViaSocketOrRest(
+      roomId: communityId,
+      senderId: senderId,
+      payload: {
         'type': 'image',
-        'imageUrl': imageUrl,
+        'text': text,
         'mediaUrl': imageUrl,
-        'deliveredTo': [senderId],
-        'readBy': [senderId],
-        'createdAt': FieldValue.serverTimestamp(),
-      });
-
-      if (isActivityGroup) {
-        await roomRef.update({
-          'lastMessage': '$senderName: $text',
-          'lastMessageTime': FieldValue.serverTimestamp(),
-        }).catchError((_) {});
-      }
-
-      unawaited(_dispatchChatMessageNotification(
+        if (mediaAssetId != null && mediaAssetId.isNotEmpty)
+          'mediaAssetId': mediaAssetId,
+        if (mediaMimeType != null && mediaMimeType.isNotEmpty)
+          'mediaMimeType': mediaMimeType,
+        if (mediaName != null && mediaName.isNotEmpty) 'mediaName': mediaName,
+      },
+      restSender: (tempId) => _chatApi.sendMessage(
         roomId: communityId,
-        isActivityGroup: isActivityGroup,
-        senderId: senderId,
-        senderName: senderName,
-        senderPhotoUrl: senderPhotoUrl,
-        messagePreview: text,
-        messageType: 'image',
-        messageId: msgDocRef.id,
-        roomTitle: roomTitle,
-      ));
-
-      debugPrint('Successfully sent image message in "$communityId" (activityGroup=$isActivityGroup)');
-      return true;
-    } catch (e) {
-      debugPrint('Error sending image message: $e');
-      return false;
-    }
+        type: 'image',
+        clientTempId: tempId,
+        text: text,
+        mediaAssetId: mediaAssetId,
+        mediaUrl: imageUrl,
+        mediaMimeType: mediaMimeType,
+        mediaName: mediaName,
+        currentUid: senderId,
+      ),
+    );
   }
 
   /// Send a video message
@@ -356,52 +463,37 @@ class CommunityRepository {
     required String senderName,
     String? senderPhotoUrl,
     required String mediaUrl,
+    String? mediaAssetId,
+    String? mediaMimeType,
     String? mediaName,
     bool isActivityGroup = false,
     String? roomTitle,
   }) async {
-    try {
-      final roomRef = _chatRoomRef(communityId, isActivityGroup);
-      final msgDocRef = roomRef.collection('messages').doc();
-      const summaryText = '🎥 Video';
-
-      await msgDocRef.set({
-        'senderId': senderId,
-        'senderName': senderName,
-        'senderPhotoUrl': senderPhotoUrl,
-        'text': summaryText,
+    const summaryText = '🎥 Video';
+    return _sendViaSocketOrRest(
+      roomId: communityId,
+      senderId: senderId,
+      payload: {
         'type': 'video',
+        'text': summaryText,
         'mediaUrl': mediaUrl,
-        'mediaMimeType': 'video/mp4',
-        'mediaName': ?mediaName,
-        'deliveredTo': [senderId],
-        'readBy': [senderId],
-        'createdAt': FieldValue.serverTimestamp(),
-      });
-
-      if (isActivityGroup) {
-        await roomRef.update({
-          'lastMessage': '$senderName: $summaryText',
-          'lastMessageTime': FieldValue.serverTimestamp(),
-        }).catchError((_) {});
-      }
-
-      unawaited(_dispatchChatMessageNotification(
+        'mediaMimeType': mediaMimeType ?? 'video/mp4',
+        if (mediaAssetId != null && mediaAssetId.isNotEmpty)
+          'mediaAssetId': mediaAssetId,
+        if (mediaName != null && mediaName.isNotEmpty) 'mediaName': mediaName,
+      },
+      restSender: (tempId) => _chatApi.sendMessage(
         roomId: communityId,
-        isActivityGroup: isActivityGroup,
-        senderId: senderId,
-        senderName: senderName,
-        senderPhotoUrl: senderPhotoUrl,
-        messagePreview: summaryText,
-        messageType: 'video',
-        messageId: msgDocRef.id,
-        roomTitle: roomTitle,
-      ));
-      return true;
-    } catch (e) {
-      debugPrint('Error sending video message: $e');
-      return false;
-    }
+        type: 'video',
+        clientTempId: tempId,
+        text: summaryText,
+        mediaAssetId: mediaAssetId,
+        mediaUrl: mediaUrl,
+        mediaMimeType: mediaMimeType ?? 'video/mp4',
+        mediaName: mediaName,
+        currentUid: senderId,
+      ),
+    );
   }
 
   /// Send a location pin message
@@ -414,46 +506,24 @@ class CommunityRepository {
     bool isActivityGroup = false,
     String? roomTitle,
   }) async {
-    try {
-      final roomRef = _chatRoomRef(communityId, isActivityGroup);
-      final msgDocRef = roomRef.collection('messages').doc();
-      final summaryText = '📍 ${location.name}';
-
-      await msgDocRef.set({
-        'senderId': senderId,
-        'senderName': senderName,
-        'senderPhotoUrl': senderPhotoUrl,
-        'text': summaryText,
+    final summaryText = '📍 ${location.name}';
+    return _sendViaSocketOrRest(
+      roomId: communityId,
+      senderId: senderId,
+      payload: {
         'type': 'location',
+        'text': summaryText,
         'location': location.toMap(),
-        'deliveredTo': [senderId],
-        'readBy': [senderId],
-        'createdAt': FieldValue.serverTimestamp(),
-      });
-
-      if (isActivityGroup) {
-        await roomRef.update({
-          'lastMessage': '$senderName: $summaryText',
-          'lastMessageTime': FieldValue.serverTimestamp(),
-        }).catchError((_) {});
-      }
-
-      unawaited(_dispatchChatMessageNotification(
+      },
+      restSender: (tempId) => _chatApi.sendMessage(
         roomId: communityId,
-        isActivityGroup: isActivityGroup,
-        senderId: senderId,
-        senderName: senderName,
-        senderPhotoUrl: senderPhotoUrl,
-        messagePreview: summaryText,
-        messageType: 'location',
-        messageId: msgDocRef.id,
-        roomTitle: roomTitle,
-      ));
-      return true;
-    } catch (e) {
-      debugPrint('Error sending location message: $e');
-      return false;
-    }
+        type: 'location',
+        clientTempId: tempId,
+        text: summaryText,
+        location: location,
+        currentUid: senderId,
+      ),
+    );
   }
 
   /// Create an interactive voting poll message
@@ -469,163 +539,74 @@ class CommunityRepository {
     String? roomTitle,
   }) async {
     final cleanQ = question.trim();
-    final cleanOpts = options.map((e) => e.trim()).where((e) => e.isNotEmpty).toList();
+    final cleanOpts =
+        options.map((e) => e.trim()).where((e) => e.isNotEmpty).toList();
     if (cleanQ.isEmpty || cleanOpts.length < 2) return false;
 
-    try {
-      final roomRef = _chatRoomRef(communityId, isActivityGroup);
-      final msgDocRef = roomRef.collection('messages').doc();
-      final pollOpts = <Map<String, dynamic>>[];
-      for (int i = 0; i < cleanOpts.length; i++) {
-        pollOpts.add({'id': 'opt_$i', 'text': cleanOpts[i]});
-      }
+    final pollBody = {
+      'question': cleanQ,
+      'allowMultiple': allowMultiple,
+      'options': cleanOpts,
+    };
 
-      await msgDocRef.set({
-        'senderId': senderId,
-        'senderName': senderName,
-        'senderPhotoUrl': senderPhotoUrl,
-        'text': '📊 $cleanQ',
+    return _sendViaSocketOrRest(
+      roomId: communityId,
+      senderId: senderId,
+      payload: {
         'type': 'poll',
-        'pollQuestion': cleanQ,
-        'pollOptions': pollOpts,
-        'pollVotes': <String, List<String>>{},
-        'allowMultiple': allowMultiple,
-        'deliveredTo': [senderId],
-        'readBy': [senderId],
-        'createdAt': FieldValue.serverTimestamp(),
-      });
+        'text': '📊 $cleanQ',
+        'poll': pollBody,
+      },
+      restSender: (tempId) => _chatApi.sendMessage(
+        roomId: communityId,
+        type: 'poll',
+        clientTempId: tempId,
+        text: '📊 $cleanQ',
+        poll: pollBody,
+        currentUid: senderId,
+      ),
+    );
+  }
 
-      if (isActivityGroup) {
-        await roomRef.update({
-          'lastMessage': '$senderName created a poll: $cleanQ',
-          'lastMessageTime': FieldValue.serverTimestamp(),
-        }).catchError((_) {});
+  Future<bool> _sendViaSocketOrRest({
+    required String roomId,
+    required String senderId,
+    required Map<String, dynamic> payload,
+    required Future<ChatMessageModel?> Function(String tempId) restSender,
+  }) async {
+    final tempId = 'tmp_${DateTime.now().microsecondsSinceEpoch}';
+    try {
+      if (_socket.isConnected) {
+        final ack = await _socket.sendMessage(
+          roomId: roomId,
+          payload: {
+            'clientTempId': tempId,
+            ...payload,
+          },
+        );
+        if (ack != null && ack['success'] == true && ack['message'] is Map) {
+          final saved = ChatMessageModel.fromJson(
+            Map<String, dynamic>.from(ack['message'] as Map),
+            currentUid: senderId,
+          );
+          _upsertRoomMessage(roomId, saved, clientTempId: tempId);
+          return true;
+        }
       }
 
-      unawaited(_dispatchChatMessageNotification(
-        roomId: communityId,
-        isActivityGroup: isActivityGroup,
-        senderId: senderId,
-        senderName: senderName,
-        senderPhotoUrl: senderPhotoUrl,
-        messagePreview: '📊 $cleanQ',
-        messageType: 'poll',
-        messageId: msgDocRef.id,
-        roomTitle: roomTitle,
-      ));
-      return true;
+      final saved = await restSender(tempId);
+      if (saved != null) {
+        _upsertRoomMessage(roomId, saved, clientTempId: tempId);
+        return true;
+      }
+      return false;
     } catch (e) {
-      debugPrint('Error sending poll message: $e');
+      debugPrint('[CommunityRepository] send error: $e');
       return false;
     }
   }
 
-  Future<void> _dispatchChatMessageNotification({
-    required String roomId,
-    required bool isActivityGroup,
-    required String senderId,
-    required String senderName,
-    String? senderPhotoUrl,
-    required String messagePreview,
-    required String messageType,
-    required String messageId,
-    String? roomTitle,
-  }) async {
-    try {
-      String resolvedTitle = (roomTitle ?? '').trim();
-      final recipients = <String>{};
-
-      if (isActivityGroup) {
-        final convSnap = await _firestoreService.conversationsCollection.doc(roomId).get();
-        if (convSnap.exists) {
-          final cData = convSnap.data() ?? {};
-          if (resolvedTitle.isEmpty && cData['title'] is String) {
-            resolvedTitle = (cData['title'] as String).trim();
-          }
-          final pIds = cData['participantIds'];
-          if (pIds is List) {
-            for (final id in pIds) {
-              if (id is String && id.isNotEmpty) recipients.add(id);
-            }
-          }
-        }
-        if (recipients.isEmpty || resolvedTitle.isEmpty) {
-          final actSnap = await _firestoreService.activitiesCollection.doc(roomId).get();
-          if (actSnap.exists) {
-            final aData = actSnap.data() ?? {};
-            if (resolvedTitle.isEmpty && aData['title'] is String) {
-              resolvedTitle = '${(aData['title'] as String).trim()} Chat';
-            }
-            if (aData['hostId'] is String && (aData['hostId'] as String).isNotEmpty) {
-              recipients.add(aData['hostId'] as String);
-            }
-            final pIds = aData['participantIds'];
-            if (pIds is List) {
-              for (final id in pIds) {
-                if (id is String && id.isNotEmpty) recipients.add(id);
-              }
-            }
-          }
-        }
-      } else {
-        if (resolvedTitle.isEmpty) {
-          resolvedTitle = ChatHubPresenter.discoverAndLocalCatalog[roomId]?.title ?? '';
-        }
-        if (resolvedTitle.isEmpty) {
-          final commSnap = await _firestoreService.communityCollection.doc(roomId).get();
-          if (commSnap.exists && commSnap.data()?['title'] is String) {
-            resolvedTitle = (commSnap.data()!['title'] as String).trim();
-          }
-        }
-        final membersSnap = await _firestoreService.communityCollection
-            .doc(roomId)
-            .collection('members')
-            .get();
-        for (final m in membersSnap.docs) {
-          if (m.id.isNotEmpty) recipients.add(m.id);
-        }
-      }
-
-      if (resolvedTitle.isEmpty) {
-        resolvedTitle = isActivityGroup ? 'Activity Chat' : 'Community Chat';
-      }
-
-      recipients.remove(senderId);
-      if (recipients.isEmpty) return;
-
-      final backendSent = await ActivityBackendService().notifyChatMessage(
-        roomId: roomId,
-        isActivityGroup: isActivityGroup,
-        roomTitle: resolvedTitle,
-        senderName: senderName,
-        senderPhotoUrl: senderPhotoUrl,
-        messagePreview: messagePreview,
-        messageType: messageType,
-        messageId: messageId,
-        recipientIds: recipients.toList(),
-      );
-      if (backendSent) return;
-
-      final notifRepo = NotificationRepository();
-      for (final recipientId in recipients) {
-        await notifRepo.upsertCoalescedChatNotification(
-          recipientId: recipientId,
-          roomId: roomId,
-          isActivityGroup: isActivityGroup,
-          roomTitle: resolvedTitle,
-          senderId: senderId,
-          senderName: senderName,
-          senderPhotoUrl: senderPhotoUrl,
-          messagePreview: messagePreview,
-          messageId: messageId,
-        );
-      }
-    } catch (e) {
-      debugPrint('Chat notification dispatch skipped: $e');
-    }
-  }
-
-  /// Atomically toggle or cast a user's vote on a poll message
+  /// Vote or toggle a poll option via Socket.IO or REST.
   Future<bool> voteOnPoll({
     required String communityId,
     required String messageId,
@@ -635,53 +616,45 @@ class CommunityRepository {
   }) async {
     if (communityId.isEmpty || messageId.isEmpty || uid.isEmpty) return false;
     try {
-      final msgRef = _chatRoomRef(communityId, isActivityGroup)
-          .collection('messages')
-          .doc(messageId);
-
-      await _firestoreService.db.runTransaction((tx) async {
-        final snap = await tx.get(msgRef);
-        if (!snap.exists) return;
-        final data = snap.data() ?? {};
-        final allowMultiple = data['allowMultiple'] as bool? ?? false;
-        final rawVotes = data['pollVotes'];
-        final Map<String, List<String>> nextVotes = {};
-        if (rawVotes is Map) {
-          rawVotes.forEach((k, v) {
-            if (v is List) {
-              nextVotes[k.toString()] = v.map((e) => e.toString()).toList();
-            } else if (v is String && v.isNotEmpty) {
-              nextVotes[k.toString()] = [v];
+      ChatPollData? updatedPoll;
+      if (_socket.isConnected) {
+        final ack = await _socket.emitPollVote(
+          messageId: messageId,
+          optionId: optionId,
+        );
+        if (ack != null && ack['success'] == true && ack['poll'] is Map) {
+          updatedPoll = ChatPollData.fromBackendPoll(
+            Map<String, dynamic>.from(ack['poll'] as Map),
+          );
+        }
+      }
+      updatedPoll ??= await _chatApi.votePoll(
+        messageId: messageId,
+        optionId: optionId,
+      );
+      if (updatedPoll != null) {
+        final list = _roomMessages[communityId];
+        if (list != null) {
+          final idx = list.indexWhere((m) => m.id == messageId);
+          if (idx != -1) {
+            _roomMessages[communityId] = List.of(list)
+              ..[idx] = list[idx].copyWith(pollData: updatedPoll);
+            final ctrl = _roomControllers[communityId];
+            if (ctrl != null && !ctrl.isClosed) {
+              ctrl.add(List<ChatMessageModel>.unmodifiable(_roomMessages[communityId]!));
             }
-          });
-        }
-
-        final existing = List<String>.from(nextVotes[uid] ?? const []);
-        if (allowMultiple) {
-          if (existing.contains(optionId)) {
-            existing.remove(optionId);
-          } else {
-            existing.add(optionId);
-          }
-          nextVotes[uid] = existing;
-        } else {
-          if (existing.contains(optionId)) {
-            nextVotes[uid] = [];
-          } else {
-            nextVotes[uid] = [optionId];
           }
         }
-
-        tx.update(msgRef, {'pollVotes': nextVotes});
-      });
-      return true;
+        return true;
+      }
+      return false;
     } catch (e) {
-      debugPrint('Error voting on poll: $e');
+      debugPrint('[CommunityRepository] voteOnPoll error: $e');
       return false;
     }
   }
 
-  /// Marks visible messages from other users as delivered and read by [uid] for grey/blue ticks
+  /// Marks visible messages from other users as read via Socket.IO / REST.
   Future<void> markMessagesDeliveredAndRead({
     required String communityId,
     required String uid,
@@ -689,32 +662,29 @@ class CommunityRepository {
     bool isActivityGroup = false,
   }) async {
     if (communityId.isEmpty || uid.isEmpty || messages.isEmpty) return;
+
+    final pendingIds = <String>[];
+    for (final msg in messages) {
+      if (msg.id.isEmpty || msg.isSystem) continue;
+      if (msg.senderId == uid) continue;
+      if (msg.readBy.contains(uid)) continue;
+      if (_markedReadIds.contains('$communityId:${msg.id}')) continue;
+      pendingIds.add(msg.id);
+    }
+    if (pendingIds.isEmpty) return;
+
+    for (final id in pendingIds) {
+      _markedReadIds.add('$communityId:$id');
+    }
+
     try {
-      final roomRef = _chatRoomRef(communityId, isActivityGroup);
-      final batch = _firestoreService.db.batch();
-      int pendingWrites = 0;
-
-      for (final msg in messages) {
-        if (msg.id.isEmpty || msg.isSystem) continue;
-        if (msg.senderId == uid) continue;
-        final needsDelivered = !msg.deliveredTo.contains(uid);
-        final needsRead = !msg.readBy.contains(uid);
-        if (!needsDelivered && !needsRead) continue;
-
-        final msgRef = roomRef.collection('messages').doc(msg.id);
-        batch.update(msgRef, {
-          if (needsDelivered) 'deliveredTo': FieldValue.arrayUnion([uid]),
-          if (needsRead) 'readBy': FieldValue.arrayUnion([uid]),
-        });
-        pendingWrites++;
-        if (pendingWrites >= 25) break;
+      if (_socket.isConnected) {
+        final ack = await _socket.emitRead(communityId, messageIds: pendingIds);
+        if (ack != null && ack['success'] == true) return;
       }
-
-      if (pendingWrites > 0) {
-        await batch.commit();
-      }
+      await _chatApi.markRead(roomId: communityId, messageIds: pendingIds);
     } catch (e) {
-      debugPrint('Error marking messages read/delivered: $e');
+      debugPrint('[CommunityRepository] markMessagesDeliveredAndRead error: $e');
     }
   }
 

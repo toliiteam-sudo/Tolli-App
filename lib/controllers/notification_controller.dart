@@ -1,19 +1,20 @@
 import 'dart:async';
-import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart';
+import '../controllers/auth_controller.dart';
 import '../models/notification_model.dart';
 import '../repositories/notification_repository.dart';
 import '../services/push_notification_service.dart';
 
 class NotificationController extends ChangeNotifier {
-  static final NotificationController _instance = NotificationController._internal();
+  static final NotificationController _instance =
+      NotificationController._internal();
   factory NotificationController() => _instance;
   static NotificationController get instance => _instance;
 
   NotificationRepository _repository = NotificationRepository();
 
   StreamSubscription<List<NotificationModel>>? _notificationsSubscription;
-  StreamSubscription<User?>? _authSubscription;
+  String? _boundAuthUid;
 
   List<NotificationModel> _notifications = [];
   int _unreadCount = 0;
@@ -52,7 +53,9 @@ class NotificationController extends ChangeNotifier {
 
   int unreadChatCountForRoom(String roomId, {required bool isActivityGroup}) {
     if (roomId.isEmpty) return 0;
-    return unreadChatCountsByRoom[_roomBadgeKey(roomId, isActivityGroup: isActivityGroup)] ?? 0;
+    return unreadChatCountsByRoom[
+            _roomBadgeKey(roomId, isActivityGroup: isActivityGroup)] ??
+        0;
   }
 
   int get totalUnreadActivityChatCount {
@@ -113,15 +116,22 @@ class NotificationController extends ChangeNotifier {
   }
 
   void _initAuthListener() {
-    _authSubscription?.cancel();
-    try {
-      _authSubscription = FirebaseAuth.instance.authStateChanges().listen((user) {
-        _startSubscriptionForUser(user?.uid);
-      });
-      final currentUid = FirebaseAuth.instance.currentUser?.uid;
-      _startSubscriptionForUser(currentUid);
-    } catch (e) {
-      debugPrint('NotificationController auth listener omitted in non-Firebase test environment: $e');
+    AuthController.instance.addListener(_onAuthStateChanged);
+    _boundAuthUid = AuthController.instance.isAuthenticated
+        ? AuthController.instance.currentUserId
+        : null;
+    if (_boundAuthUid != null && _boundAuthUid!.isNotEmpty) {
+      _startSubscriptionForUser(_boundAuthUid);
+    }
+  }
+
+  void _onAuthStateChanged() {
+    final nextUid = AuthController.instance.isAuthenticated
+        ? AuthController.instance.currentUserId
+        : null;
+    if (nextUid != _boundAuthUid) {
+      _boundAuthUid = nextUid;
+      _startSubscriptionForUser(nextUid);
     }
   }
 
@@ -133,7 +143,8 @@ class NotificationController extends ChangeNotifier {
       _errorMessage = null;
       notifyListeners();
 
-      _notificationsSubscription = _repository.watchNotifications(uid).listen((items) {
+      _notificationsSubscription =
+          _repository.watchNotifications(uid).listen((items) {
         _isLoading = false;
         _errorMessage = null;
         final isFirstSnapshot = !_hasHydratedInitialStream;
@@ -161,10 +172,7 @@ class NotificationController extends ChangeNotifier {
       _testRetryHandler!();
       return;
     }
-    String? uid = _currentUid;
-    try {
-      uid ??= FirebaseAuth.instance.currentUser?.uid;
-    } catch (_) {}
+    final uid = _currentUid ?? AuthController.instance.currentUserId;
     _startSubscriptionForUser(uid);
   }
 
@@ -173,7 +181,9 @@ class NotificationController extends ChangeNotifier {
     if (roomId.isEmpty) return;
     _activeChatRoomId = roomId;
     _activeChatIsActivityGroup = isActivityGroup;
-    unawaited(markRoomNotificationsAsRead(roomId, isActivityGroup: isActivityGroup));
+    unawaited(
+      markRoomNotificationsAsRead(roomId, isActivityGroup: isActivityGroup),
+    );
   }
 
   void leaveChatRoom(String roomId) {
@@ -194,7 +204,6 @@ class NotificationController extends ChangeNotifier {
         return bTime.compareTo(aTime);
       });
 
-    // Deduplicate identical IDs and identical non-empty eventKeys (preserving distinct items without eventKey)
     final Set<String> seenIds = {};
     final Set<String> seenEventKeys = {};
     final List<NotificationModel> deduped = [];
@@ -211,7 +220,6 @@ class NotificationController extends ChangeNotifier {
         continue;
       }
 
-      // Active-room suppression: auto-read incoming chat notifications for currently open room
       if (!item.isRead &&
           item.isChatNotification &&
           _activeChatRoomId != null &&
@@ -251,7 +259,7 @@ class NotificationController extends ChangeNotifier {
       notifyListeners();
     }
 
-    await _repository.markAsRead(notificationId);
+    unawaited(_repository.markAsRead(notificationId));
   }
 
   Future<void> markAllAsRead() async {
@@ -259,12 +267,9 @@ class NotificationController extends ChangeNotifier {
     _unreadCount = 0;
     notifyListeners();
 
-    String uid = '';
-    try {
-      uid = FirebaseAuth.instance.currentUser?.uid ?? '';
-    } catch (_) {}
+    final uid = _currentUid ?? AuthController.instance.currentUserId ?? '';
     if (uid.isNotEmpty) {
-      await _repository.markAllAsRead(uid);
+      unawaited(_repository.markAllAsRead(uid));
     }
   }
 
@@ -273,21 +278,19 @@ class NotificationController extends ChangeNotifier {
     _unreadCount = 0;
     notifyListeners();
 
-    String uid = '';
-    try {
-      uid = FirebaseAuth.instance.currentUser?.uid ?? '';
-    } catch (_) {}
+    final uid = _currentUid ?? AuthController.instance.currentUserId ?? '';
     if (uid.isNotEmpty) {
-      await _repository.clearAllNotifications(uid);
+      unawaited(_repository.clearAllNotifications(uid));
     }
   }
 
   Future<void> deleteNotificationById(String notificationId) async {
     if (notificationId.isEmpty) return;
-    _notifications = _notifications.where((n) => n.id != notificationId).toList();
+    _notifications =
+        _notifications.where((n) => n.id != notificationId).toList();
     _unreadCount = _notifications.where((n) => !n.isRead).length;
     notifyListeners();
-    await _repository.deleteNotification(notificationId);
+    unawaited(_repository.deleteNotification(notificationId));
   }
 
   Future<void> markRoomNotificationsAsRead(
@@ -316,27 +319,25 @@ class NotificationController extends ChangeNotifier {
       notifyListeners();
     }
 
-    String uid = '';
-    try {
-      uid = FirebaseAuth.instance.currentUser?.uid ?? '';
-    } catch (_) {}
+    final uid = _currentUid ?? AuthController.instance.currentUserId ?? '';
     if (uid.isNotEmpty) {
-      await _repository.markRoomNotificationsAsRead(
+      unawaited(_repository.markRoomNotificationsAsRead(
         recipientUid: uid,
         roomId: roomId,
         isActivityGroup: isActivityGroup,
-      );
+      ));
     }
   }
 
-  /// Remove a handled join-request notification (and any duplicate requests from the same sender/activity)
   Future<void> removeJoinRequestNotification({
     String? notificationId,
     String? activityId,
     String? senderId,
   }) async {
     _notifications = _notifications.where((n) {
-      if (notificationId != null && notificationId.isNotEmpty && n.id == notificationId) {
+      if (notificationId != null &&
+          notificationId.isNotEmpty &&
+          n.id == notificationId) {
         return false;
       }
       if (n.type == NotificationTypes.joinRequest &&
@@ -353,26 +354,22 @@ class NotificationController extends ChangeNotifier {
     _unreadCount = _notifications.where((n) => !n.isRead).length;
     notifyListeners();
 
-    String uid = '';
-    try {
-      uid = FirebaseAuth.instance.currentUser?.uid ?? '';
-    } catch (_) {}
-
+    final uid = _currentUid ?? AuthController.instance.currentUserId ?? '';
     if (uid.isNotEmpty) {
-      await _repository.deleteJoinRequestNotifications(
+      unawaited(_repository.deleteJoinRequestNotifications(
         recipientUid: uid,
         notificationId: notificationId,
         activityId: activityId,
         senderUid: senderId,
-      );
+      ));
     } else if (notificationId != null && notificationId.isNotEmpty) {
-      await _repository.deleteNotification(notificationId);
+      unawaited(_repository.deleteNotification(notificationId));
     }
   }
 
   @override
   void dispose() {
-    _authSubscription?.cancel();
+    AuthController.instance.removeListener(_onAuthStateChanged);
     _notificationsSubscription?.cancel();
     super.dispose();
   }

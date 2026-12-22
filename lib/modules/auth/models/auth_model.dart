@@ -1,5 +1,3 @@
-import 'package:firebase_auth/firebase_auth.dart';
-
 enum UsernameValidationStatus {
   idle,
   invalid,
@@ -59,13 +57,9 @@ class AuthModel {
 
   String? get photoUrl => avatarUrl ?? googlePhotoUrl;
 
-  /// Resolves the active user identifier (MySQL backend ID first, Firebase UID fallback).
+  /// Resolves the active user identifier (MySQL backend ID first).
   String get uid {
     if (userId != null && userId!.isNotEmpty) return userId!;
-    try {
-      final user = FirebaseAuth.instance.currentUser;
-      if (user != null && user.uid.isNotEmpty) return user.uid;
-    } catch (_) {}
     if (username.isNotEmpty) return username;
     if (email.contains('@')) return email.split('@').first;
     return 'user_anonymous';

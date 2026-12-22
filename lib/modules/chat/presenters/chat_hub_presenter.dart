@@ -5,6 +5,7 @@ import '../../../constants/app_colors.dart';
 import '../../../controllers/activities_controller.dart';
 import '../../../controllers/auth_controller.dart';
 import '../../../controllers/notification_controller.dart';
+import '../../../core/realtime/socket_service.dart';
 import '../../../models/activity_model.dart';
 import '../../../repositories/community_repository.dart';
 import '../../../utils/activity_schedule_validator.dart';
@@ -24,8 +25,8 @@ class ChatHubPresenter extends ChangeNotifier {
   final Map<String, int> _messageUnreadByRoom = {};
   final Map<String, String> _latestPreviewByRoom = {};
   final Map<String, String> _latestTimeByRoom = {};
-  final Map<String, StreamSubscription<List<ChatMessageModel>>> _roomMsgSubs = {};
   StreamSubscription<List<ActivityConversationSummary>>? _conversationsSubscription;
+  StreamSubscription<Map<String, dynamic>>? _roomUpdateSub;
 
   /// Dynamic catalog map backed by `GET /api/communities` (replacing hardcoded mocks).
   static Map<String, ChatGroupItem> get discoverAndLocalCatalog {
@@ -61,15 +62,8 @@ class ChatHubPresenter extends ChangeNotifier {
     _communitiesController.removeListener(_onCommunitiesChanged);
     NotificationController.instance.removeListener(_onNotificationsChanged);
     _conversationsSubscription?.cancel();
-    _clearRoomMessageSubs();
+    _roomUpdateSub?.cancel();
     super.dispose();
-  }
-
-  void _clearRoomMessageSubs() {
-    for (final sub in _roomMsgSubs.values) {
-      sub.cancel();
-    }
-    _roomMsgSubs.clear();
   }
 
   void selectTab(ChatFilterTab tab) {
@@ -108,7 +102,7 @@ class ChatHubPresenter extends ChangeNotifier {
 
   void _bindStreams() {
     _conversationsSubscription?.cancel();
-    _clearRoomMessageSubs();
+    _roomUpdateSub?.cancel();
     _messageUnreadByRoom.clear();
     final uid = _currentUid();
 
@@ -123,68 +117,33 @@ class ChatHubPresenter extends ChangeNotifier {
 
     _conversationsSubscription = _communityRepo.watchUserActivityConversations(uid).listen((convs) {
       _activityConversations = convs;
+      for (final conv in convs) {
+        if (conv.unreadCount > 0) {
+          _messageUnreadByRoom['act:${conv.id}'] = conv.unreadCount;
+        }
+      }
       _syncRoomUnreadWatchers();
+      notifyListeners();
+    });
+
+    _roomUpdateSub = SocketService.instance.onRoomUpdated.listen((evt) {
+      final roomId = evt['roomId']?.toString() ?? '';
+      final text = evt['lastMessageText']?.toString() ?? '';
+      if (roomId.isEmpty || text.isEmpty) return;
+      final isJoinedCommunity = _joinedCommunityIds.contains(roomId);
+      final key = isJoinedCommunity ? 'comm:$roomId' : 'act:$roomId';
+      _latestPreviewByRoom[key] = text;
+      _latestTimeByRoom[key] = 'Just now';
       notifyListeners();
     });
     _syncRoomUnreadWatchers();
   }
 
   void _syncRoomUnreadWatchers() {
-    final uid = _currentUid();
-    if (uid.isEmpty) return;
-
-    final desired = <String, bool>{};
-    for (final id in _joinedCommunityIds) {
-      desired['comm:$id'] = false;
-    }
-    for (final act in _activitiesController.userActivities) {
-      if (isActivityActive(act)) {
-        desired['act:${act.id}'] = true;
-      }
-    }
     for (final conv in _activityConversations) {
-      if (conv.isActive) {
-        desired['act:${conv.id}'] = true;
+      if (conv.unreadCount > 0) {
+        _messageUnreadByRoom['act:${conv.id}'] = conv.unreadCount;
       }
-    }
-
-    for (final staleKey in _roomMsgSubs.keys.where((k) => !desired.containsKey(k)).toList()) {
-      _roomMsgSubs.remove(staleKey)?.cancel();
-      _messageUnreadByRoom.remove(staleKey);
-    }
-
-    for (final entry in desired.entries) {
-      final key = entry.key;
-      if (_roomMsgSubs.containsKey(key)) continue;
-      final isGroup = entry.value;
-      final roomId = key.substring(key.indexOf(':') + 1);
-      _roomMsgSubs[key] = _communityRepo
-          .watchCommunityMessages(
-        communityId: roomId,
-        currentUid: uid,
-        limit: 40,
-        isActivityGroup: isGroup,
-      )
-          .listen((msgs) {
-        int unread = 0;
-        ChatMessageModel? lastNonSystem;
-        for (final m in msgs) {
-          if (!m.isSystem) {
-            lastNonSystem = m;
-            if (m.senderId != uid && !m.readBy.contains(uid)) {
-              unread++;
-            }
-          }
-        }
-        _messageUnreadByRoom[key] = unread;
-        if (lastNonSystem != null) {
-          _latestPreviewByRoom[key] = lastNonSystem.isMe
-              ? 'You: ${lastNonSystem.text}'
-              : '${lastNonSystem.sender}: ${lastNonSystem.text}';
-          _latestTimeByRoom[key] = lastNonSystem.time;
-        }
-        notifyListeners();
-      });
     }
   }
 

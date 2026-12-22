@@ -11,15 +11,15 @@ import 'api_exception.dart';
 class ApiClient {
   static final ApiClient instance = ApiClient._internal();
 
-  http.Client _httpClient;
+  http.Client? _httpClient;
   TokenStorage _tokenStorage;
   String _baseUrl;
   VoidCallback? onSessionExpired;
+  VoidCallback? onTokenRefreshed;
   Future<bool>? _refreshInFlight;
 
   ApiClient._internal()
-      : _httpClient = http.Client(),
-        _tokenStorage = SecureTokenStorage(),
+      : _tokenStorage = SecureTokenStorage(),
         _baseUrl = ApiConfig.normalizedBaseUrl;
 
   /// Injectable constructor for isolated testing.
@@ -28,9 +28,12 @@ class ApiClient {
     TokenStorage? tokenStorage,
     String? baseUrl,
     this.onSessionExpired,
-  })  : _httpClient = httpClient ?? http.Client(),
+    this.onTokenRefreshed,
+  })  : _httpClient = httpClient,
         _tokenStorage = tokenStorage ?? SecureTokenStorage(),
         _baseUrl = (baseUrl ?? ApiConfig.normalizedBaseUrl).replaceAll(RegExp(r'/+$'), '');
+
+  http.Client get _client => _httpClient ??= http.Client();
 
   TokenStorage get tokenStorage => _tokenStorage;
   String get baseUrl => _baseUrl;
@@ -40,11 +43,13 @@ class ApiClient {
     TokenStorage? tokenStorage,
     String? baseUrl,
     VoidCallback? onSessionExpired,
+    VoidCallback? onTokenRefreshed,
   }) {
     if (httpClient != null) _httpClient = httpClient;
     if (tokenStorage != null) _tokenStorage = tokenStorage;
     if (baseUrl != null) _baseUrl = baseUrl.replaceAll(RegExp(r'/+$'), '');
     if (onSessionExpired != null) this.onSessionExpired = onSessionExpired;
+    if (onTokenRefreshed != null) this.onTokenRefreshed = onTokenRefreshed;
   }
 
   Uri _buildUri(String path, [Map<String, dynamic>? query]) {
@@ -159,7 +164,7 @@ class ApiClient {
       request.files.add(
         http.MultipartFile.fromBytes(fileField, fileBytes, filename: filename),
       );
-      return _httpClient
+      return _client
           .send(request)
           .timeout(timeout ?? ApiConfig.uploadTimeout);
     }
@@ -215,15 +220,15 @@ class ApiClient {
       final encoded = body != null ? jsonEncode(body) : null;
       switch (method) {
         case 'GET':
-          return _httpClient.get(uri, headers: headers).timeout(effectiveTimeout);
+          return _client.get(uri, headers: headers).timeout(effectiveTimeout);
         case 'POST':
-          return _httpClient.post(uri, headers: headers, body: encoded).timeout(effectiveTimeout);
+          return _client.post(uri, headers: headers, body: encoded).timeout(effectiveTimeout);
         case 'PATCH':
-          return _httpClient.patch(uri, headers: headers, body: encoded).timeout(effectiveTimeout);
+          return _client.patch(uri, headers: headers, body: encoded).timeout(effectiveTimeout);
         case 'PUT':
-          return _httpClient.put(uri, headers: headers, body: encoded).timeout(effectiveTimeout);
+          return _client.put(uri, headers: headers, body: encoded).timeout(effectiveTimeout);
         case 'DELETE':
-          return _httpClient.delete(uri, headers: headers, body: encoded).timeout(effectiveTimeout);
+          return _client.delete(uri, headers: headers, body: encoded).timeout(effectiveTimeout);
         default:
           throw UnsupportedError('Unsupported HTTP method: $method');
       }
@@ -268,7 +273,7 @@ class ApiClient {
     }
 
     try {
-      final response = await _httpClient
+      final response = await _client
           .post(
             _buildUri('/api/auth/refresh'),
             headers: const {
@@ -297,6 +302,7 @@ class ApiClient {
           refreshToken: newRefresh,
           userId: uid,
         );
+        onTokenRefreshed?.call();
         return true;
       }
     } catch (e) {

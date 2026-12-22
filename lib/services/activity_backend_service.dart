@@ -88,37 +88,4 @@ class ActivityBackendService {
       visitorId: visitorId,
     );
   }
-
-  // Compatibility hooks preserved for Notification / Chat modules until Module 5:
-  Future<bool> notifyActivityUpdated({
-    required String activityId,
-    required String activityTitle,
-    required String summary,
-    required List<String> recipientIds,
-  }) async =>
-      true;
-
-  Future<bool> notifyActivityCancelled({
-    required String activityId,
-    required String activityTitle,
-    required List<String> recipientIds,
-  }) async =>
-      true;
-
-  Future<bool> notifyChatMessage({
-    required String roomId,
-    required bool isActivityGroup,
-    required String roomTitle,
-    required String senderName,
-    String? senderPhotoUrl,
-    required String messagePreview,
-    String messageType = 'text',
-    String? messageId,
-    required List<String> recipientIds,
-  }) async =>
-      false;
-
-  Future<bool> markNotificationReadRemote(String notificationId) async => true;
-  Future<bool> markAllNotificationsReadRemote() async => true;
-  Future<bool> clearAllNotificationsRemote() async => true;
 }

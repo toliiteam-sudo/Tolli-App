@@ -1,4 +1,3 @@
-import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -6,6 +5,7 @@ import '../constants/app_assets.dart';
 import '../constants/app_colors.dart';
 import '../constants/app_typography.dart';
 import '../controllers/activities_controller.dart';
+import '../controllers/auth_controller.dart';
 import '../models/activity_model.dart';
 import '../utils/app_transitions.dart';
 import 'activity_detail_screen.dart';
@@ -44,7 +44,7 @@ class _SearchScreenState extends State<SearchScreen> {
   }
 
   String get _recentSearchesKey {
-    final uid = FirebaseAuth.instance.currentUser?.uid ?? 'guest';
+    final uid = AuthController.instance.currentUserId ?? 'guest';
     return 'recent_searches_$uid';
   }
 

@@ -1,9 +1,9 @@
 import 'dart:async';
-import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import '../../../controllers/auth_controller.dart';
 import '../../../controllers/notification_controller.dart';
+import '../../../core/realtime/socket_service.dart';
 import '../../../models/activity_model.dart';
 import '../../../repositories/activity_repository.dart';
 import '../../../repositories/community_repository.dart';
@@ -44,28 +44,14 @@ class ChatRoomPresenter extends ChangeNotifier {
   bool get isUploadingMedia => _isUploadingMedia;
   bool get isSending => _isSending;
 
-  String get currentUid {
-    try {
-      return FirebaseAuth.instance.currentUser?.uid ?? '';
-    } catch (_) {
-      return '';
-    }
-  }
+  String get currentUid => AuthController.instance.currentUserId ?? '';
 
   String get _senderName {
     final name = AuthController.instance.state.displayName.trim();
     return name.isNotEmpty ? name : 'Player';
   }
 
-  String? get _senderPhotoUrl {
-    final avatar = AuthController.instance.state.avatarUrl;
-    if (avatar != null && avatar.isNotEmpty) return avatar;
-    try {
-      return FirebaseAuth.instance.currentUser?.photoURL;
-    } catch (_) {
-      return null;
-    }
-  }
+  String? get _senderPhotoUrl => AuthController.instance.state.photoUrl;
 
   String get _effectiveRoomTitle {
     if (_activity != null && _activity!.title.trim().isNotEmpty) {
@@ -122,10 +108,19 @@ class ChatRoomPresenter extends ChangeNotifier {
   @override
   void dispose() {
     NotificationController.instance.leaveChatRoom(roomId);
+    unawaited(SocketService.instance.emitTypingStop(roomId));
     _messagesSub?.cancel();
     _activitySub?.cancel();
     _participantsSub?.cancel();
     super.dispose();
+  }
+
+  void emitTypingStart() {
+    unawaited(SocketService.instance.emitTypingStart(roomId));
+  }
+
+  void emitTypingStop() {
+    unawaited(SocketService.instance.emitTypingStop(roomId));
   }
 
   Future<bool> sendText(String rawText) async {
@@ -164,19 +159,22 @@ class ChatRoomPresenter extends ChangeNotifier {
       _isUploadingMedia = true;
       notifyListeners();
 
-      final url = await _communityRepo.uploadChatMedia(
+      final uploaded = await _communityRepo.uploadChatMediaWithMeta(
         communityId: roomId,
         mediaFile: file,
         isVideo: false,
       );
-      if (url == null) return 'Failed to upload photo. Please try again.';
+      if (uploaded == null) return 'Failed to upload photo. Please try again.';
 
       await _communityRepo.sendImageMessage(
         communityId: roomId,
         senderId: currentUid,
         senderName: _senderName,
         senderPhotoUrl: _senderPhotoUrl,
-        imageUrl: url,
+        imageUrl: uploaded.url,
+        mediaAssetId: uploaded.mediaId,
+        mediaMimeType: uploaded.mimeType,
+        mediaName: file.name,
         isActivityGroup: isActivityGroup,
         roomTitle: _effectiveRoomTitle,
       );
@@ -202,19 +200,21 @@ class ChatRoomPresenter extends ChangeNotifier {
       _isUploadingMedia = true;
       notifyListeners();
 
-      final url = await _communityRepo.uploadChatMedia(
+      final uploaded = await _communityRepo.uploadChatMediaWithMeta(
         communityId: roomId,
         mediaFile: file,
         isVideo: true,
       );
-      if (url == null) return 'Failed to upload video. Please try again.';
+      if (uploaded == null) return 'Failed to upload video. Please try again.';
 
       await _communityRepo.sendVideoMessage(
         communityId: roomId,
         senderId: currentUid,
         senderName: _senderName,
         senderPhotoUrl: _senderPhotoUrl,
-        mediaUrl: url,
+        mediaUrl: uploaded.url,
+        mediaAssetId: uploaded.mediaId,
+        mediaMimeType: uploaded.mimeType ?? 'video/mp4',
         mediaName: file.name,
         isActivityGroup: isActivityGroup,
         roomTitle: _effectiveRoomTitle,
