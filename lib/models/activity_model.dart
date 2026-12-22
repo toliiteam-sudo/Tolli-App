@@ -95,6 +95,7 @@ class ActivityModel {
   final bool allowWaitlist;
   final bool isPrivate;
   final String? linkedBookingId;
+  final String? shareUrl;
 
   const ActivityModel({
     required this.id,
@@ -133,6 +134,7 @@ class ActivityModel {
     this.allowWaitlist = false,
     this.isPrivate = false,
     this.linkedBookingId,
+    this.shareUrl,
   });
 
   DateTime? get endTimestamp =>
@@ -401,6 +403,10 @@ class ActivityModel {
       allowWaitlist: data['allowWaitlist'] == true || data['allow_waitlist'] == 1,
       isPrivate: data['isPrivate'] == true || data['is_private'] == 1,
       linkedBookingId: (data['linkedBookingId'] ?? data['linked_booking_id'])?.toString(),
+      shareUrl: () {
+        final raw = (data['shareUrl'] ?? data['share_url'])?.toString().trim();
+        return (raw != null && raw.isNotEmpty) ? raw : null;
+      }(),
     );
   }
 
@@ -437,6 +443,7 @@ class ActivityModel {
       'isPrivate': isPrivate,
       if (linkedBookingId != null && linkedBookingId!.isNotEmpty)
         'linkedBookingId': linkedBookingId,
+      if (shareUrl != null && shareUrl!.isNotEmpty) 'shareUrl': shareUrl,
     };
 
     if (date != null) {
@@ -484,6 +491,7 @@ class ActivityModel {
     bool? allowWaitlist,
     bool? isPrivate,
     String? linkedBookingId,
+    String? shareUrl,
   }) {
     return ActivityModel(
       id: id ?? this.id,
@@ -522,6 +530,7 @@ class ActivityModel {
       allowWaitlist: allowWaitlist ?? this.allowWaitlist,
       isPrivate: isPrivate ?? this.isPrivate,
       linkedBookingId: linkedBookingId ?? this.linkedBookingId,
+      shareUrl: shareUrl ?? this.shareUrl,
     );
   }
 }

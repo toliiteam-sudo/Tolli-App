@@ -52,22 +52,39 @@ void main() {
   }
 
   group('Feature 1 — Activity Share Links & Deep Linking', () {
-    test('1. Canonical share URL reuses existing Activity document ID without duplicates', () {
+    test('1. Canonical share URL uses tolii.in/g/<id> fallback and prefers server shareUrl', () {
       const id = 'abc123_cricket';
       final url1 = DeepLinkService.buildActivityShareUrl(id);
       final url2 = DeepLinkService.buildActivityShareUrl(' $id ');
 
-      expect(url1, equals('https://api.tolii.in/activity/abc123_cricket'));
+      expect(url1, equals('https://tolii.in/g/abc123_cricket'));
       expect(url2, equals(url1));
+      expect(
+        DeepLinkService.buildActivityShareUrl(id, shareUrl: 'https://tolii.in/g/custom_short'),
+        equals('https://tolii.in/g/custom_short'),
+      );
     });
 
-    test('2. Share message includes canonical api.tolii.in link and readable metadata without private info', () {
+    test('2. Share message prefers activity.shareUrl, avoids duplicate venue name, and hides private info', () {
       final activity = buildActivity(id: 'act_share_01', title: 'Sunday Pickleball');
       final message = ToliShareService.buildActivityShareMessage(activity);
 
       expect(message, contains('Sunday Pickleball'));
-      expect(message, contains('https://api.tolii.in/activity/act_share_01'));
+      expect(message, contains('https://tolii.in/g/act_share_01'));
       expect(message, isNot(contains('host_1')));
+
+      final dedupedVenueActivity = ActivityModel.fromJson({
+        'id': 'act_share_dup',
+        'title': 'Morning Cricket',
+        'venueName': 'Sports Arena Sidsar',
+        'venueLocation': 'Sports Arena Sidsar, Sidsar Road',
+        'city': 'Bhavnagar',
+        'shareUrl': 'https://tolii.in/g/short_dup_9',
+      });
+      final dedupedMsg = ToliShareService.buildActivityShareMessage(dedupedVenueActivity);
+      expect(dedupedMsg, contains('Sports Arena Sidsar · Bhavnagar'));
+      expect(dedupedMsg, isNot(contains('Sports Arena Sidsar, Sports Arena Sidsar')));
+      expect(dedupedMsg, contains('https://tolii.in/g/short_dup_9'));
     });
 
     testWidgets('3. Share Activity sheet renders WhatsApp, Instagram / More Apps, and Copy Link options and copies canonical URL',
@@ -109,12 +126,12 @@ void main() {
       expect(find.text('WhatsApp'), findsOneWidget);
       expect(find.textContaining('Instagram'), findsOneWidget);
       expect(find.text('Copy Link'), findsOneWidget);
-      expect(find.text('https://api.tolii.in/activity/act_widget_99'), findsOneWidget);
+      expect(find.text('https://tolii.in/g/act_widget_99'), findsOneWidget);
 
       await tester.tap(find.text('Copy Link'));
       await tester.pumpAndSettle();
 
-      expect(copiedText, equals('https://api.tolii.in/activity/act_widget_99'));
+      expect(copiedText, equals('https://tolii.in/g/act_widget_99'));
       expect(find.text('Link copied successfully'), findsOneWidget);
     });
 
@@ -150,10 +167,18 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(sharedWhatsAppText, isNotNull);
-      expect(sharedWhatsAppText, contains('https://api.tolii.in/activity/act_wa_55'));
+      expect(sharedWhatsAppText, contains('https://tolii.in/g/act_wa_55'));
     });
 
-    test('5. DeepLinkService extracts Activity ID from HTTPS App/Universal Link and custom scheme', () {
+    test('5. DeepLinkService extracts Activity ID from /g/, /activity/, and custom schemes', () {
+      expect(
+        DeepLinkService.extractActivityId('https://tolii.in/g/short99?utm=wa'),
+        equals('short99'),
+      );
+      expect(
+        DeepLinkService.extractActivityId('https://tolii.in/activity/abc123'),
+        equals('abc123'),
+      );
       expect(
         DeepLinkService.extractActivityId('https://api.tolii.in/activity/abc123?utm=wa'),
         equals('abc123'),
@@ -167,7 +192,11 @@ void main() {
         equals('xyz789'),
       );
       expect(
-        DeepLinkService.extractActivityId('https://api.tolii.in/other/abc123'),
+        DeepLinkService.extractActivityId('tolii://g/xyz_short'),
+        equals('xyz_short'),
+      );
+      expect(
+        DeepLinkService.extractActivityId('https://tolii.in/other/abc123'),
         isNull,
       );
       expect(DeepLinkService.extractActivityId(''), isNull);
@@ -416,7 +445,7 @@ void main() {
       expect(waitlistResult.allowWaitlist, isTrue);
     });
 
-    testWidgets('19. InvitePlayersBottomSheet Copy Link uses canonical api.tolii.in activity URL instead of legacy tolii.app',
+    testWidgets('19. InvitePlayersBottomSheet Copy Link uses canonical tolii.in/g activity URL instead of legacy tolii.app',
         (WidgetTester tester) async {
       String? copiedText;
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
@@ -447,7 +476,7 @@ void main() {
       await tester.tap(find.text('Copy Link'));
       await tester.pumpAndSettle();
 
-      expect(copiedText, equals('https://api.tolii.in/activity/invite_act_77'));
+      expect(copiedText, equals('https://tolii.in/g/invite_act_77'));
       expect(copiedText, isNot(contains('tolii.app')));
     });
   });

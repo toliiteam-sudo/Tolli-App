@@ -14,8 +14,10 @@ class DeepLinkService {
   static DeepLinkService get instance => _instance;
   DeepLinkService._internal();
 
-  static const String canonicalHost = 'api.tolii.in';
+  static const String canonicalHost = 'tolii.in';
   static const String canonicalBaseUrl = 'https://$canonicalHost';
+  static const String apiHost = 'api.tolii.in';
+  static const String apiBaseUrl = 'https://$apiHost';
   static const String renderBaseUrl = canonicalBaseUrl;
   static const String legacyRenderHost = 'tolli-app.onrender.com';
 
@@ -33,10 +35,17 @@ class DeepLinkService {
   bool get hasPendingActivity =>
       _pendingActivityId != null && _pendingActivityId!.isNotEmpty;
 
-  /// Canonical share URL for every TOLII activity
-  static String buildActivityShareUrl(String activityId) {
+  /// Canonical share URL for every TOLII activity (prefers server-provided [shareUrl]).
+  static String buildActivityShareUrl(
+    String activityId, {
+    String? shareUrl,
+  }) {
+    final trimmedShare = shareUrl?.trim();
+    if (trimmedShare != null && trimmedShare.isNotEmpty) {
+      return trimmedShare;
+    }
     final cleanId = activityId.trim();
-    return '$canonicalBaseUrl/activity/${Uri.encodeComponent(cleanId)}';
+    return '$canonicalBaseUrl/g/${Uri.encodeComponent(cleanId)}';
   }
 
   /// Extracts an Activity ID from supported App Links, Universal Links, or custom schemes.
@@ -45,28 +54,32 @@ class DeepLinkService {
     final uri = Uri.tryParse(rawUrl.trim());
     if (uri == null) return null;
 
-    // 1. Custom scheme: tolii://activity/<id> or tolli://activity/<id>
+    // 1. Custom scheme: tolii://activity/<id>, tolii://g/<id>, or tolli://activity/<id>
     final scheme = uri.scheme.toLowerCase();
+    final customHost = uri.host.toLowerCase();
     if ((scheme == 'tolii' || scheme == 'tolli') &&
-        uri.host.toLowerCase() == 'activity') {
+        (customHost == 'activity' || customHost == 'g')) {
       final segs = uri.pathSegments.where((s) => s.trim().isNotEmpty).toList();
       if (segs.isEmpty) return null;
       return Uri.decodeComponent(segs.first).trim();
     }
 
-    // 2. HTTPS App Link / Universal Link (canonical api.tolii.in + legacy hosts)
+    // 2. HTTPS App Link / Universal Link (`tolii.in`, `api.tolii.in`, + legacy hosts)
     if (scheme == 'https' || scheme == 'http') {
       final host = uri.host.toLowerCase();
       if (host == canonicalHost ||
-          host == 'tolii.in' ||
           host == 'www.tolii.in' ||
+          host == apiHost ||
           host == 'tolii.app' ||
           host == 'www.tolii.app' ||
           host == legacyRenderHost) {
         final segs = uri.pathSegments.where((s) => s.trim().isNotEmpty).toList();
-        if (segs.length >= 2 && segs.first.toLowerCase() == 'activity') {
-          final candidate = Uri.decodeComponent(segs[1]).trim();
-          return candidate.isNotEmpty ? candidate : null;
+        if (segs.length >= 2) {
+          final prefix = segs.first.toLowerCase();
+          if (prefix == 'g' || prefix == 'activity') {
+            final candidate = Uri.decodeComponent(segs[1]).trim();
+            return candidate.isNotEmpty ? candidate : null;
+          }
         }
       }
     }

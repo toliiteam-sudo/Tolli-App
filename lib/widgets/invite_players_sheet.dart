@@ -76,7 +76,10 @@ class _InvitePlayersBottomSheetState extends State<InvitePlayersBottomSheet> {
         break;
       case 'copy':
         final url = widget.activity != null && widget.activity!.id.isNotEmpty
-            ? DeepLinkService.buildActivityShareUrl(widget.activity!.id)
+            ? DeepLinkService.buildActivityShareUrl(
+                widget.activity!.id,
+                shareUrl: widget.activity!.shareUrl,
+              )
             : DeepLinkService.canonicalBaseUrl;
         ToliShareService.copyLink(context, url: url, message: 'Invite link copied to clipboard!');
         break;

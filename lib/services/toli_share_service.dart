@@ -22,22 +22,61 @@ class ToliShareService {
     return '⚽';
   }
 
-  /// Builds formatted invite message using the canonical Render share URL
+  /// Formats venue + city/location cleanly without repeating identical venue prefixes.
+  static String formatVenueDisplay({
+    String? venueName,
+    String? venueLocation,
+    required String city,
+  }) {
+    final v = (venueName ?? '').trim();
+    final loc = (venueLocation ?? '').trim();
+    final c = city.trim();
+
+    if (v.isEmpty && loc.isEmpty) {
+      return c.isNotEmpty ? c : 'Local Arena';
+    }
+    if (v.isEmpty) {
+      return (c.isNotEmpty && !loc.toLowerCase().contains(c.toLowerCase()))
+          ? '$loc · $c'
+          : loc;
+    }
+
+    final vLower = v.toLowerCase();
+    final locLower = loc.toLowerCase();
+    final cLower = c.toLowerCase();
+
+    if (loc.isEmpty ||
+        locLower == vLower ||
+        locLower.startsWith(vLower) ||
+        vLower.startsWith(locLower)) {
+      return (c.isNotEmpty && !vLower.contains(cLower)) ? '$v · $c' : v;
+    }
+
+    return '$v · $loc';
+  }
+
+  /// Builds formatted invite message preferring `activity.shareUrl` (fallback `https://tolii.in/g/<id>`).
   static String buildActivityShareMessage(ActivityModel activity) {
     final parts = activity.subtitle.split(' · ');
     final dateStr = parts.isNotEmpty && parts[0].isNotEmpty ? parts[0] : 'Upcoming';
     final timeStr = parts.length > 1 ? parts[1] : '';
-    final venue = activity.venueName ?? 'Local Arena';
-    final location = activity.venueLocation ?? activity.city;
+    final venueLine = formatVenueDisplay(
+      venueName: activity.venueName,
+      venueLocation: activity.venueLocation,
+      city: activity.city,
+    );
     final emoji = _getSportEmoji(activity.title);
-    final url = DeepLinkService.buildActivityShareUrl(activity.id);
+    final url = DeepLinkService.buildActivityShareUrl(
+      activity.id,
+      shareUrl: activity.shareUrl,
+    );
     final whenLine = timeStr.isNotEmpty ? '$dateStr · $timeStr' : dateStr;
 
     return '''Join me for ${activity.title} on TOLII $emoji
 
 ${activity.title}
 $whenLine
-$venue, $location
+$venueLine
 
 Join the activity on TOLII:
 $url''';
@@ -78,16 +117,22 @@ $url''';
     final parts = (activity?.subtitle ?? 'Today · 6:30 PM').split(' · ');
     final dateStr = parts.isNotEmpty ? parts[0] : 'Today';
     final timeStr = parts.length > 1 ? parts[1] : '6:30 PM';
-    final venue = activity?.venueName ?? 'Local Venue';
-    final location = activity?.venueLocation ?? 'Bhavnagar';
+    final venueLine = formatVenueDisplay(
+      venueName: activity?.venueName,
+      venueLocation: activity?.venueLocation,
+      city: activity?.city ?? 'Bhavnagar',
+    );
     final actId = activity?.id ?? '123';
     final emoji = _getSportEmoji(title);
-    final url = DeepLinkService.buildActivityShareUrl(actId);
+    final url = DeepLinkService.buildActivityShareUrl(
+      actId,
+      shareUrl: activity?.shareUrl,
+    );
 
     final inviteText = '''You're invited to join my $title on TOLII! $emoji
 
 $dateStr · $timeStr
-$venue, $location
+$venueLine
 
 Join here:
 $url''';

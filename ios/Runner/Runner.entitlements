@@ -4,6 +4,7 @@
 <dict>
 	<key>com.apple.developer.associated-domains</key>
 	<array>
+		<string>applinks:tolii.in</string>
 		<string>applinks:api.tolii.in</string>
 		<string>applinks:tolli-app.onrender.com</string>
 	</array>

@@ -25,7 +25,10 @@ class ActivityShareSheet extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final shareUrl = DeepLinkService.buildActivityShareUrl(activity.id);
+    final shareUrl = DeepLinkService.buildActivityShareUrl(
+      activity.id,
+      shareUrl: activity.shareUrl,
+    );
 
     return Container(
       decoration: const BoxDecoration(

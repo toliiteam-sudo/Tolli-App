@@ -510,11 +510,22 @@ void main() {
       expect(controller.discoverCommunities.map((e) => e.id), equals(['comm_cycling']));
     });
 
-    test('7. DeepLinkService builds https://api.tolii.in URLs and parses all supported hosts & schemes',
+    test('7. DeepLinkService builds https://tolii.in/g URLs, prefers shareUrl, and parses /g/ & /activity/ links',
         () {
       expect(
         DeepLinkService.buildActivityShareUrl('act_909'),
-        equals('https://api.tolii.in/activity/act_909'),
+        equals('https://tolii.in/g/act_909'),
+      );
+      expect(
+        DeepLinkService.buildActivityShareUrl(
+          'act_909',
+          shareUrl: 'https://tolii.in/g/srv_909',
+        ),
+        equals('https://tolii.in/g/srv_909'),
+      );
+      expect(
+        DeepLinkService.extractActivityId('https://tolii.in/g/act_909?ref=wa'),
+        equals('act_909'),
       );
       expect(
         DeepLinkService.extractActivityId('https://api.tolii.in/activity/act_909?ref=wa'),
@@ -527,6 +538,10 @@ void main() {
       expect(
         DeepLinkService.extractActivityId('tolii://activity/scheme_42'),
         equals('scheme_42'),
+      );
+      expect(
+        DeepLinkService.extractActivityId('tolii://g/scheme_g'),
+        equals('scheme_g'),
       );
       expect(
         DeepLinkService.extractActivityId('tolli://activity/scheme_legacy'),
