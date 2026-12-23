@@ -10,6 +10,7 @@ import '../utils/booking_time_utils.dart';
 import 'create_activity_screen.dart';
 import 'home_screen.dart';
 import 'my_bookings_screen.dart';
+import '../core/theme/tolii_colors.dart';
 
 enum BookingStatusDisplayType {
   processing,
@@ -117,7 +118,7 @@ class _BookingStatusScreenState extends State<BookingStatusScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: const Color(0xFFF8FAFC),
+      backgroundColor: context.toliiBg,
       body: SafeArea(
         child: Padding(
           padding: const EdgeInsets.all(24),
@@ -137,7 +138,7 @@ class _BookingStatusScreenState extends State<BookingStatusScreen> {
                 style: AppTypography.headline.copyWith(
                   fontSize: 22,
                   fontWeight: FontWeight.w800,
-                  color: AppColors.textDark,
+                  color: context.toliiTextPrimary,
                 ),
                 textAlign: TextAlign.center,
               ),
@@ -148,7 +149,7 @@ class _BookingStatusScreenState extends State<BookingStatusScreen> {
                 _statusMessage ?? _getStatusSubtitle(),
                 style: AppTypography.bodySubtitle.copyWith(
                   fontSize: 14,
-                  color: const Color(0xFF64748B),
+                  color: context.toliiTextSecondary,
                   height: 1.4,
                 ),
                 textAlign: TextAlign.center,
@@ -161,9 +162,9 @@ class _BookingStatusScreenState extends State<BookingStatusScreen> {
                 Container(
                   padding: const EdgeInsets.all(16),
                   decoration: BoxDecoration(
-                    color: Colors.white,
+                    color: context.toliiSurface,
                     borderRadius: BorderRadius.circular(20),
-                    border: Border.all(color: const Color(0xFFE2E8F0)),
+                    border: Border.all(color: context.toliiBorder),
                     boxShadow: [
                       BoxShadow(
                         color: Colors.black.withValues(alpha: 0.03),
@@ -318,7 +319,7 @@ class _BookingStatusScreenState extends State<BookingStatusScreen> {
           label,
           style: AppTypography.caption.copyWith(
             fontSize: 12.5,
-            color: const Color(0xFF64748B),
+            color: context.toliiTextSecondary,
           ),
         ),
         Text(
@@ -326,7 +327,7 @@ class _BookingStatusScreenState extends State<BookingStatusScreen> {
           style: AppTypography.titleMedium.copyWith(
             fontSize: 13,
             fontWeight: FontWeight.w700,
-            color: AppColors.textDark,
+            color: context.toliiTextPrimary,
           ),
         ),
       ],
@@ -348,7 +349,7 @@ class _BookingStatusScreenState extends State<BookingStatusScreen> {
               width: double.infinity,
               height: 50,
               decoration: BoxDecoration(
-                color: const Color(0xFFEFF6FF),
+                color: context.toliiElevated,
                 borderRadius: BorderRadius.circular(14),
                 border: Border.all(color: const Color(0xFFDBEAFE)),
               ),

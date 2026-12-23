@@ -18,14 +18,23 @@ class ChatRoomPresenter extends ChangeNotifier {
   final ActivityRepository _activityRepo;
 
   List<ChatMessageModel> _messages = [];
+  Map<String, ChatMessageModel> _messagesById = const {};
   ActivityModel? _activity;
   List<PlayerModel> _participants = [];
   bool _isUploadingMedia = false;
   bool _isSending = false;
+  bool _isLoadingInitial = true;
+  bool _isLoadingOlder = false;
+  bool _hasMoreHistory = true;
+  ChatMessageModel? _replyingTo;
+  final Map<String, String> _typingUsers = {};
+  Timer? _typingExpiryTimer;
 
   StreamSubscription<List<ChatMessageModel>>? _messagesSub;
   StreamSubscription<ActivityModel?>? _activitySub;
   StreamSubscription<List<PlayerModel>>? _participantsSub;
+  StreamSubscription<Map<String, dynamic>>? _typingStartSub;
+  StreamSubscription<Map<String, dynamic>>? _typingStopSub;
 
   ChatRoomPresenter({
     required this.roomId,
@@ -43,6 +52,41 @@ class ChatRoomPresenter extends ChangeNotifier {
   List<PlayerModel> get participants => _participants;
   bool get isUploadingMedia => _isUploadingMedia;
   bool get isSending => _isSending;
+  bool get isLoadingInitial => _isLoadingInitial;
+  bool get isLoadingOlder => _isLoadingOlder;
+  bool get hasMoreHistory => _hasMoreHistory;
+  ChatMessageModel? get replyingTo => _replyingTo;
+  List<String> get typingUserNames => _typingUsers.values.toList(growable: false);
+
+  void setReplyingTo(ChatMessageModel? message) {
+    if (_replyingTo?.id == message?.id) return;
+    _replyingTo = message;
+    notifyListeners();
+  }
+
+  void clearReply() {
+    if (_replyingTo == null) return;
+    _replyingTo = null;
+    notifyListeners();
+  }
+
+  /// Resolves a quoted reply preview in O(1) from message metadata or cached history map.
+  ChatReplyPreview? resolveReplyPreview(ChatMessageModel msg) {
+    final targetId = msg.replyToMessageId ?? msg.replyTo?.messageId;
+    if (msg.replyTo != null) {
+      return msg.replyTo;
+    }
+    if (targetId == null || targetId.isEmpty) return null;
+    final candidate = _messagesById[targetId];
+    if (candidate != null) {
+      return ChatReplyPreview.fromMessage(candidate);
+    }
+    return ChatReplyPreview(
+      messageId: targetId,
+      senderName: 'Original message',
+      text: 'Message unavailable',
+    );
+  }
 
   String get currentUid => AuthController.instance.currentUserId ?? '';
 
@@ -74,6 +118,12 @@ class ChatRoomPresenter extends ChangeNotifier {
     )
         .listen((list) {
       _messages = list;
+      _messagesById = {
+        for (final m in list)
+          if (m.id.isNotEmpty) m.id: m,
+      };
+      _isLoadingInitial = false;
+      _hasMoreHistory = _communityRepo.hasMoreMessages(roomId);
       notifyListeners();
 
       if (currentUid.isNotEmpty) {
@@ -83,6 +133,33 @@ class ChatRoomPresenter extends ChangeNotifier {
           messages: list,
           isActivityGroup: isActivityGroup,
         );
+      }
+    });
+
+    _typingStartSub?.cancel();
+    _typingStartSub = SocketService.instance.onTypingStart.listen((evt) {
+      if (evt['roomId']?.toString() != roomId) return;
+      final uid = evt['userId']?.toString() ?? evt['senderId']?.toString() ?? '';
+      if (uid.isEmpty || uid == currentUid) return;
+      final name = evt['userName']?.toString() ?? evt['name']?.toString() ?? 'Someone';
+      _typingUsers[uid] = name;
+      _typingExpiryTimer?.cancel();
+      _typingExpiryTimer = Timer(const Duration(seconds: 6), () {
+        if (_typingUsers.isNotEmpty) {
+          _typingUsers.clear();
+          notifyListeners();
+        }
+      });
+      notifyListeners();
+    });
+
+    _typingStopSub?.cancel();
+    _typingStopSub = SocketService.instance.onTypingStop.listen((evt) {
+      if (evt['roomId']?.toString() != roomId) return;
+      final uid = evt['userId']?.toString() ?? evt['senderId']?.toString() ?? '';
+      if (uid.isEmpty) return;
+      if (_typingUsers.remove(uid) != null) {
+        notifyListeners();
       }
     });
 
@@ -109,10 +186,32 @@ class ChatRoomPresenter extends ChangeNotifier {
   void dispose() {
     NotificationController.instance.leaveChatRoom(roomId);
     unawaited(SocketService.instance.emitTypingStop(roomId));
+    _typingExpiryTimer?.cancel();
+    _typingStartSub?.cancel();
+    _typingStopSub?.cancel();
     _messagesSub?.cancel();
     _activitySub?.cancel();
     _participantsSub?.cancel();
     super.dispose();
+  }
+
+  /// Loads older historical messages when user scrolls near the top of the conversation.
+  /// Returns the number of newly prepended messages.
+  Future<int> loadOlderMessages() async {
+    if (_isLoadingOlder || !_hasMoreHistory || currentUid.isEmpty) return 0;
+    _isLoadingOlder = true;
+    notifyListeners();
+    try {
+      final added = await _communityRepo.loadOlderMessages(
+        communityId: roomId,
+        currentUid: currentUid,
+      );
+      _hasMoreHistory = _communityRepo.hasMoreMessages(roomId);
+      return added;
+    } finally {
+      _isLoadingOlder = false;
+      notifyListeners();
+    }
   }
 
   void emitTypingStart() {
@@ -126,6 +225,10 @@ class ChatRoomPresenter extends ChangeNotifier {
   Future<bool> sendText(String rawText) async {
     final text = rawText.trim();
     if (text.isEmpty || currentUid.isEmpty) return false;
+    final replyTarget = _replyingTo;
+    final replyPreview =
+        replyTarget != null ? ChatReplyPreview.fromMessage(replyTarget) : null;
+    _replyingTo = null;
     _isSending = true;
     notifyListeners();
     try {
@@ -135,6 +238,8 @@ class ChatRoomPresenter extends ChangeNotifier {
         senderName: _senderName,
         senderPhotoUrl: _senderPhotoUrl,
         text: text,
+        replyToMessageId: replyTarget?.id,
+        replyTo: replyPreview,
         isActivityGroup: isActivityGroup,
         roomTitle: _effectiveRoomTitle,
       );
@@ -181,47 +286,6 @@ class ChatRoomPresenter extends ChangeNotifier {
       return null;
     } catch (e) {
       return 'Photo error: ${e.toString().split('\n').first}';
-    } finally {
-      _isUploadingMedia = false;
-      notifyListeners();
-    }
-  }
-
-  Future<String?> pickAndSendVideo() async {
-    if (currentUid.isEmpty) return 'Please sign in first.';
-    try {
-      final picker = ImagePicker();
-      final XFile? file = await picker.pickVideo(
-        source: ImageSource.gallery,
-        maxDuration: const Duration(seconds: 45),
-      );
-      if (file == null) return null;
-
-      _isUploadingMedia = true;
-      notifyListeners();
-
-      final uploaded = await _communityRepo.uploadChatMediaWithMeta(
-        communityId: roomId,
-        mediaFile: file,
-        isVideo: true,
-      );
-      if (uploaded == null) return 'Failed to upload video. Please try again.';
-
-      await _communityRepo.sendVideoMessage(
-        communityId: roomId,
-        senderId: currentUid,
-        senderName: _senderName,
-        senderPhotoUrl: _senderPhotoUrl,
-        mediaUrl: uploaded.url,
-        mediaAssetId: uploaded.mediaId,
-        mediaMimeType: uploaded.mimeType ?? 'video/mp4',
-        mediaName: file.name,
-        isActivityGroup: isActivityGroup,
-        roomTitle: _effectiveRoomTitle,
-      );
-      return null;
-    } catch (e) {
-      return 'Video error: ${e.toString().split('\n').first}';
     } finally {
       _isUploadingMedia = false;
       notifyListeners();

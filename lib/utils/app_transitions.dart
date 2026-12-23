@@ -10,6 +10,32 @@ class AppTransitions {
 
   static const Curve defaultCurve = Curves.easeOutCubic;
 
+  /// Smooth search expansion transition (fade + subtle upward lift instead of right-to-left slide).
+  static Route<T> searchExpandRoute<T>(Widget page) {
+    return PageRouteBuilder<T>(
+      pageBuilder: (context, animation, secondaryAnimation) => page,
+      transitionDuration: const Duration(milliseconds: 260),
+      reverseTransitionDuration: const Duration(milliseconds: 200),
+      transitionsBuilder: (context, animation, secondaryAnimation, child) {
+        final curved = CurvedAnimation(
+          parent: animation,
+          curve: Curves.easeOutCubic,
+          reverseCurve: Curves.easeInCubic,
+        );
+        return FadeTransition(
+          opacity: curved,
+          child: SlideTransition(
+            position: Tween<Offset>(
+              begin: const Offset(0.0, 0.045),
+              end: Offset.zero,
+            ).animate(curved),
+            child: child,
+          ),
+        );
+      },
+    );
+  }
+
   /// Slide page transition (280ms duration with smooth cubic easing)
   static Route<T> slidePageRoute<T>(Widget page) {
     return PageRouteBuilder<T>(

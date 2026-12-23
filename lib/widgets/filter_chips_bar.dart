@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
-import '../constants/app_colors.dart';
 import '../constants/app_typography.dart';
+import '../core/theme/tolii_colors.dart';
 import '../models/activity_model.dart';
 
 class FilterChipsBar extends StatelessWidget {
@@ -30,10 +30,10 @@ class FilterChipsBar extends StatelessWidget {
               width: 44,
               height: 42,
               decoration: BoxDecoration(
-                color: Colors.white,
+                color: context.toliiSurface,
                 borderRadius: BorderRadius.circular(22),
                 border: Border.all(
-                  color: const Color(0xFFE5E7EB),
+                  color: context.toliiBorder,
                   width: 1.0,
                 ),
                 boxShadow: const [
@@ -45,10 +45,10 @@ class FilterChipsBar extends StatelessWidget {
                 ],
               ),
               alignment: Alignment.center,
-              child: const Icon(
+              child: Icon(
                 Icons.tune_rounded,
                 size: 20,
-                color: AppColors.primary,
+                color: context.toliiPrimary,
               ),
             ),
           ),
@@ -65,10 +65,14 @@ class FilterChipsBar extends StatelessWidget {
                   height: 42,
                   padding: const EdgeInsets.symmetric(horizontal: 16),
                   decoration: BoxDecoration(
-                    color: isSelected ? const Color(0xFFF1F5F9) : Colors.white,
+                    color: isSelected
+                        ? context.toliiElevated
+                        : context.toliiSurface,
                     borderRadius: BorderRadius.circular(22),
                     border: Border.all(
-                      color: isSelected ? AppColors.primary : const Color(0xFFE5E7EB),
+                      color: isSelected
+                          ? context.toliiPrimary
+                          : context.toliiBorder,
                       width: isSelected ? 1.4 : 1.0,
                     ),
                     boxShadow: const [
@@ -85,15 +89,15 @@ class FilterChipsBar extends StatelessWidget {
                       Icon(
                         filter.icon,
                         size: 18,
-                        color: AppColors.primary,
+                        color: context.toliiPrimary,
                       ),
                       const SizedBox(width: 8),
                       Text(
                         filter.label,
                         style: AppTypography.titleMedium.copyWith(
                           fontSize: 13,
-                          fontWeight: FontWeight.w600,
-                          color: AppColors.textDark,
+                          fontWeight: FontWeight.w500,
+                          color: context.toliiTextPrimary,
                         ),
                       ),
                     ],

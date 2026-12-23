@@ -6,6 +6,7 @@ import '../controllers/auth_controller.dart';
 import 'email_screen.dart';
 import 'interests_screen.dart';
 import 'location_map_screen.dart';
+import '../core/theme/tolii_colors.dart';
 
 class LocationScreen extends StatefulWidget {
   final AuthController authController;
@@ -113,16 +114,16 @@ class _LocationScreenState extends State<LocationScreen> {
         _handleBackNavigation();
       },
       child: Scaffold(
-        backgroundColor: const Color(0xFFF8FAFC),
+        backgroundColor: context.toliiBg,
         resizeToAvoidBottomInset: true,
         appBar: AppBar(
-          backgroundColor: const Color(0xFFF8FAFC),
+          backgroundColor: context.toliiBg,
           elevation: 0,
           scrolledUnderElevation: 0,
           leading: IconButton(
-            icon: const Icon(
+            icon: Icon(
               Icons.arrow_back,
-              color: Color(0xFF0F172A),
+              color: context.toliiTextPrimary,
               size: 22,
             ),
             onPressed: _handleBackNavigation,
@@ -153,7 +154,7 @@ class _LocationScreenState extends State<LocationScreen> {
                                 style: AppTypography.caption.copyWith(
                                   fontSize: 13,
                                   fontWeight: FontWeight.w600,
-                                  color: const Color(0xFF64748B),
+                                  color: context.toliiTextSecondary,
                                 ),
                               ),
                               const SizedBox(height: 8),
@@ -184,7 +185,7 @@ class _LocationScreenState extends State<LocationScreen> {
                                 style: AppTypography.headline.copyWith(
                                   fontSize: 26,
                                   fontWeight: FontWeight.w800,
-                                  color: const Color(0xFF0F172A),
+                                  color: context.toliiTextPrimary,
                                   letterSpacing: -0.4,
                                   height: 1.2,
                                 ),
@@ -195,7 +196,7 @@ class _LocationScreenState extends State<LocationScreen> {
                                 'Set your location to discover activities near you.',
                                 style: AppTypography.bodySubtitle.copyWith(
                                   fontSize: 14,
-                                  color: const Color(0xFF64748B),
+                                  color: context.toliiTextSecondary,
                                   height: 1.35,
                                 ),
                               ),
@@ -207,8 +208,8 @@ class _LocationScreenState extends State<LocationScreen> {
 
                         // ── Bottom Sheet Card Section ──
                         Container(
-                          decoration: const BoxDecoration(
-                            color: Colors.white,
+                          decoration: BoxDecoration(
+                            color: context.toliiSurface,
                             borderRadius: BorderRadius.vertical(top: Radius.circular(32)),
                             boxShadow: [
                               BoxShadow(
@@ -227,7 +228,7 @@ class _LocationScreenState extends State<LocationScreen> {
                                 width: 48,
                                 height: 48,
                                 decoration: BoxDecoration(
-                                  color: const Color(0xFFEFF6FF),
+                                  color: context.toliiElevated,
                                   borderRadius: BorderRadius.circular(16),
                                 ),
                                 alignment: Alignment.center,
@@ -244,7 +245,7 @@ class _LocationScreenState extends State<LocationScreen> {
                                 style: AppTypography.headline.copyWith(
                                   fontSize: 21,
                                   fontWeight: FontWeight.w800,
-                                  color: const Color(0xFF0F172A),
+                                  color: context.toliiTextPrimary,
                                 ),
                               ),
                               const SizedBox(height: 4),
@@ -255,7 +256,7 @@ class _LocationScreenState extends State<LocationScreen> {
                                     : 'Find activities happening near you.',
                                 style: AppTypography.bodySubtitle.copyWith(
                                   fontSize: 13.5,
-                                  color: const Color(0xFF64748B),
+                                  color: context.toliiTextSecondary,
                                 ),
                               ),
                               const SizedBox(height: 20),
@@ -266,7 +267,7 @@ class _LocationScreenState extends State<LocationScreen> {
                                   width: double.infinity,
                                   padding: const EdgeInsets.all(16),
                                   decoration: BoxDecoration(
-                                    color: const Color(0xFFF8FAFC),
+                                    color: context.toliiBg,
                                     borderRadius: BorderRadius.circular(16),
                                     border: Border.all(
                                       color: const Color(0xFFCBD5E1),
@@ -297,7 +298,7 @@ class _LocationScreenState extends State<LocationScreen> {
                                               style: AppTypography.bodyMedium.copyWith(
                                                 fontWeight: FontWeight.w700,
                                                 fontSize: 15,
-                                                color: const Color(0xFF0F172A),
+                                                color: context.toliiTextPrimary,
                                               ),
                                             ),
                                             const SizedBox(height: 2),
@@ -306,7 +307,7 @@ class _LocationScreenState extends State<LocationScreen> {
                                                   ? state.locationSummary
                                                   : '${state.areaLocality}, ${state.selectedCity}',
                                               style: AppTypography.caption.copyWith(
-                                                color: const Color(0xFF64748B),
+                                                color: context.toliiTextSecondary,
                                                 fontSize: 12.5,
                                               ),
                                               maxLines: 2,
@@ -413,10 +414,9 @@ class _LocationScreenState extends State<LocationScreen> {
                                     width: double.infinity,
                                     height: 52,
                                     decoration: BoxDecoration(
-                                      color: Colors.white,
+                                      color: context.toliiSurface,
                                       borderRadius: BorderRadius.circular(16),
-                                      border: Border.all(
-                                        color: const Color(0xFFE2E8F0),
+                                      border: Border.all(color: context.toliiBorder,
                                         width: 1.2,
                                       ),
                                     ),
@@ -545,8 +545,8 @@ class __ManualLocationBottomSheetState
   @override
   Widget build(BuildContext context) {
     return Container(
-      decoration: const BoxDecoration(
-        color: Colors.white,
+      decoration: BoxDecoration(
+        color: context.toliiSurface,
         borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
       ),
       padding: EdgeInsets.fromLTRB(
@@ -576,7 +576,7 @@ class __ManualLocationBottomSheetState
               style: AppTypography.headline.copyWith(
                 fontSize: 18,
                 fontWeight: FontWeight.w800,
-                color: const Color(0xFF0F172A),
+                color: context.toliiTextPrimary,
               ),
             ),
             const SizedBox(height: 16),
@@ -592,9 +592,9 @@ class __ManualLocationBottomSheetState
             const SizedBox(height: 6),
             Container(
               decoration: BoxDecoration(
-                color: const Color(0xFFF8FAFC),
+                color: context.toliiBg,
                 borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: const Color(0xFFE2E8F0)),
+                border: Border.all(color: context.toliiBorder),
               ),
               padding: const EdgeInsets.symmetric(horizontal: 14),
               child: Row(
@@ -622,7 +622,7 @@ class __ManualLocationBottomSheetState
                       _isCityDropdownOpen
                           ? Icons.keyboard_arrow_up
                           : Icons.keyboard_arrow_down,
-                      color: const Color(0xFF64748B),
+                      color: context.toliiTextSecondary,
                     ),
                     onPressed: () {
                       setState(() {
@@ -639,9 +639,9 @@ class __ManualLocationBottomSheetState
               Container(
                 constraints: const BoxConstraints(maxHeight: 180),
                 decoration: BoxDecoration(
-                  color: Colors.white,
+                  color: context.toliiSurface,
                   borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: const Color(0xFFE2E8F0)),
+                  border: Border.all(color: context.toliiBorder),
                   boxShadow: const [
                     BoxShadow(
                       color: Color(0x0A000000),
@@ -654,7 +654,7 @@ class __ManualLocationBottomSheetState
                   shrinkWrap: true,
                   padding: EdgeInsets.zero,
                   itemCount: _filteredCities.length,
-                  separatorBuilder: (ctx, idx) => const Divider(height: 1, color: Color(0xFFF1F5F9)),
+                  separatorBuilder: (ctx, idx) => Divider(height: 1, color: context.toliiDivider),
                   itemBuilder: (ctx, idx) {
                     final c = _filteredCities[idx];
                     return ListTile(
@@ -785,7 +785,7 @@ class __ManualLocationBottomSheetState
       style: AppTypography.caption.copyWith(
         fontSize: 13,
         fontWeight: FontWeight.w700,
-        color: const Color(0xFF0F172A),
+        color: context.toliiTextPrimary,
       ),
     );
   }
@@ -799,9 +799,9 @@ class __ManualLocationBottomSheetState
     return Container(
       height: 48,
       decoration: BoxDecoration(
-        color: const Color(0xFFF8FAFC),
+        color: context.toliiBg,
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: const Color(0xFFE2E8F0)),
+        border: Border.all(color: context.toliiBorder),
       ),
       padding: const EdgeInsets.symmetric(horizontal: 14),
       child: Row(

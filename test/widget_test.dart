@@ -156,7 +156,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 500));
 
     // Verify Header
-    expect(find.text('Hey User!'), findsOneWidget);
+    expect(find.text('Explore'), findsOneWidget);
     expect(find.text('Bhavnagar'), findsOneWidget);
 
     // Verify Date selector & Month badge
@@ -235,18 +235,21 @@ void main() {
     await tester.pumpWidget(const MaterialApp(home: HomeScreen()));
     await tester.pump(const Duration(milliseconds: 500));
 
-    final popularCard = find.text('Ahmedabad Academy');
+    final popularCard = find.text('Popular around you');
     await tester.dragUntilVisible(
       popularCard,
       find.byType(CustomScrollView).first,
       const Offset(0, -300),
     );
     await tester.pump(const Duration(milliseconds: 200));
-    await tester.tap(popularCard);
+    await tester.tap(find.text('See all').last);
     await tester.pump(const Duration(milliseconds: 500));
 
-    expect(find.text('Venues'), findsOneWidget);
-    expect(find.text('Book courts & turf slots'), findsOneWidget);
+    expect(find.text('Discover'), findsOneWidget);
+    expect(find.textContaining('Find places, experiences and people.'), findsOneWidget);
+    expect(find.text('Sports'), findsWidgets);
+    expect(find.text('Cafés'), findsOneWidget);
+    expect(find.text('Outings'), findsOneWidget);
   });
 
   testWidgets('DatePickerBottomSheet blocks navigating to past months and past dates',

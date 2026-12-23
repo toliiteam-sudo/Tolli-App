@@ -8,6 +8,7 @@ import '../controllers/auth_controller.dart';
 import '../modules/catalog/controllers/catalog_controller.dart';
 import '../widgets/toli_confirmation_dialog.dart';
 import 'welcome_screen.dart';
+import '../core/theme/tolii_colors.dart';
 
 class EditProfileScreen extends StatefulWidget {
   final String initialFirstName;
@@ -188,8 +189,8 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
       backgroundColor: Colors.transparent,
       builder: (ctx) {
         return Container(
-          decoration: const BoxDecoration(
-            color: Colors.white,
+          decoration: BoxDecoration(
+            color: context.toliiSurface,
             borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
           ),
           padding: EdgeInsets.fromLTRB(20, 14, 20, MediaQuery.of(ctx).padding.bottom + 20),
@@ -213,7 +214,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
                 style: AppTypography.headline.copyWith(
                   fontSize: 18,
                   fontWeight: FontWeight.w800,
-                  color: const Color(0xFF0F172A),
+                  color: context.toliiTextPrimary,
                 ),
               ),
               const SizedBox(height: 14),
@@ -314,7 +315,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
                       width: 38,
                       height: 38,
                       decoration: BoxDecoration(
-                        color: const Color(0xFFEEF4FF),
+                        color: context.toliiElevated,
                         shape: BoxShape.circle,
                       ),
                       alignment: Alignment.center,
@@ -331,7 +332,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
                       style: AppTypography.headline.copyWith(
                         fontSize: 18,
                         fontWeight: FontWeight.w800,
-                        color: const Color(0xFF0F172A),
+                        color: context.toliiTextPrimary,
                       ),
                       textAlign: TextAlign.center,
                     ),
@@ -483,9 +484,9 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
                             height: 48,
                             padding: const EdgeInsets.symmetric(horizontal: 14),
                             decoration: BoxDecoration(
-                              color: const Color(0xFFF8FAFC),
+                              color: context.toliiBg,
                               borderRadius: BorderRadius.circular(14),
-                              border: Border.all(color: const Color(0xFFE2E8F0), width: 1.2),
+                              border: Border.all(color: context.toliiBorder, width: 1.2),
                             ),
                             alignment: Alignment.centerLeft,
                             child: Text(
@@ -586,7 +587,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
                             return Container(
                               padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
                               decoration: BoxDecoration(
-                                color: const Color(0xFFEEF4FF),
+                                color: context.toliiElevated,
                                 borderRadius: BorderRadius.circular(16),
                               ),
                               child: Text(
@@ -604,7 +605,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
                             child: Container(
                               padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
                               decoration: BoxDecoration(
-                                color: Colors.white,
+                                color: context.toliiSurface,
                                 borderRadius: BorderRadius.circular(16),
                                 border: Border.all(
                                   color: const Color(0xFF2563EB),
@@ -643,7 +644,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
                               height: 48,
                               padding: const EdgeInsets.symmetric(horizontal: 14),
                               decoration: BoxDecoration(
-                                color: Colors.white,
+                                color: context.toliiSurface,
                                 borderRadius: BorderRadius.circular(14),
                                 border: Border.all(
                                   color: _isGenderDropdownOpen ? AppColors.primary : const Color(0xFFE2E8F0),
@@ -665,7 +666,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
                                     style: AppTypography.titleMedium.copyWith(
                                       fontSize: 14,
                                       fontWeight: FontWeight.w600,
-                                      color: const Color(0xFF0F172A),
+                                      color: context.toliiTextPrimary,
                                     ),
                                   ),
                                   Icon(
@@ -683,9 +684,9 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
                             const SizedBox(height: 6),
                             Container(
                               decoration: BoxDecoration(
-                                color: Colors.white,
+                                color: context.toliiSurface,
                                 borderRadius: BorderRadius.circular(14),
-                                border: Border.all(color: const Color(0xFFE2E8F0), width: 1.2),
+                                border: Border.all(color: context.toliiBorder, width: 1.2),
                                 boxShadow: const [
                                   BoxShadow(
                                     color: Color(0x12000000),
@@ -824,7 +825,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
           style: AppTypography.titleMedium.copyWith(
             fontSize: 13.5,
             fontWeight: FontWeight.w700,
-            color: const Color(0xFF0F172A),
+            color: context.toliiTextPrimary,
           ),
         ),
         const SizedBox(height: 6),
@@ -845,9 +846,9 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
       height: 48,
       padding: const EdgeInsets.symmetric(horizontal: 14),
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: context.toliiSurface,
         borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: const Color(0xFFE2E8F0), width: 1.2),
+        border: Border.all(color: context.toliiBorder, width: 1.2),
       ),
       child: Row(
         children: [
@@ -859,7 +860,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
               style: AppTypography.titleMedium.copyWith(
                 fontSize: 14,
                 fontWeight: FontWeight.w500,
-                color: const Color(0xFF0F172A),
+                color: context.toliiTextPrimary,
               ),
               decoration: InputDecoration(
                 hintText: hintText,

@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
-import '../constants/app_colors.dart';
 import '../constants/app_typography.dart';
+import '../core/theme/tolii_colors.dart';
 import '../models/activity_model.dart';
 
 class DateSelectorStrip extends StatefulWidget {
@@ -121,10 +121,14 @@ class _DateSelectorStripState extends State<DateSelectorStrip> {
               width: 40,
               height: 66,
               decoration: BoxDecoration(
-                color: const Color(0xFFE8EEF8),
+                color: context.isDarkMode
+                    ? context.toliiElevated
+                    : const Color(0xFFE8EEF8),
                 borderRadius: BorderRadius.circular(16),
                 border: Border.all(
-                  color: AppColors.primary.withValues(alpha: 0.15),
+                  color: context.isDarkMode
+                      ? context.toliiBorder
+                      : context.toliiPrimary.withValues(alpha: 0.15),
                   width: 1.0,
                 ),
               ),
@@ -134,9 +138,9 @@ class _DateSelectorStripState extends State<DateSelectorStrip> {
                 child: Text(
                   currentMonth,
                   style: AppTypography.caption.copyWith(
-                    fontWeight: FontWeight.w800,
+                    fontWeight: FontWeight.w700,
                     fontSize: 12,
-                    color: AppColors.primary,
+                    color: context.toliiPrimary,
                     letterSpacing: 1.2,
                   ),
                 ),
@@ -173,8 +177,8 @@ class _DateSelectorStripState extends State<DateSelectorStrip> {
                             fontWeight:
                                 isSelected ? FontWeight.w700 : FontWeight.w500,
                             color: isSelected
-                                ? AppColors.primary
-                                : AppColors.textTertiary,
+                                ? context.toliiPrimary
+                                : context.toliiTextMuted,
                           ),
                         ),
                         const SizedBox(height: 4),
@@ -184,19 +188,20 @@ class _DateSelectorStripState extends State<DateSelectorStrip> {
                           decoration: BoxDecoration(
                             shape: BoxShape.circle,
                             color: isSelected
-                                ? AppColors.primary
+                                ? context.toliiPrimary
                                 : Colors.transparent,
                           ),
                           alignment: Alignment.center,
                           child: Text(
                             dateItem.dayNumber,
                             style: AppTypography.titleMedium.copyWith(
-                              fontSize: 14.5,
+                              fontSize: 14,
                               fontWeight: isSelected
-                                  ? FontWeight.w700
-                                  : FontWeight.w600,
-                              color:
-                                  isSelected ? Colors.white : AppColors.textDark,
+                                  ? FontWeight.w600
+                                  : FontWeight.w500,
+                              color: isSelected
+                                  ? Colors.white
+                                  : context.toliiTextPrimary,
                             ),
                           ),
                         ),

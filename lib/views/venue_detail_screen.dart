@@ -5,8 +5,10 @@ import '../constants/app_typography.dart';
 import '../models/venue_model.dart';
 import '../modules/venues/controllers/venues_controller.dart';
 import '../utils/app_transitions.dart';
+import 'create_activity_screen.dart';
 import 'location_map_screen.dart';
 import 'select_court_date_slot_screen.dart';
+import '../core/theme/tolii_colors.dart';
 
 class VenueDetailScreen extends StatefulWidget {
   final VenueModel venue;
@@ -77,7 +79,7 @@ class _VenueDetailScreenState extends State<VenueDetailScreen> {
     final images = venue.imageAssets;
 
     return Scaffold(
-      backgroundColor: const Color(0xFFF8FAFC),
+      backgroundColor: context.toliiBg,
       body: Stack(
         children: [
           CustomScrollView(
@@ -96,15 +98,15 @@ class _VenueDetailScreenState extends State<VenueDetailScreen> {
                   },
                   child: Container(
                     margin: const EdgeInsets.all(10),
-                    decoration: const BoxDecoration(
-                      color: Colors.white,
+                    decoration: BoxDecoration(
+                      color: context.toliiSurface,
                       shape: BoxShape.circle,
                     ),
                     alignment: Alignment.center,
-                    child: const Icon(
+                    child: Icon(
                       Icons.arrow_back_ios_new_rounded,
                       size: 16,
-                      color: AppColors.textDark,
+                      color: context.toliiTextPrimary,
                     ),
                   ),
                 ),
@@ -197,7 +199,7 @@ class _VenueDetailScreenState extends State<VenueDetailScreen> {
                                   style: AppTypography.headline.copyWith(
                                     fontSize: 22,
                                     fontWeight: FontWeight.w800,
-                                    color: AppColors.textDark,
+                                    color: context.toliiTextPrimary,
                                   ),
                                 ),
                                 const SizedBox(height: 4),
@@ -214,7 +216,7 @@ class _VenueDetailScreenState extends State<VenueDetailScreen> {
                                         venue.address,
                                         style: AppTypography.caption.copyWith(
                                           fontSize: 13,
-                                          color: const Color(0xFF64748B),
+                                          color: context.toliiTextSecondary,
                                         ),
                                       ),
                                     ),
@@ -246,7 +248,7 @@ class _VenueDetailScreenState extends State<VenueDetailScreen> {
                                   style: AppTypography.caption.copyWith(
                                     fontSize: 13,
                                     fontWeight: FontWeight.w800,
-                                    color: AppColors.textDark,
+                                    color: context.toliiTextPrimary,
                                   ),
                                 ),
                               ],
@@ -267,7 +269,7 @@ class _VenueDetailScreenState extends State<VenueDetailScreen> {
                               vertical: 6,
                             ),
                             decoration: BoxDecoration(
-                              color: const Color(0xFFEEF4FF),
+                              color: context.toliiElevated,
                               borderRadius: BorderRadius.circular(20),
                               border: Border.all(color: const Color(0xFFDBEAFE)),
                             ),
@@ -288,9 +290,9 @@ class _VenueDetailScreenState extends State<VenueDetailScreen> {
                       Container(
                         padding: const EdgeInsets.all(14),
                         decoration: BoxDecoration(
-                          color: Colors.white,
+                          color: context.toliiSurface,
                           borderRadius: BorderRadius.circular(16),
-                          border: Border.all(color: const Color(0xFFE2E8F0)),
+                          border: Border.all(color: context.toliiBorder),
                         ),
                         child: Row(
                           children: [
@@ -316,7 +318,7 @@ class _VenueDetailScreenState extends State<VenueDetailScreen> {
                                     style: AppTypography.titleMedium.copyWith(
                                       fontSize: 13.5,
                                       fontWeight: FontWeight.w700,
-                                      color: AppColors.textDark,
+                                      color: context.toliiTextPrimary,
                                     ),
                                   ),
                                 ],
@@ -330,7 +332,7 @@ class _VenueDetailScreenState extends State<VenueDetailScreen> {
                                   vertical: 6,
                                 ),
                                 decoration: BoxDecoration(
-                                  color: const Color(0xFFF1F5F9),
+                                  color: context.toliiElevated,
                                   borderRadius: BorderRadius.circular(10),
                                 ),
                                 child: Row(
@@ -365,7 +367,7 @@ class _VenueDetailScreenState extends State<VenueDetailScreen> {
                           fontSize: 11.5,
                           fontWeight: FontWeight.w800,
                           letterSpacing: 0.8,
-                          color: const Color(0xFF64748B),
+                          color: context.toliiTextSecondary,
                         ),
                       ),
                       const SizedBox(height: 10),
@@ -379,9 +381,9 @@ class _VenueDetailScreenState extends State<VenueDetailScreen> {
                               vertical: 7,
                             ),
                             decoration: BoxDecoration(
-                              color: Colors.white,
+                              color: context.toliiSurface,
                               borderRadius: BorderRadius.circular(12),
-                              border: Border.all(color: const Color(0xFFE2E8F0)),
+                              border: Border.all(color: context.toliiBorder),
                             ),
                             child: Row(
                               mainAxisSize: MainAxisSize.min,
@@ -397,7 +399,7 @@ class _VenueDetailScreenState extends State<VenueDetailScreen> {
                                   style: AppTypography.caption.copyWith(
                                     fontSize: 12.5,
                                     fontWeight: FontWeight.w600,
-                                    color: AppColors.textDark,
+                                    color: context.toliiTextPrimary,
                                   ),
                                 ),
                               ],
@@ -414,7 +416,7 @@ class _VenueDetailScreenState extends State<VenueDetailScreen> {
                           fontSize: 11.5,
                           fontWeight: FontWeight.w800,
                           letterSpacing: 0.8,
-                          color: const Color(0xFF64748B),
+                          color: context.toliiTextSecondary,
                         ),
                       ),
                       const SizedBox(height: 10),
@@ -424,9 +426,9 @@ class _VenueDetailScreenState extends State<VenueDetailScreen> {
                           margin: const EdgeInsets.only(bottom: 10),
                           padding: const EdgeInsets.all(14),
                           decoration: BoxDecoration(
-                            color: Colors.white,
+                            color: context.toliiSurface,
                             borderRadius: BorderRadius.circular(16),
-                            border: Border.all(color: const Color(0xFFE2E8F0)),
+                            border: Border.all(color: context.toliiBorder),
                           ),
                           child: Row(
                             children: [
@@ -434,7 +436,7 @@ class _VenueDetailScreenState extends State<VenueDetailScreen> {
                                 width: 42,
                                 height: 42,
                                 decoration: BoxDecoration(
-                                  color: const Color(0xFFEFF6FF),
+                                  color: context.toliiElevated,
                                   borderRadius: BorderRadius.circular(12),
                                 ),
                                 alignment: Alignment.center,
@@ -454,7 +456,7 @@ class _VenueDetailScreenState extends State<VenueDetailScreen> {
                                       style: AppTypography.titleMedium.copyWith(
                                         fontSize: 14.5,
                                         fontWeight: FontWeight.w700,
-                                        color: AppColors.textDark,
+                                        color: context.toliiTextPrimary,
                                       ),
                                     ),
                                     const SizedBox(height: 2),
@@ -462,7 +464,7 @@ class _VenueDetailScreenState extends State<VenueDetailScreen> {
                                       '${court.sportId} · ${court.surfaceType} · Max ${court.capacity} players',
                                       style: AppTypography.caption.copyWith(
                                         fontSize: 12,
-                                        color: const Color(0xFF64748B),
+                                        color: context.toliiTextSecondary,
                                       ),
                                     ),
                                   ],
@@ -532,15 +534,15 @@ class _VenueDetailScreenState extends State<VenueDetailScreen> {
             ],
           ),
 
-          // Sticky Bottom CTA
+          // Sticky Bottom CTA (Create Activity here + Check Availability & Book)
           Positioned(
             bottom: 0,
             left: 0,
             right: 0,
             child: Container(
               padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
-              decoration: const BoxDecoration(
-                color: Colors.white,
+              decoration: BoxDecoration(
+                color: context.toliiSurface,
                 boxShadow: [
                   BoxShadow(
                     color: Color(0x15000000),
@@ -549,32 +551,71 @@ class _VenueDetailScreenState extends State<VenueDetailScreen> {
                   ),
                 ],
               ),
-              child: GestureDetector(
-                onTap: _openAvailability,
-                child: Container(
-                  width: double.infinity,
-                  height: 52,
-                  decoration: BoxDecoration(
-                    color: AppColors.primary,
-                    borderRadius: BorderRadius.circular(14),
-                    boxShadow: const [
-                      BoxShadow(
-                        color: Color(0x30063E9E),
-                        blurRadius: 10,
-                        offset: Offset(0, 4),
+              child: Row(
+                children: [
+                  Expanded(
+                    flex: 4,
+                    child: OutlinedButton.icon(
+                      onPressed: () {
+                        HapticFeedback.lightImpact();
+                        Navigator.of(context).push(
+                          AppTransitions.slidePageRoute(
+                            CreateActivityScreen(
+                              prefilledVenueName: _venue.name,
+                            ),
+                          ),
+                        );
+                      },
+                      icon: const Icon(Icons.add_circle_outline_rounded, size: 18),
+                      label: const Text(
+                        'Host Here',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                       ),
-                    ],
-                  ),
-                  alignment: Alignment.center,
-                  child: Text(
-                    'Check Availability & Book',
-                    style: AppTypography.buttonText.copyWith(
-                      fontSize: 16,
-                      fontWeight: FontWeight.w700,
-                      color: Colors.white,
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: AppColors.primary,
+                        side: BorderSide(
+                          color: AppColors.primary.withValues(alpha: 0.4),
+                          width: 1.3,
+                        ),
+                        minimumSize: const Size(0, 52),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                      ),
                     ),
                   ),
-                ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    flex: 6,
+                    child: GestureDetector(
+                      onTap: _openAvailability,
+                      child: Container(
+                        height: 52,
+                        decoration: BoxDecoration(
+                          color: AppColors.primary,
+                          borderRadius: BorderRadius.circular(14),
+                          boxShadow: const [
+                            BoxShadow(
+                              color: Color(0x30063E9E),
+                              blurRadius: 10,
+                              offset: Offset(0, 4),
+                            ),
+                          ],
+                        ),
+                        alignment: Alignment.center,
+                        child: Text(
+                          'Book Slot',
+                          style: AppTypography.buttonText.copyWith(
+                            fontSize: 15.5,
+                            fontWeight: FontWeight.w700,
+                            color: Colors.white,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
               ),
             ),
           ),

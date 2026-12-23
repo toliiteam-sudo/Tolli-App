@@ -10,6 +10,7 @@ import '../widgets/date_picker_bottom_sheet.dart';
 import '../widgets/date_selector_strip.dart';
 import '../widgets/toli_empty_state.dart';
 import 'booking_review_screen.dart';
+import '../core/theme/tolii_colors.dart';
 
 /// TOLII — Minimal, Premium, and Logically Perfect Venue Booking Screen.
 /// Follows the 4-section hierarchy:
@@ -392,11 +393,11 @@ class _SelectCourtDateSlotScreenState extends State<SelectCourtDateSlotScreen> {
     final bottomInset = MediaQuery.of(context).padding.bottom;
 
     return Scaffold(
-      backgroundColor: const Color(0xFFF8FAFC),
+      backgroundColor: context.toliiBg,
       appBar: PreferredSize(
         preferredSize: const Size.fromHeight(54),
         child: AppBar(
-          backgroundColor: Colors.white,
+          backgroundColor: context.toliiBgSecondary,
           elevation: 0,
           scrolledUnderElevation: 0,
           shape: const Border(
@@ -413,26 +414,26 @@ class _SelectCourtDateSlotScreenState extends State<SelectCourtDateSlotScreen> {
                 width: 36,
                 height: 36,
                 decoration: BoxDecoration(
-                  color: const Color(0xFFF8FAFC),
+                  color: context.toliiBg,
                   shape: BoxShape.circle,
-                  border: Border.all(color: const Color(0xFFE2E8F0), width: 1.0),
+                  border: Border.all(color: context.toliiBorder, width: 1.0),
                 ),
                 alignment: Alignment.center,
-                child: const Icon(
+                child: Icon(
                   Icons.arrow_back_ios_new_rounded,
                   size: 15,
-                  color: Color(0xFF0F172A),
+                  color: context.toliiTextPrimary,
                 ),
               ),
             ),
           ),
-          title: const Text(
+          title: Text(
             'Select Date & Time',
             style: TextStyle(
               fontSize: 17,
               fontWeight: FontWeight.w700,
               letterSpacing: -0.2,
-              color: Color(0xFF0F172A),
+              color: context.toliiTextPrimary,
             ),
           ),
           centerTitle: true,
@@ -466,15 +467,15 @@ class _SelectCourtDateSlotScreenState extends State<SelectCourtDateSlotScreen> {
                   children: [
                     // Section A: Compact Date Selector
                     _buildDateSelectorSection(),
-                    const Divider(height: 28, thickness: 1, color: Color(0xFFF1F5F9)),
+                    Divider(height: 28, thickness: 1, color: context.toliiDivider),
 
                     // Section B: Court Selection
                     _buildCourtSelectionSection(),
-                    const Divider(height: 28, thickness: 1, color: Color(0xFFF1F5F9)),
+                    Divider(height: 28, thickness: 1, color: context.toliiDivider),
 
                     // Section B2: Duration Selector
                     _buildDurationSelectionSection(),
-                    const Divider(height: 28, thickness: 1, color: Color(0xFFF1F5F9)),
+                    Divider(height: 28, thickness: 1, color: context.toliiDivider),
 
                     // Section C: Available Start Times (3-Column Grid, range-highlighted)
                     StreamBuilder<List<VenueSlotModel>>(
@@ -539,11 +540,11 @@ class _SelectCourtDateSlotScreenState extends State<SelectCourtDateSlotScreen> {
       children: [
         Text(
           title,
-          style: const TextStyle(
+          style: TextStyle(
             fontSize: 11.5,
             fontWeight: FontWeight.w700,
             letterSpacing: 0.8,
-            color: Color(0xFF64748B),
+            color: context.toliiTextSecondary,
           ),
         ),
         ?trailing,
@@ -631,7 +632,7 @@ class _SelectCourtDateSlotScreenState extends State<SelectCourtDateSlotScreen> {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: context.toliiSurface,
         borderRadius: BorderRadius.circular(12),
         border: Border.all(color: const Color(0x4D063E9E), width: 1.2),
         boxShadow: const [
@@ -666,20 +667,20 @@ class _SelectCourtDateSlotScreenState extends State<SelectCourtDateSlotScreen> {
               children: [
                 Text(
                   court.name,
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontSize: 14,
                     fontWeight: FontWeight.w700,
-                    color: Color(0xFF0F172A),
+                    color: context.toliiTextPrimary,
                     letterSpacing: -0.2,
                   ),
                 ),
                 const SizedBox(height: 2),
                 Text(
                   '${court.sportId} · ${court.surfaceType}',
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontSize: 12,
                     fontWeight: FontWeight.w500,
-                    color: Color(0xFF64748B),
+                    color: context.toliiTextSecondary,
                   ),
                 ),
               ],
@@ -733,7 +734,7 @@ class _SelectCourtDateSlotScreenState extends State<SelectCourtDateSlotScreen> {
               width: 154,
               padding: const EdgeInsets.all(12),
               decoration: BoxDecoration(
-                color: Colors.white,
+                color: context.toliiSurface,
                 borderRadius: BorderRadius.circular(14),
                 border: Border.all(
                   color: isSelected ? AppColors.primary : const Color(0xFFE2E8F0),
@@ -785,10 +786,10 @@ class _SelectCourtDateSlotScreenState extends State<SelectCourtDateSlotScreen> {
                     children: [
                       Text(
                         court.name,
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontSize: 12.5,
                           fontWeight: FontWeight.w700,
-                          color: Color(0xFF0F172A),
+                          color: context.toliiTextPrimary,
                           letterSpacing: -0.2,
                         ),
                         maxLines: 1,
@@ -797,10 +798,10 @@ class _SelectCourtDateSlotScreenState extends State<SelectCourtDateSlotScreen> {
                       const SizedBox(height: 1),
                       Text(
                         '${court.sportId} · ${court.surfaceType}',
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontSize: 10.5,
                           fontWeight: FontWeight.w500,
-                          color: Color(0xFF64748B),
+                          color: context.toliiTextSecondary,
                         ),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
@@ -1008,9 +1009,9 @@ class _SelectCourtDateSlotScreenState extends State<SelectCourtDateSlotScreen> {
             width: double.infinity,
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 22),
             decoration: BoxDecoration(
-              color: Colors.white,
+              color: context.toliiSurface,
               borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: const Color(0xFFE2E8F0), width: 1.0),
+              border: Border.all(color: context.toliiBorder, width: 1.0),
             ),
             child: Column(
               children: [
@@ -1032,10 +1033,10 @@ class _SelectCourtDateSlotScreenState extends State<SelectCourtDateSlotScreen> {
                       ? 'All time slots for today have concluded. Please select tomorrow or another upcoming date.'
                       : 'Try choosing a different court or another date.',
                   textAlign: TextAlign.center,
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontSize: 12,
                     fontWeight: FontWeight.w500,
-                    color: Color(0xFF64748B),
+                    color: context.toliiTextSecondary,
                   ),
                 ),
               ],
@@ -1297,12 +1298,12 @@ class _SelectCourtDateSlotScreenState extends State<SelectCourtDateSlotScreen> {
                             ),
                           ),
                           const SizedBox(height: 1),
-                          const Text(
+                          Text(
                             'Blocked',
                             style: TextStyle(
                               fontSize: 9,
                               fontWeight: FontWeight.w700,
-                              color: Color(0xFF64748B),
+                              color: context.toliiTextSecondary,
                               letterSpacing: 0.1,
                             ),
                           ),
@@ -1338,8 +1339,8 @@ class _SelectCourtDateSlotScreenState extends State<SelectCourtDateSlotScreen> {
 
     return Container(
       padding: EdgeInsets.fromLTRB(16, 12, 16, 12 + bottomInset),
-      decoration: const BoxDecoration(
-        color: Colors.white,
+      decoration: BoxDecoration(
+        color: context.toliiSurface,
         border: Border(
           top: BorderSide(color: Color(0xFFF1F5F9), width: 1.0),
         ),
@@ -1360,22 +1361,22 @@ class _SelectCourtDateSlotScreenState extends State<SelectCourtDateSlotScreen> {
               mainAxisSize: MainAxisSize.min,
               children: [
                 if (!hasSelection) ...[
-                  const Text(
+                  Text(
                     'Select a start time',
                     style: TextStyle(
                       fontSize: 14,
                       fontWeight: FontWeight.w700,
-                      color: Color(0xFF0F172A),
+                      color: context.toliiTextPrimary,
                       letterSpacing: -0.2,
                     ),
                   ),
                   const SizedBox(height: 2),
                   Text(
                     '${_formatDurationLabel(_selectedDurationMinutes)} · ₹$totalRupees · ${_selectedCourt.name}',
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontSize: 12,
                       fontWeight: FontWeight.w500,
-                      color: Color(0xFF64748B),
+                      color: context.toliiTextSecondary,
                     ),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
@@ -1387,10 +1388,10 @@ class _SelectCourtDateSlotScreenState extends State<SelectCourtDateSlotScreen> {
                       Flexible(
                         child: Text(
                           '$displayStart – $displayEnd',
-                          style: const TextStyle(
+                          style: TextStyle(
                             fontSize: 13.5,
                             fontWeight: FontWeight.w700,
-                            color: Color(0xFF0F172A),
+                            color: context.toliiTextPrimary,
                             letterSpacing: -0.2,
                           ),
                           maxLines: 1,
@@ -1400,10 +1401,10 @@ class _SelectCourtDateSlotScreenState extends State<SelectCourtDateSlotScreen> {
                       const SizedBox(width: 4),
                       Text(
                         '(${BookingTimeUtils.formatDurationCompact(_selectedDurationMinutes)})',
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontSize: 12,
                           fontWeight: FontWeight.w500,
-                          color: Color(0xFF64748B),
+                          color: context.toliiTextSecondary,
                         ),
                       ),
                       const SizedBox(width: 6),
@@ -1444,10 +1445,10 @@ class _SelectCourtDateSlotScreenState extends State<SelectCourtDateSlotScreen> {
                       Flexible(
                         child: Text(
                           '· ${_selectedCourt.name}',
-                          style: const TextStyle(
+                          style: TextStyle(
                             fontSize: 12,
                             fontWeight: FontWeight.w500,
-                            color: Color(0xFF64748B),
+                            color: context.toliiTextSecondary,
                           ),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,

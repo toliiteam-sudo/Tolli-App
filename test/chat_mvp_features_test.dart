@@ -10,8 +10,11 @@ import 'package:tolii/modules/chat/widgets/chat_location_bubble.dart';
 import 'package:tolii/modules/chat/widgets/chat_media_bubble.dart';
 import 'package:tolii/modules/chat/widgets/chat_message_ticks.dart';
 import 'package:tolii/modules/chat/widgets/chat_poll_bubble.dart';
+import 'package:tolii/modules/chat/widgets/chat_reply_preview.dart';
+import 'package:tolii/modules/chat/widgets/chat_swipe_message.dart';
 import 'package:tolii/modules/chat/widgets/chat_system_pill.dart';
 import 'package:tolii/modules/chat/widgets/chat_tab_slider.dart';
+import 'package:tolii/modules/chat/widgets/toli_chat_wallpaper.dart';
 import 'package:tolii/repositories/community_repository.dart';
 
 void main() {
@@ -228,11 +231,10 @@ void main() {
       expect(votedOptionId, equals('opt_1'));
     });
 
-    testWidgets('7. ChatLocationBubble and ChatAttachmentSheet render location, media, and poll actions',
+    testWidgets('7. ChatLocationBubble and ChatAttachmentSheet render location, photo, and poll actions without video',
         (WidgetTester tester) async {
       var openedMap = false;
       var openedGoogleMaps = false;
-      var tappedVideo = false;
       var tappedPoll = false;
       var tappedLocation = false;
 
@@ -255,7 +257,6 @@ void main() {
                 ChatAttachmentSheet(
                   onCameraPhoto: () {},
                   onGalleryPhoto: () {},
-                  onVideo: () => tappedVideo = true,
                   onPoll: () => tappedPoll = true,
                   onLocation: () => tappedLocation = true,
                 ),
@@ -269,18 +270,16 @@ void main() {
       expect(find.text('Open in Google Maps'), findsOneWidget);
       expect(find.text('Poll (Vote)'), findsOneWidget);
       expect(find.text('Location'), findsOneWidget);
-      expect(find.text('Video'), findsOneWidget);
+      expect(find.text('Video'), findsNothing);
 
       await tester.tap(find.text('Sidsar Turf'));
       await tester.tap(find.text('Open in Google Maps'));
-      await tester.tap(find.text('Video'));
       await tester.tap(find.text('Poll (Vote)'));
       await tester.tap(find.text('Location'));
       await tester.pump();
 
       expect(openedMap, isTrue);
       expect(openedGoogleMaps, isTrue);
-      expect(tappedVideo, isTrue);
       expect(tappedPoll, isTrue);
       expect(tappedLocation, isTrue);
     });
@@ -368,7 +367,170 @@ void main() {
       await tester.pump();
 
       final imageWidget = tester.widget<Image>(find.byType(Image));
-      expect(imageWidget.image, isA<MemoryImage>());
+      final provider = imageWidget.image;
+      final underlying = provider is ResizeImage ? provider.imageProvider : provider;
+      expect(underlying, isA<MemoryImage>());
+    });
+
+    test('10. ChatMessageModel preserves replyToMessageId, replyTo metadata, and sending status', () {
+      final msg = ChatMessageModel.fromJson(
+        {
+          'id': 'm_reply_1',
+          'clientTempId': 'tmp_123',
+          'roomId': 'room_1',
+          'senderId': 'u1',
+          'senderName': 'Vatsal',
+          'text': 'Count me in!',
+          'type': 'text',
+          'deliveryStatus': 'sending',
+          'replyToMessageId': 'm_orig_1',
+          'replyTo': {
+            'messageId': 'm_orig_1',
+            'senderId': 'u1',
+            'senderName': 'You',
+            'text': 'Match at 7 PM?',
+            'type': 'text',
+          },
+          'createdAt': '2026-12-23T04:00:00.000Z',
+        },
+        currentUid: 'u1',
+      );
+
+      expect(msg.clientTempId, equals('tmp_123'));
+      expect(msg.isSending, isTrue);
+      expect(msg.deliveryStatus, equals(ChatMessageDeliveryStatus.sending));
+      expect(msg.replyToMessageId, equals('m_orig_1'));
+      expect(msg.replyTo?.senderName, equals('You'));
+      expect(msg.replyTo?.displayText, equals('Match at 7 PM?'));
+
+      final json = msg.toJson();
+      expect(json['replyToMessageId'], equals('m_orig_1'));
+      expect((json['replyTo'] as Map)['text'], equals('Match at 7 PM?'));
+    });
+
+    testWidgets('11. ToliChatWallpaper, ChatReplyPreviewCard, and ChatSwipeMessage work smoothly',
+        (WidgetTester tester) async {
+      bool cancelled = false;
+      bool replied = false;
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: ToliChatWallpaper(
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  ChatReplyPreviewCard(
+                    preview: const ChatReplyPreview(
+                      messageId: 'orig_1',
+                      senderName: 'Aarav',
+                      text: 'Bringing extra balls',
+                    ),
+                    onCancel: () => cancelled = true,
+                  ),
+                  const SizedBox(height: 16),
+                  SizedBox(
+                    width: 320,
+                    height: 60,
+                    child: ChatSwipeMessage(
+                      timestamp: '7:15 PM',
+                      onReply: () => replied = true,
+                      child: Container(
+                        color: Colors.white,
+                        alignment: Alignment.centerLeft,
+                        padding: const EdgeInsets.symmetric(horizontal: 14),
+                        child: const Text('Swipe me'),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+
+      expect(find.text('Aarav'), findsOneWidget);
+      expect(find.text('Bringing extra balls'), findsOneWidget);
+      await tester.tap(find.byIcon(Icons.close_rounded));
+      expect(cancelled, isTrue);
+
+      // Swipe right triggers reply
+      await tester.drag(find.text('Swipe me'), const Offset(90, 0));
+      await tester.pumpAndSettle();
+      expect(replied, isTrue);
+
+      // Swipe left reveals send timestamp
+      final gesture = await tester.startGesture(tester.getCenter(find.text('Swipe me')));
+      await gesture.moveBy(const Offset(-60, 0));
+      await tester.pump();
+      expect(find.text('7:15 PM'), findsOneWidget);
+      await gesture.up();
+      await tester.pumpAndSettle();
+    });
+
+    test('12. resolveChatWallpaperTheme selects distinct community doodle themes', () {
+      expect(resolveChatWallpaperTheme(title: 'Sunday Football Club'), ChatWallpaperTheme.football);
+      expect(resolveChatWallpaperTheme(title: 'Box Cricket Bhavnagar'), ChatWallpaperTheme.cricket);
+      expect(resolveChatWallpaperTheme(title: 'Badminton Smashers'), ChatWallpaperTheme.badminton);
+      expect(resolveChatWallpaperTheme(title: 'Morning Runners'), ChatWallpaperTheme.fitness);
+      expect(resolveChatWallpaperTheme(title: 'Coffee & Cafés'), ChatWallpaperTheme.cafe);
+      expect(resolveChatWallpaperTheme(title: 'Sunset Photography Walk'), ChatWallpaperTheme.outings);
+      expect(resolveChatWallpaperTheme(title: 'Acoustic Music Jam'), ChatWallpaperTheme.music);
+      expect(resolveChatWallpaperTheme(title: 'Bhavnagar Locals'), ChatWallpaperTheme.general);
+    });
+
+    testWidgets('13. Coordinated timestamp swipe moves multiple messages together via shared offset',
+        (WidgetTester tester) async {
+      final sharedOffset = ValueNotifier<double>(0.0);
+      addTearDown(sharedOffset.dispose);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Column(
+              children: [
+                SizedBox(
+                  width: 320,
+                  height: 50,
+                  child: ChatSwipeMessage(
+                    timestamp: '6:01 PM',
+                    onReply: () {},
+                    sharedTimestampOffset: sharedOffset,
+                    onSharedTimestampDragUpdate: (dx) => sharedOffset.value = (sharedOffset.value + dx).clamp(-68.0, 0.0),
+                    onSharedTimestampDragEnd: () => sharedOffset.value = 0.0,
+                    child: const Text('Msg A'),
+                  ),
+                ),
+                SizedBox(
+                  width: 320,
+                  height: 50,
+                  child: ChatSwipeMessage(
+                    timestamp: '6:02 PM',
+                    onReply: () {},
+                    sharedTimestampOffset: sharedOffset,
+                    onSharedTimestampDragUpdate: (dx) => sharedOffset.value = (sharedOffset.value + dx).clamp(-68.0, 0.0),
+                    onSharedTimestampDragEnd: () => sharedOffset.value = 0.0,
+                    child: const Text('Msg B'),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+
+      final gesture = await tester.startGesture(tester.getCenter(find.text('Msg A')));
+      await gesture.moveBy(const Offset(-56, 0));
+      await tester.pump();
+
+      // Both timestamps appear simultaneously!
+      expect(find.text('6:01 PM'), findsOneWidget);
+      expect(find.text('6:02 PM'), findsOneWidget);
+
+      await gesture.up();
+      await tester.pumpAndSettle();
+      expect(sharedOffset.value, 0.0);
     });
   });
 }

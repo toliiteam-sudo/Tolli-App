@@ -90,16 +90,12 @@ class CustomTextField extends StatelessWidget {
                   maxLines: maxLines,
                   maxLength: maxLength,
                   obscureText: obscureText,
-                  style: AppTypography.inputText.copyWith(
-                    fontSize: 14,
-                  ),
+                  style: AppTypography.inputText,
                   cursorColor: AppColors.primary,
                   decoration: InputDecoration(
                     hintText: hintText,
                     hintStyle: AppTypography.inputText.copyWith(
                       color: AppColors.textTertiary,
-                      fontSize: 14,
-                      fontWeight: FontWeight.w400,
                     ),
                     counterText: '',
                     border: InputBorder.none,

@@ -53,6 +53,8 @@ class CommunityRepository {
   final Map<String, List<ChatMessageModel>> _roomMessages = {};
   final Map<String, StreamController<List<ChatMessageModel>>> _roomControllers =
       {};
+  final Map<String, bool> _roomHasMore = {};
+  final Map<String, bool> _roomLoadingOlder = {};
   final Set<String> _markedReadIds = <String>{};
 
   CommunityRepository._internal()
@@ -78,11 +80,99 @@ class CommunityRepository {
 
   void clearCache() {
     _roomMessages.clear();
+    _roomHasMore.clear();
+    _roomLoadingOlder.clear();
     _markedReadIds.clear();
     for (final ctrl in _roomControllers.values) {
       if (!ctrl.isClosed) ctrl.close();
     }
     _roomControllers.clear();
+  }
+
+  /// Whether older historical messages may still exist for [roomId].
+  bool hasMoreMessages(String roomId) => _roomHasMore[roomId] ?? true;
+
+  /// Whether a historical page fetch is currently in flight for [roomId].
+  bool isLoadingOlderMessages(String roomId) => _roomLoadingOlder[roomId] ?? false;
+
+  List<ChatMessageModel> _mergeAndSortMessages(
+    List<ChatMessageModel> existing,
+    List<ChatMessageModel> incoming,
+  ) {
+    final Map<String, ChatMessageModel> byId = {};
+    final List<ChatMessageModel> withoutId = [];
+    for (final m in [...existing, ...incoming]) {
+      if (m.id.isNotEmpty) {
+        byId[m.id] = m;
+      } else {
+        withoutId.add(m);
+      }
+    }
+    final merged = [...byId.values, ...withoutId];
+    merged.sort((a, b) {
+      final aMs = a.createdAt?.millisecondsSinceEpoch ?? 0;
+      final bMs = b.createdAt?.millisecondsSinceEpoch ?? 0;
+      if (aMs != bMs) return aMs.compareTo(bMs);
+      return a.id.compareTo(b.id);
+    });
+    return merged;
+  }
+
+  /// Loads the next older page of messages using cursor-based pagination (`before`).
+  /// Returns the number of newly prepended unique messages.
+  Future<int> loadOlderMessages({
+    required String communityId,
+    required String currentUid,
+    int limit = 50,
+  }) async {
+    if (communityId.isEmpty || currentUid.isEmpty) return 0;
+    if (_roomLoadingOlder[communityId] == true) return 0;
+    if (_roomHasMore[communityId] == false) return 0;
+
+    final current = _roomMessages[communityId] ?? const [];
+    if (current.isEmpty) return 0;
+
+    final oldest = current.first;
+    final cursor = oldest.createdAt != null
+        ? oldest.createdAt!.toUtc().toIso8601String()
+        : oldest.id;
+    if (cursor.isEmpty) {
+      _roomHasMore[communityId] = false;
+      return 0;
+    }
+
+    _roomLoadingOlder[communityId] = true;
+    try {
+      final fetched = await _chatApi.getRoomMessages(
+        communityId,
+        before: cursor,
+        limit: limit,
+        currentUid: currentUid,
+      );
+
+      final beforeCount = (_roomMessages[communityId] ?? const []).length;
+      final merged = _mergeAndSortMessages(
+        _roomMessages[communityId] ?? const [],
+        fetched,
+      );
+      final addedCount = merged.length - beforeCount;
+
+      _roomMessages[communityId] = merged;
+      if (fetched.length < limit || addedCount == 0) {
+        _roomHasMore[communityId] = false;
+      }
+
+      final ctrl = _roomControllers[communityId];
+      if (ctrl != null && !ctrl.isClosed) {
+        ctrl.add(List<ChatMessageModel>.unmodifiable(merged));
+      }
+      return addedCount;
+    } catch (e) {
+      debugPrint('[CommunityRepository] loadOlderMessages error: $e');
+      return 0;
+    } finally {
+      _roomLoadingOlder[communityId] = false;
+    }
   }
 
   /// Real-time + REST stream of active activity group conversations for [uid].
@@ -209,7 +299,11 @@ class CommunityRepository {
               limit: limit,
               currentUid: currentUid,
             );
-            _roomMessages[communityId] = fetched;
+            // Merge rather than overwrite so live Socket.IO messages arriving
+            // while REST history is in flight are never dropped.
+            final existing = _roomMessages[communityId] ?? const [];
+            _roomMessages[communityId] = _mergeAndSortMessages(existing, fetched);
+            _roomHasMore[communityId] = fetched.length >= limit;
             emitCurrent();
           } catch (e) {
             debugPrint('[CommunityRepository] getRoomMessages error: $e');
@@ -299,15 +393,44 @@ class CommunityRepository {
     String? clientTempId,
   }) {
     final list = List<ChatMessageModel>.from(_roomMessages[roomId] ?? const []);
-    if (clientTempId != null && clientTempId.isNotEmpty) {
-      list.removeWhere((m) => m.id == clientTempId);
+    final effectiveTempId = (clientTempId != null && clientTempId.isNotEmpty)
+        ? clientTempId
+        : message.clientTempId;
+
+    int matchIdx = -1;
+    if (effectiveTempId != null && effectiveTempId.isNotEmpty) {
+      matchIdx = list.indexWhere(
+        (m) => m.id == effectiveTempId || m.clientTempId == effectiveTempId,
+      );
     }
-    final existingIdx = list.indexWhere((m) => m.id == message.id);
-    if (existingIdx != -1) {
-      list[existingIdx] = message;
+    if (matchIdx == -1 && message.id.isNotEmpty) {
+      matchIdx = list.indexWhere((m) => m.id == message.id);
+    }
+
+    if (matchIdx != -1) {
+      final prev = list[matchIdx];
+      list[matchIdx] = message.copyWith(
+        clientTempId: prev.clientTempId ?? effectiveTempId,
+        replyToMessageId: message.replyToMessageId ?? prev.replyToMessageId,
+        replyTo: message.replyTo ?? prev.replyTo,
+      );
     } else {
-      list.add(message);
+      list.add(
+        effectiveTempId != null && message.clientTempId == null
+            ? message.copyWith(clientTempId: effectiveTempId)
+            : message,
+      );
     }
+
+    // Ensure no duplicate server ID exists if an optimistic copy was also present.
+    if (message.id.isNotEmpty && effectiveTempId != null && effectiveTempId.isNotEmpty) {
+      final seen = <String>{};
+      list.retainWhere((m) {
+        if (m.id.isEmpty) return true;
+        return seen.add(m.id);
+      });
+    }
+
     _roomMessages[roomId] = list;
     final ctrl = _roomControllers[roomId];
     if (ctrl != null && !ctrl.isClosed) {
@@ -322,6 +445,8 @@ class CommunityRepository {
     required String senderName,
     String? senderPhotoUrl,
     required String text,
+    String? replyToMessageId,
+    ChatReplyPreview? replyTo,
     bool isActivityGroup = false,
     String? roomTitle,
   }) async {
@@ -330,18 +455,40 @@ class CommunityRepository {
       return false;
     }
 
+    final now = DateTime.now();
     return _sendViaSocketOrRest(
       roomId: communityId,
       senderId: senderId,
+      optimisticMessage: (tempId) => ChatMessageModel(
+        id: tempId,
+        clientTempId: tempId,
+        roomId: communityId,
+        senderId: senderId,
+        sender: 'You',
+        senderPhotoUrl: senderPhotoUrl,
+        text: trimmed,
+        time: ChatMessageModel.formatTimeLabel(now),
+        isMe: true,
+        createdAt: now,
+        type: 'text',
+        replyToMessageId: replyToMessageId ?? replyTo?.messageId,
+        replyTo: replyTo,
+        explicitDeliveryStatus: ChatMessageDeliveryStatus.sending,
+      ),
       payload: {
         'type': 'text',
         'text': trimmed,
+        if (replyToMessageId != null && replyToMessageId.isNotEmpty)
+          'replyToMessageId': replyToMessageId,
+        if (replyTo != null) 'replyTo': replyTo.toMap(),
       },
       restSender: (tempId) => _chatApi.sendMessage(
         roomId: communityId,
         type: 'text',
         clientTempId: tempId,
         text: trimmed,
+        replyToMessageId: replyToMessageId ?? replyTo?.messageId,
+        replyTo: replyTo,
         currentUid: senderId,
       ),
     );
@@ -573,8 +720,16 @@ class CommunityRepository {
     required String senderId,
     required Map<String, dynamic> payload,
     required Future<ChatMessageModel?> Function(String tempId) restSender,
+    ChatMessageModel Function(String tempId)? optimisticMessage,
   }) async {
     final tempId = 'tmp_${DateTime.now().microsecondsSinceEpoch}';
+    if (optimisticMessage != null) {
+      _upsertRoomMessage(
+        roomId,
+        optimisticMessage(tempId),
+        clientTempId: tempId,
+      );
+    }
     try {
       if (_socket.isConnected) {
         final ack = await _socket.sendMessage(
@@ -599,10 +754,24 @@ class CommunityRepository {
         _upsertRoomMessage(roomId, saved, clientTempId: tempId);
         return true;
       }
+      _removeOptimisticMessage(roomId, tempId);
       return false;
     } catch (e) {
       debugPrint('[CommunityRepository] send error: $e');
+      _removeOptimisticMessage(roomId, tempId);
       return false;
+    }
+  }
+
+  void _removeOptimisticMessage(String roomId, String tempId) {
+    final list = _roomMessages[roomId];
+    if (list == null) return;
+    final next = list.where((m) => m.id != tempId && m.clientTempId != tempId).toList();
+    if (next.length == list.length) return;
+    _roomMessages[roomId] = next;
+    final ctrl = _roomControllers[roomId];
+    if (ctrl != null && !ctrl.isClosed) {
+      ctrl.add(List<ChatMessageModel>.unmodifiable(next));
     }
   }
 

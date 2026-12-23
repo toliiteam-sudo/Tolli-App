@@ -13,6 +13,7 @@ import '../utils/app_transitions.dart';
 import '../utils/booking_time_utils.dart';
 import 'booking_status_screen.dart';
 import 'coupon_screen.dart';
+import '../core/theme/tolii_colors.dart';
 
 class BookingReviewScreen extends StatefulWidget {
   final VenueModel venue;
@@ -335,9 +336,9 @@ class _BookingReviewScreenState extends State<BookingReviewScreen> {
     final totalRupees = (_serverFinalPayablePaise / 100).round();
 
     return Scaffold(
-      backgroundColor: const Color(0xFFF8FAFC),
+      backgroundColor: context.toliiBg,
       appBar: AppBar(
-        backgroundColor: Colors.white,
+        backgroundColor: context.toliiBgSecondary,
         elevation: 0,
         scrolledUnderElevation: 0,
         leading: GestureDetector(
@@ -348,24 +349,24 @@ class _BookingReviewScreenState extends State<BookingReviewScreen> {
           child: Container(
             margin: const EdgeInsets.all(10),
             decoration: BoxDecoration(
-              color: const Color(0xFFF8FAFC),
+              color: context.toliiBg,
               shape: BoxShape.circle,
-              border: Border.all(color: const Color(0xFFE2E8F0)),
+              border: Border.all(color: context.toliiBorder),
             ),
             alignment: Alignment.center,
-            child: const Icon(
+            child: Icon(
               Icons.arrow_back_ios_new_rounded,
               size: 16,
-              color: AppColors.textDark,
+              color: context.toliiTextPrimary,
             ),
           ),
         ),
-        title: const Text(
+        title: Text(
           'Checkout',
           style: TextStyle(
             fontSize: 18,
             fontWeight: FontWeight.w700,
-            color: AppColors.textDark,
+            color: context.toliiTextPrimary,
           ),
         ),
         centerTitle: true,
@@ -417,9 +418,9 @@ class _BookingReviewScreenState extends State<BookingReviewScreen> {
                     Container(
                       padding: const EdgeInsets.all(16),
                       decoration: BoxDecoration(
-                        color: Colors.white,
+                        color: context.toliiSurface,
                         borderRadius: BorderRadius.circular(18),
-                        border: Border.all(color: const Color(0xFFE2E8F0)),
+                        border: Border.all(color: context.toliiBorder),
                         boxShadow: [
                           BoxShadow(
                             color: Colors.black.withValues(alpha: 0.02),
@@ -448,16 +449,16 @@ class _BookingReviewScreenState extends State<BookingReviewScreen> {
                                   style: AppTypography.titleMedium.copyWith(
                                     fontSize: 16,
                                     fontWeight: FontWeight.w800,
-                                    color: AppColors.textDark,
+                                    color: context.toliiTextPrimary,
                                   ),
                                 ),
                                 const SizedBox(height: 4),
                                 Row(
                                   children: [
-                                    const Icon(
+                                    Icon(
                                       Icons.location_on_outlined,
                                       size: 14,
-                                      color: Color(0xFF64748B),
+                                      color: context.toliiTextSecondary,
                                     ),
                                     const SizedBox(width: 3),
                                     Expanded(
@@ -465,7 +466,7 @@ class _BookingReviewScreenState extends State<BookingReviewScreen> {
                                         widget.venue.address,
                                         style: AppTypography.caption.copyWith(
                                           fontSize: 12.5,
-                                          color: const Color(0xFF64748B),
+                                          color: context.toliiTextSecondary,
                                         ),
                                         maxLines: 1,
                                         overflow: TextOverflow.ellipsis,
@@ -485,9 +486,9 @@ class _BookingReviewScreenState extends State<BookingReviewScreen> {
                     Container(
                       padding: const EdgeInsets.all(16),
                       decoration: BoxDecoration(
-                        color: Colors.white,
+                        color: context.toliiSurface,
                         borderRadius: BorderRadius.circular(18),
-                        border: Border.all(color: const Color(0xFFE2E8F0)),
+                        border: Border.all(color: context.toliiBorder),
                         boxShadow: [
                           BoxShadow(
                             color: Colors.black.withValues(alpha: 0.02),
@@ -513,13 +514,13 @@ class _BookingReviewScreenState extends State<BookingReviewScreen> {
                                   fontSize: 11.5,
                                   fontWeight: FontWeight.w800,
                                   letterSpacing: 0.8,
-                                  color: const Color(0xFF64748B),
+                                  color: context.toliiTextSecondary,
                                 ),
                               ),
                             ],
                           ),
                           const SizedBox(height: 14),
-                          const Divider(color: Color(0xFFF1F5F9), height: 1),
+                          Divider(color: context.toliiDivider, height: 1),
                           const SizedBox(height: 14),
 
                           _buildDetailRow(
@@ -628,7 +629,7 @@ class _BookingReviewScreenState extends State<BookingReviewScreen> {
                                           style: AppTypography.titleMedium.copyWith(
                                             fontSize: 14,
                                             fontWeight: FontWeight.w700,
-                                            color: AppColors.textDark,
+                                            color: context.toliiTextPrimary,
                                           ),
                                         ),
                                         const SizedBox(height: 2),
@@ -636,7 +637,7 @@ class _BookingReviewScreenState extends State<BookingReviewScreen> {
                                           'Select from eligible discounts',
                                           style: AppTypography.caption.copyWith(
                                             fontSize: 12,
-                                            color: const Color(0xFF64748B),
+                                            color: context.toliiTextSecondary,
                                           ),
                                         ),
                                       ],
@@ -648,7 +649,7 @@ class _BookingReviewScreenState extends State<BookingReviewScreen> {
                                 child: Container(
                                   padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
                                   decoration: BoxDecoration(
-                                    color: Colors.white,
+                                    color: context.toliiSurface,
                                     borderRadius: BorderRadius.circular(6),
                                     border: Border.all(color: const Color(0xFFFCA5A5)),
                                   ),
@@ -681,16 +682,16 @@ class _BookingReviewScreenState extends State<BookingReviewScreen> {
                         fontSize: 11.5,
                         fontWeight: FontWeight.w800,
                         letterSpacing: 0.8,
-                        color: const Color(0xFF64748B),
+                        color: context.toliiTextSecondary,
                       ),
                     ),
                     const SizedBox(height: 10),
                     Container(
                       padding: const EdgeInsets.all(16),
                       decoration: BoxDecoration(
-                        color: Colors.white,
+                        color: context.toliiSurface,
                         borderRadius: BorderRadius.circular(18),
-                        border: Border.all(color: const Color(0xFFE2E8F0)),
+                        border: Border.all(color: context.toliiBorder),
                         boxShadow: [
                           BoxShadow(
                             color: Colors.black.withValues(alpha: 0.02),
@@ -716,7 +717,7 @@ class _BookingReviewScreenState extends State<BookingReviewScreen> {
                             ),
                           ],
                           const SizedBox(height: 12),
-                          const Divider(color: Color(0xFFF1F5F9), height: 1),
+                          Divider(color: context.toliiDivider, height: 1),
                           const SizedBox(height: 12),
                           Row(
                             mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -726,7 +727,7 @@ class _BookingReviewScreenState extends State<BookingReviewScreen> {
                                 style: AppTypography.titleMedium.copyWith(
                                   fontSize: 15,
                                   fontWeight: FontWeight.w800,
-                                  color: AppColors.textDark,
+                                  color: context.toliiTextPrimary,
                                 ),
                               ),
                               Text(
@@ -748,17 +749,17 @@ class _BookingReviewScreenState extends State<BookingReviewScreen> {
                     Container(
                       padding: const EdgeInsets.all(14),
                       decoration: BoxDecoration(
-                        color: const Color(0xFFF8FAFC),
+                        color: context.toliiBg,
                         borderRadius: BorderRadius.circular(14),
-                        border: Border.all(color: const Color(0xFFE2E8F0)),
+                        border: Border.all(color: context.toliiBorder),
                       ),
                       child: Row(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          const Icon(
+                          Icon(
                             Icons.shield_outlined,
                             size: 18,
-                            color: Color(0xFF64748B),
+                            color: context.toliiTextSecondary,
                           ),
                           const SizedBox(width: 10),
                           Expanded(
@@ -770,7 +771,7 @@ class _BookingReviewScreenState extends State<BookingReviewScreen> {
                                   style: AppTypography.titleMedium.copyWith(
                                     fontSize: 12.5,
                                     fontWeight: FontWeight.w700,
-                                    color: AppColors.textDark,
+                                    color: context.toliiTextPrimary,
                                   ),
                                 ),
                                 const SizedBox(height: 4),
@@ -780,7 +781,7 @@ class _BookingReviewScreenState extends State<BookingReviewScreen> {
                                   '• Under 12 hours: 0% (no refund)',
                                   style: AppTypography.caption.copyWith(
                                     fontSize: 12,
-                                    color: const Color(0xFF64748B),
+                                    color: context.toliiTextSecondary,
                                     height: 1.4,
                                   ),
                                 ),
@@ -809,8 +810,8 @@ class _BookingReviewScreenState extends State<BookingReviewScreen> {
             // Sticky Bottom Payment Action Bar
             Container(
               padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
-              decoration: const BoxDecoration(
-                color: Colors.white,
+              decoration: BoxDecoration(
+                color: context.toliiSurface,
                 boxShadow: [
                   BoxShadow(
                     color: Color(0x10000000),
@@ -908,7 +909,7 @@ class _BookingReviewScreenState extends State<BookingReviewScreen> {
           label,
           style: AppTypography.caption.copyWith(
             fontSize: 13,
-            color: const Color(0xFF64748B),
+            color: context.toliiTextSecondary,
           ),
         ),
         const Spacer(),
@@ -917,7 +918,7 @@ class _BookingReviewScreenState extends State<BookingReviewScreen> {
           style: AppTypography.titleMedium.copyWith(
             fontSize: 13.5,
             fontWeight: FontWeight.w700,
-            color: AppColors.textDark,
+            color: context.toliiTextPrimary,
           ),
         ),
       ],

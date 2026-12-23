@@ -16,6 +16,7 @@ import 'edit_activity_screen.dart';
 import 'email_screen.dart';
 import 'joined_screen.dart';
 import 'players_screen.dart';
+import '../core/theme/tolii_colors.dart';
 
 class ActivityDetailScreen extends StatefulWidget {
   final ActivityModel activity;
@@ -123,7 +124,7 @@ class _ActivityDetailScreenState extends State<ActivityDetailScreen> {
         insetPadding: const EdgeInsets.symmetric(horizontal: 24),
         child: Container(
           decoration: BoxDecoration(
-            color: Colors.white,
+            color: context.toliiSurface,
             borderRadius: BorderRadius.circular(24),
             boxShadow: [
               BoxShadow(
@@ -160,7 +161,7 @@ class _ActivityDetailScreenState extends State<ActivityDetailScreen> {
                       style: AppTypography.headline.copyWith(
                         fontSize: 19,
                         fontWeight: FontWeight.w800,
-                        color: const Color(0xFF0F172A),
+                        color: context.toliiTextPrimary,
                       ),
                     ),
                   ),
@@ -171,7 +172,7 @@ class _ActivityDetailScreenState extends State<ActivityDetailScreen> {
                 'Are you sure you want to delete "${_activity.title}"? This action cannot be undone and will notify all participants.',
                 style: AppTypography.bodySubtitle.copyWith(
                   fontSize: 13.5,
-                  color: const Color(0xFF64748B),
+                  color: context.toliiTextSecondary,
                   height: 1.45,
                 ),
               ),
@@ -182,7 +183,7 @@ class _ActivityDetailScreenState extends State<ActivityDetailScreen> {
                     child: OutlinedButton(
                       style: OutlinedButton.styleFrom(
                         padding: const EdgeInsets.symmetric(vertical: 13),
-                        side: const BorderSide(color: Color(0xFFE2E8F0), width: 1.2),
+                        side: BorderSide(color: context.toliiBorder, width: 1.2),
                         shape: RoundedRectangleBorder(
                           borderRadius: BorderRadius.circular(14),
                         ),
@@ -193,7 +194,7 @@ class _ActivityDetailScreenState extends State<ActivityDetailScreen> {
                         style: AppTypography.buttonText.copyWith(
                           fontSize: 14.5,
                           fontWeight: FontWeight.w700,
-                          color: const Color(0xFF475569),
+                          color: context.toliiTextSecondary,
                         ),
                       ),
                     ),
@@ -314,7 +315,7 @@ class _ActivityDetailScreenState extends State<ActivityDetailScreen> {
         insetPadding: const EdgeInsets.symmetric(horizontal: 24),
         child: Container(
           decoration: BoxDecoration(
-            color: Colors.white,
+            color: context.toliiSurface,
             borderRadius: BorderRadius.circular(24),
             boxShadow: [
               BoxShadow(
@@ -351,7 +352,7 @@ class _ActivityDetailScreenState extends State<ActivityDetailScreen> {
                       style: AppTypography.headline.copyWith(
                         fontSize: 18,
                         fontWeight: FontWeight.w800,
-                        color: const Color(0xFF0F172A),
+                        color: context.toliiTextPrimary,
                       ),
                     ),
                   ),
@@ -362,7 +363,7 @@ class _ActivityDetailScreenState extends State<ActivityDetailScreen> {
                 'You will lose your spot in this activity. You can join again later if spots are available.',
                 style: AppTypography.bodySubtitle.copyWith(
                   fontSize: 13.5,
-                  color: const Color(0xFF64748B),
+                  color: context.toliiTextSecondary,
                   height: 1.45,
                 ),
               ),
@@ -373,7 +374,7 @@ class _ActivityDetailScreenState extends State<ActivityDetailScreen> {
                     child: OutlinedButton(
                       style: OutlinedButton.styleFrom(
                         padding: const EdgeInsets.symmetric(vertical: 13),
-                        side: const BorderSide(color: Color(0xFFE2E8F0), width: 1.2),
+                        side: BorderSide(color: context.toliiBorder, width: 1.2),
                         shape: RoundedRectangleBorder(
                           borderRadius: BorderRadius.circular(14),
                         ),
@@ -384,7 +385,7 @@ class _ActivityDetailScreenState extends State<ActivityDetailScreen> {
                         style: AppTypography.buttonText.copyWith(
                           fontSize: 14,
                           fontWeight: FontWeight.w700,
-                          color: const Color(0xFF475569),
+                          color: context.toliiTextSecondary,
                         ),
                       ),
                     ),
@@ -591,7 +592,7 @@ class _ActivityDetailScreenState extends State<ActivityDetailScreen> {
                             width: 38,
                             height: 38,
                             decoration: BoxDecoration(
-                              color: Colors.white.withValues(alpha: 0.18),
+                              color: context.toliiSurface.withValues(alpha: 0.18),
                               shape: BoxShape.circle,
                             ),
                             child: const Icon(
@@ -607,7 +608,7 @@ class _ActivityDetailScreenState extends State<ActivityDetailScreen> {
                             width: 38,
                             height: 38,
                             decoration: BoxDecoration(
-                              color: Colors.white.withValues(alpha: 0.18),
+                              color: context.toliiSurface.withValues(alpha: 0.18),
                               shape: BoxShape.circle,
                             ),
                             child: const Icon(
@@ -691,7 +692,7 @@ class _ActivityDetailScreenState extends State<ActivityDetailScreen> {
 
     return Container(
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: context.toliiSurface,
         borderRadius: BorderRadius.circular(20),
         boxShadow: [
           BoxShadow(
@@ -731,7 +732,7 @@ class _ActivityDetailScreenState extends State<ActivityDetailScreen> {
                       style: AppTypography.titleMedium.copyWith(
                         fontSize: 15,
                         fontWeight: FontWeight.w700,
-                        color: AppColors.textDark,
+                        color: context.toliiTextPrimary,
                       ),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
@@ -741,7 +742,7 @@ class _ActivityDetailScreenState extends State<ActivityDetailScreen> {
                       displayLocation,
                       style: AppTypography.caption.copyWith(
                         fontSize: 12,
-                        color: AppColors.textSecondary,
+                        color: context.toliiTextSecondary,
                       ),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
@@ -752,7 +753,7 @@ class _ActivityDetailScreenState extends State<ActivityDetailScreen> {
             ],
           ),
           const SizedBox(height: 12),
-          const Divider(color: Color(0xFFF1F5F9), height: 1),
+          Divider(color: context.toliiDivider, height: 1),
           const SizedBox(height: 10),
           Row(
             children: [
@@ -783,7 +784,7 @@ class _ActivityDetailScreenState extends State<ActivityDetailScreen> {
   Widget _buildStatsRow(ActivityModel activity, String timeStr, String dateStr, int spotsLeft) {
     return Container(
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: context.toliiSurface,
         borderRadius: BorderRadius.circular(16),
         boxShadow: [
           BoxShadow(
@@ -856,7 +857,7 @@ class _ActivityDetailScreenState extends State<ActivityDetailScreen> {
           style: AppTypography.caption.copyWith(
             fontSize: 12,
             fontWeight: FontWeight.w700,
-            color: AppColors.textDark,
+            color: context.toliiTextPrimary,
           ),
           textAlign: TextAlign.center,
           maxLines: 1,
@@ -935,7 +936,7 @@ class _ActivityDetailScreenState extends State<ActivityDetailScreen> {
               style: AppTypography.headline.copyWith(
                 fontSize: 18,
                 fontWeight: FontWeight.w800,
-                color: AppColors.textDark,
+                color: context.toliiTextPrimary,
               ),
             ),
             Row(
@@ -943,7 +944,7 @@ class _ActivityDetailScreenState extends State<ActivityDetailScreen> {
                 Icon(
                   activity.isInviteOnly ? Icons.lock_outline_rounded : Icons.public_rounded,
                   size: 14,
-                  color: const Color(0xFF64748B),
+                  color: context.toliiTextSecondary,
                 ),
                 const SizedBox(width: 4),
                 Text(
@@ -951,7 +952,7 @@ class _ActivityDetailScreenState extends State<ActivityDetailScreen> {
                   style: AppTypography.caption.copyWith(
                     fontSize: 12.5,
                     fontWeight: FontWeight.w600,
-                    color: const Color(0xFF64748B),
+                    color: context.toliiTextSecondary,
                   ),
                 ),
               ],
@@ -963,7 +964,7 @@ class _ActivityDetailScreenState extends State<ActivityDetailScreen> {
         // Vertical List Card
         Container(
           decoration: BoxDecoration(
-            color: Colors.white,
+            color: context.toliiSurface,
             borderRadius: BorderRadius.circular(18),
             border: Border.all(color: const Color(0xFFEFF2F6), width: 1.2),
             boxShadow: [
@@ -1020,7 +1021,7 @@ class _ActivityDetailScreenState extends State<ActivityDetailScreen> {
                                   style: AppTypography.titleMedium.copyWith(
                                     fontSize: 14.5,
                                     fontWeight: FontWeight.w700,
-                                    color: const Color(0xFF0F172A),
+                                    color: context.toliiTextPrimary,
                                   ),
                                 ),
                                 const SizedBox(height: 2),
@@ -1028,7 +1029,7 @@ class _ActivityDetailScreenState extends State<ActivityDetailScreen> {
                                   player.skill,
                                   style: AppTypography.caption.copyWith(
                                     fontSize: 12,
-                                    color: const Color(0xFF64748B),
+                                    color: context.toliiTextSecondary,
                                   ),
                                 ),
                               ],
@@ -1043,7 +1044,7 @@ class _ActivityDetailScreenState extends State<ActivityDetailScreen> {
                                 vertical: 3.5,
                               ),
                               decoration: BoxDecoration(
-                                color: const Color(0xFFEEF4FF),
+                                color: context.toliiElevated,
                                 borderRadius: BorderRadius.circular(6),
                               ),
                               child: Text(
@@ -1060,7 +1061,7 @@ class _ActivityDetailScreenState extends State<ActivityDetailScreen> {
                       ),
                     ),
                     if (!isLast)
-                      const Divider(color: Color(0xFFF1F5F9), height: 1),
+                      Divider(color: context.toliiDivider, height: 1),
                   ],
                 );
               }),
@@ -1121,7 +1122,7 @@ class _ActivityDetailScreenState extends State<ActivityDetailScreen> {
               width: double.infinity,
               height: 46,
               decoration: BoxDecoration(
-                color: Colors.white,
+                color: context.toliiSurface,
                 borderRadius: BorderRadius.circular(14),
                 border: Border.all(color: const Color(0xFFBDD0F8), width: 1.2),
               ),
@@ -1171,13 +1172,13 @@ class _ActivityDetailScreenState extends State<ActivityDetailScreen> {
           style: AppTypography.headline.copyWith(
             fontSize: 18,
             fontWeight: FontWeight.w800,
-            color: AppColors.textDark,
+            color: context.toliiTextPrimary,
           ),
         ),
         const SizedBox(height: 12),
         Container(
           decoration: BoxDecoration(
-            color: Colors.white,
+            color: context.toliiSurface,
             borderRadius: BorderRadius.circular(14),
             border: Border.all(color: const Color(0xFFEFF2F6)),
           ),
@@ -1189,7 +1190,7 @@ class _ActivityDetailScreenState extends State<ActivityDetailScreen> {
                   'Have a question for the group?',
                   style: AppTypography.bodySubtitle.copyWith(
                     fontSize: 13.5,
-                    color: AppColors.textDark,
+                    color: context.toliiTextPrimary,
                   ),
                 ),
               ),
@@ -1256,7 +1257,7 @@ class _ActivityDetailScreenState extends State<ActivityDetailScreen> {
           style: AppTypography.headline.copyWith(
             fontSize: 18,
             fontWeight: FontWeight.w800,
-            color: AppColors.textDark,
+            color: context.toliiTextPrimary,
           ),
         ),
         const SizedBox(height: 10),
@@ -1265,7 +1266,7 @@ class _ActivityDetailScreenState extends State<ActivityDetailScreen> {
           style: AppTypography.bodySubtitle.copyWith(
             fontSize: 13.5,
             height: 1.6,
-            color: AppColors.textSecondary,
+            color: context.toliiTextSecondary,
           ),
         ),
         const SizedBox(height: 14),
@@ -1291,8 +1292,8 @@ class _ActivityDetailScreenState extends State<ActivityDetailScreen> {
           width: 5,
           height: 5,
           margin: const EdgeInsets.only(top: 5, right: 10),
-          decoration: const BoxDecoration(
-            color: AppColors.textSecondary,
+          decoration: BoxDecoration(
+            color: context.toliiTextSecondary,
             shape: BoxShape.circle,
           ),
         ),
@@ -1303,7 +1304,7 @@ class _ActivityDetailScreenState extends State<ActivityDetailScreen> {
                 text: '$label ',
                 style: AppTypography.bodySubtitle.copyWith(
                   fontSize: 13.5,
-                  color: AppColors.textSecondary,
+                  color: context.toliiTextSecondary,
                 ),
               ),
               TextSpan(
@@ -1311,7 +1312,7 @@ class _ActivityDetailScreenState extends State<ActivityDetailScreen> {
                 style: AppTypography.bodySubtitle.copyWith(
                   fontSize: 13.5,
                   fontWeight: FontWeight.w700,
-                  color: AppColors.textDark,
+                  color: context.toliiTextPrimary,
                 ),
               ),
             ],
@@ -1337,7 +1338,7 @@ class _ActivityDetailScreenState extends State<ActivityDetailScreen> {
           style: AppTypography.headline.copyWith(
             fontSize: 18,
             fontWeight: FontWeight.w800,
-            color: AppColors.textDark,
+            color: context.toliiTextPrimary,
           ),
         ),
         const SizedBox(height: 14),
@@ -1366,7 +1367,7 @@ class _ActivityDetailScreenState extends State<ActivityDetailScreen> {
                     style: AppTypography.titleMedium.copyWith(
                       fontSize: 14,
                       fontWeight: FontWeight.w700,
-                      color: AppColors.textDark,
+                      color: context.toliiTextPrimary,
                     ),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
@@ -1376,7 +1377,7 @@ class _ActivityDetailScreenState extends State<ActivityDetailScreen> {
                     displayLocation,
                     style: AppTypography.caption.copyWith(
                       fontSize: 12,
-                      color: AppColors.textSecondary,
+                      color: context.toliiTextSecondary,
                     ),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
@@ -1389,7 +1390,7 @@ class _ActivityDetailScreenState extends State<ActivityDetailScreen> {
               child: Container(
                 padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
                 decoration: BoxDecoration(
-                  color: const Color(0xFFEEF4FF),
+                  color: context.toliiElevated,
                   borderRadius: BorderRadius.circular(12),
                   border: Border.all(color: const Color(0xFFBDD0F8)),
                 ),
@@ -1433,7 +1434,7 @@ class _ActivityDetailScreenState extends State<ActivityDetailScreen> {
           bottom: MediaQuery.of(context).padding.bottom + 14,
         ),
         decoration: BoxDecoration(
-          color: Colors.white,
+          color: context.toliiSurface,
           border: const Border(top: BorderSide(color: Color(0xFFEFF2F6), width: 1)),
           boxShadow: [
             BoxShadow(
@@ -1452,7 +1453,7 @@ class _ActivityDetailScreenState extends State<ActivityDetailScreen> {
                 child: Container(
                   height: 48,
                   decoration: BoxDecoration(
-                    color: Colors.white,
+                    color: context.toliiSurface,
                     borderRadius: BorderRadius.circular(14),
                     border: Border.all(color: AppColors.primary, width: 1.4),
                   ),
@@ -1513,7 +1514,7 @@ class _ActivityDetailScreenState extends State<ActivityDetailScreen> {
         bottom: MediaQuery.of(context).padding.bottom + 14,
       ),
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: context.toliiSurface,
         border: const Border(top: BorderSide(color: Color(0xFFEFF2F6), width: 1)),
         boxShadow: [
           BoxShadow(
@@ -1539,7 +1540,7 @@ class _ActivityDetailScreenState extends State<ActivityDetailScreen> {
                     style: AppTypography.headline.copyWith(
                       fontSize: 22,
                       fontWeight: FontWeight.w800,
-                      color: AppColors.textDark,
+                      color: context.toliiTextPrimary,
                       letterSpacing: -0.3,
                     ),
                   ),
@@ -1548,7 +1549,7 @@ class _ActivityDetailScreenState extends State<ActivityDetailScreen> {
                       ' / person',
                       style: AppTypography.caption.copyWith(
                         fontSize: 12,
-                        color: AppColors.textSecondary,
+                        color: context.toliiTextSecondary,
                       ),
                     ),
                 ],
@@ -1600,7 +1601,7 @@ class _ActivityDetailScreenState extends State<ActivityDetailScreen> {
         return Container(
           height: 52,
           decoration: BoxDecoration(
-            color: const Color(0xFFF1F5F9),
+            color: context.toliiElevated,
             borderRadius: BorderRadius.circular(14),
           ),
           alignment: Alignment.center,
@@ -1609,7 +1610,7 @@ class _ActivityDetailScreenState extends State<ActivityDetailScreen> {
             style: AppTypography.buttonText.copyWith(
               fontSize: 14,
               fontWeight: FontWeight.w600,
-              color: const Color(0xFF64748B),
+              color: context.toliiTextSecondary,
             ),
           ),
         );
@@ -1659,7 +1660,7 @@ class _ActivityDetailScreenState extends State<ActivityDetailScreen> {
           child: Container(
             height: 52,
             decoration: BoxDecoration(
-              color: Colors.white,
+              color: context.toliiSurface,
               borderRadius: BorderRadius.circular(14),
               border: Border.all(color: const Color(0xFFCBD5E1), width: 1.4),
             ),
@@ -1674,7 +1675,7 @@ class _ActivityDetailScreenState extends State<ActivityDetailScreen> {
                   style: AppTypography.buttonText.copyWith(
                     fontSize: 14.5,
                     fontWeight: FontWeight.w700,
-                    color: const Color(0xFF334155),
+                    color: context.toliiTextPrimary,
                   ),
                 ),
               ],
@@ -1748,7 +1749,7 @@ class _ActivityDetailScreenState extends State<ActivityDetailScreen> {
               style: AppTypography.buttonText.copyWith(
                 fontSize: 15.5,
                 fontWeight: FontWeight.w700,
-                color: const Color(0xFF64748B),
+                color: context.toliiTextSecondary,
               ),
             ),
           );
@@ -1767,7 +1768,7 @@ class _ActivityDetailScreenState extends State<ActivityDetailScreen> {
               style: AppTypography.buttonText.copyWith(
                 fontSize: 15.5,
                 fontWeight: FontWeight.w700,
-                color: const Color(0xFF64748B),
+                color: context.toliiTextSecondary,
               ),
             ),
           );
@@ -1837,7 +1838,7 @@ class _ActivityDetailScreenState extends State<ActivityDetailScreen> {
               style: AppTypography.buttonText.copyWith(
                 fontSize: 15.5,
                 fontWeight: FontWeight.w700,
-                color: const Color(0xFF64748B),
+                color: context.toliiTextSecondary,
               ),
             ),
           );

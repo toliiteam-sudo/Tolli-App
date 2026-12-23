@@ -4,9 +4,19 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../constants/app_assets.dart';
 import '../constants/app_colors.dart';
 import '../constants/app_typography.dart';
+import '../core/theme/tolii_colors.dart';
+import '../core/theme/tolii_theme.dart';
 import '../controllers/activities_controller.dart';
 import '../controllers/auth_controller.dart';
 import '../models/activity_model.dart';
+import '../modules/cafes/controllers/cafes_controller.dart';
+import '../modules/cafes/data/cafe_dummy_data.dart';
+import '../modules/cafes/models/cafe_models.dart';
+import '../modules/cafes/views/cafe_detail_screen.dart';
+import '../modules/outings/controllers/outings_controller.dart';
+import '../modules/outings/data/outing_dummy_data.dart';
+import '../modules/outings/models/outing_models.dart';
+import '../modules/outings/views/outing_detail_screen.dart';
 import '../utils/app_transitions.dart';
 import 'activity_detail_screen.dart';
 import 'browse_locations_screen.dart';
@@ -237,25 +247,54 @@ class _SearchScreenState extends State<SearchScreen> {
           item.address.toLowerCase().contains(queryLower);
     }).toList();
 
+    final cafePool = CafesController.instance.cafes.isNotEmpty
+        ? CafesController.instance.cafes
+        : CafeDummyData.sampleCafes;
+    final outingPool = OutingsController.instance.outings.isNotEmpty
+        ? OutingsController.instance.outings
+        : OutingDummyData.sampleOutings;
+    final qLower = _query.trim().toLowerCase();
+    final filteredCafes = qLower.isEmpty
+        ? const <CafeModel>[]
+        : cafePool
+            .where(
+              (c) =>
+                  c.name.toLowerCase().contains(qLower) ||
+                  c.area.toLowerCase().contains(qLower) ||
+                  c.category.toLowerCase().contains(qLower) ||
+                  c.shortDescription.toLowerCase().contains(qLower) ||
+                  c.tags.any((t) => t.toLowerCase().contains(qLower)),
+            )
+            .toList();
+    final filteredOutings = qLower.isEmpty
+        ? const <OutingPlaceModel>[]
+        : outingPool
+            .where(
+              (o) =>
+                  o.name.toLowerCase().contains(qLower) ||
+                  o.area.toLowerCase().contains(qLower) ||
+                  o.category.toLowerCase().contains(qLower) ||
+                  o.shortDescription.toLowerCase().contains(qLower),
+            )
+            .toList();
+
     final int totalResults = filteredActivities.length +
         filteredSports.length +
-        filteredVenues.length;
+        filteredVenues.length +
+        filteredCafes.length +
+        filteredOutings.length;
 
     return AnnotatedRegion<SystemUiOverlayStyle>(
-      value: const SystemUiOverlayStyle(
-        statusBarColor: Colors.transparent,
-        statusBarIconBrightness: Brightness.dark,
-        statusBarBrightness: Brightness.light,
-      ),
+      value: ToliiTheme.overlayStyle(context.isDarkMode),
       child: Scaffold(
-        backgroundColor: AppColors.background,
+        backgroundColor: context.toliiBg,
         body: SafeArea(
         child: Column(
           children: [
             // Top Header Bar & Search Input Box
             _buildSearchHeaderBar(),
 
-            const Divider(height: 1, color: Color(0xFFE2E8F0)),
+            Divider(height: 1, color: context.toliiDivider),
 
             // Search Content Body
             Expanded(
@@ -267,6 +306,8 @@ class _SearchScreenState extends State<SearchScreen> {
                           activities: filteredActivities,
                           sports: filteredSports,
                           venues: filteredVenues,
+                          cafes: filteredCafes,
+                          outings: filteredOutings,
                         )),
             ),
           ],
@@ -293,14 +334,14 @@ class _SearchScreenState extends State<SearchScreen> {
               width: 40,
               height: 40,
               decoration: BoxDecoration(
-                color: Colors.white,
+                color: context.toliiSurface,
                 shape: BoxShape.circle,
-                border: Border.all(color: const Color(0xFFE2E8F0)),
+                border: Border.all(color: context.toliiBorder),
               ),
-              child: const Icon(
+              child: Icon(
                 Icons.arrow_back_ios_new_rounded,
                 size: 16,
-                color: AppColors.textDark,
+                color: context.toliiTextPrimary,
               ),
             ),
           ),
@@ -311,12 +352,12 @@ class _SearchScreenState extends State<SearchScreen> {
             child: Container(
               height: 48,
               decoration: BoxDecoration(
-                color: Colors.white,
+                color: context.toliiInput,
                 borderRadius: BorderRadius.circular(24),
                 border: Border.all(
                   color: _focusNode.hasFocus
-                      ? AppColors.primary
-                      : const Color(0xFFE2E8F0),
+                      ? context.toliiPrimary
+                      : context.toliiBorder,
                   width: 1.2,
                 ),
                 boxShadow: const [
@@ -341,18 +382,21 @@ class _SearchScreenState extends State<SearchScreen> {
                       controller: _searchController,
                       focusNode: _focusNode,
                       style: AppTypography.bodyText.copyWith(
-                        color: AppColors.textDark,
+                        color: context.toliiTextPrimary,
                         fontSize: 14.5,
                         fontWeight: FontWeight.w500,
                       ),
                       textInputAction: TextInputAction.search,
                       decoration: InputDecoration(
-                        hintText: 'Search activities, sports or venues',
+                        hintText: 'Search sports, cafés, places or activities',
                         hintStyle: AppTypography.bodySubtitle.copyWith(
                           color: const Color(0xFF94A3B8),
                           fontSize: 14,
                         ),
+                        filled: false,
                         border: InputBorder.none,
+                        enabledBorder: InputBorder.none,
+                        focusedBorder: InputBorder.none,
                         isDense: true,
                         contentPadding: EdgeInsets.zero,
                       ),
@@ -372,10 +416,10 @@ class _SearchScreenState extends State<SearchScreen> {
                           color: Color(0xFFF1F5F9),
                           shape: BoxShape.circle,
                         ),
-                        child: const Icon(
+                        child: Icon(
                           Icons.close_rounded,
                           size: 16,
-                          color: Color(0xFF64748B),
+                          color: context.toliiTextSecondary,
                         ),
                       ),
                     ),
@@ -409,7 +453,7 @@ class _SearchScreenState extends State<SearchScreen> {
                     fontSize: 12,
                     fontWeight: FontWeight.w700,
                     letterSpacing: 0.8,
-                    color: const Color(0xFF64748B),
+                    color: context.toliiTextSecondary,
                   ),
                 ),
                 GestureDetector(
@@ -437,9 +481,9 @@ class _SearchScreenState extends State<SearchScreen> {
                 return Container(
                   padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                   decoration: BoxDecoration(
-                    color: Colors.white,
+                    color: context.toliiSurface,
                     borderRadius: BorderRadius.circular(20),
-                    border: Border.all(color: const Color(0xFFE2E8F0)),
+                    border: Border.all(color: context.toliiBorder),
                   ),
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
@@ -463,7 +507,7 @@ class _SearchScreenState extends State<SearchScreen> {
                               style: AppTypography.bodySubtitle.copyWith(
                                 fontSize: 13,
                                 fontWeight: FontWeight.w500,
-                                color: AppColors.textDark,
+                                color: context.toliiTextPrimary,
                               ),
                             ),
                           ],
@@ -493,7 +537,7 @@ class _SearchScreenState extends State<SearchScreen> {
               fontSize: 12,
               fontWeight: FontWeight.w700,
               letterSpacing: 0.8,
-              color: const Color(0xFF64748B),
+              color: context.toliiTextSecondary,
             ),
           ),
           const SizedBox(height: 12),
@@ -536,7 +580,7 @@ class _SearchScreenState extends State<SearchScreen> {
                   fontSize: 12,
                   fontWeight: FontWeight.w700,
                   letterSpacing: 0.8,
-                  color: const Color(0xFF64748B),
+                  color: context.toliiTextSecondary,
                 ),
               ),
               Row(
@@ -565,16 +609,16 @@ class _SearchScreenState extends State<SearchScreen> {
               width: double.infinity,
               padding: const EdgeInsets.all(20),
               decoration: BoxDecoration(
-                color: Colors.white,
+                color: context.toliiSurface,
                 borderRadius: BorderRadius.circular(16),
-                border: Border.all(color: const Color(0xFFE2E8F0)),
+                border: Border.all(color: context.toliiBorder),
               ),
               child: Center(
                 child: Text(
                   'No popular activities near you yet',
                   style: AppTypography.caption.copyWith(
                     fontSize: 13,
-                    color: const Color(0xFF64748B),
+                    color: context.toliiTextSecondary,
                   ),
                 ),
               ),
@@ -622,9 +666,9 @@ class _SearchScreenState extends State<SearchScreen> {
         child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 11),
           decoration: BoxDecoration(
-            color: Colors.white,
+            color: context.toliiSurface,
             borderRadius: BorderRadius.circular(16),
-            border: Border.all(color: const Color(0xFFE2E8F0)),
+            border: Border.all(color: context.toliiBorder),
             boxShadow: const [
               BoxShadow(
                 color: Color(0x04000000),
@@ -653,7 +697,7 @@ class _SearchScreenState extends State<SearchScreen> {
                   style: AppTypography.bodyText.copyWith(
                     fontSize: 12.5,
                     fontWeight: FontWeight.w600,
-                    color: AppColors.textDark,
+                    color: context.toliiTextPrimary,
                   ),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
@@ -683,9 +727,9 @@ class _SearchScreenState extends State<SearchScreen> {
       child: Container(
         padding: const EdgeInsets.all(12),
         decoration: BoxDecoration(
-          color: Colors.white,
+          color: context.toliiSurface,
           borderRadius: BorderRadius.circular(16),
-          border: Border.all(color: const Color(0xFFE2E8F0)),
+          border: Border.all(color: context.toliiBorder),
         ),
         child: Row(
           children: [
@@ -694,7 +738,7 @@ class _SearchScreenState extends State<SearchScreen> {
               width: 44,
               height: 44,
               decoration: BoxDecoration(
-                color: const Color(0xFFF1F5F9),
+                color: context.toliiElevated,
                 borderRadius: BorderRadius.circular(12),
               ),
               clipBehavior: Clip.antiAlias,
@@ -719,7 +763,7 @@ class _SearchScreenState extends State<SearchScreen> {
                     style: AppTypography.bodyText.copyWith(
                       fontSize: 14,
                       fontWeight: FontWeight.w600,
-                      color: AppColors.textDark,
+                      color: context.toliiTextPrimary,
                     ),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
@@ -729,7 +773,7 @@ class _SearchScreenState extends State<SearchScreen> {
                     subtitle,
                     style: AppTypography.caption.copyWith(
                       fontSize: 12,
-                      color: AppColors.textSecondary,
+                      color: context.toliiTextSecondary,
                     ),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
@@ -742,7 +786,7 @@ class _SearchScreenState extends State<SearchScreen> {
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
               decoration: BoxDecoration(
-                color: const Color(0xFFF1F5F9),
+                color: context.toliiElevated,
                 borderRadius: BorderRadius.circular(12),
               ),
               child: Text(
@@ -760,11 +804,13 @@ class _SearchScreenState extends State<SearchScreen> {
     );
   }
 
-  // Live Search Results View (Activities, Sports, Venues ONLY)
+  // Live Search Results View (Activities, Sports, Venues, Cafés & Outings)
   Widget _buildSearchResults({
     required List<ActivityModel> activities,
     required List<CommunityModel> sports,
     required List<LocationVenueItem> venues,
+    required List<CafeModel> cafes,
+    required List<OutingPlaceModel> outings,
   }) {
     return ListView(
       physics: const BouncingScrollPhysics(),
@@ -790,6 +836,106 @@ class _SearchScreenState extends State<SearchScreen> {
           ...venues.map((item) => _buildVenueCardRow(item)),
           const SizedBox(height: 18),
         ],
+
+        // 4. CAFÉS SECTION
+        if (cafes.isNotEmpty) ...[
+          _buildSectionHeader('CAFÉS', cafes.length),
+          ...cafes.map(
+            (cafe) => Container(
+              margin: const EdgeInsets.only(bottom: 10),
+              decoration: BoxDecoration(
+                color: context.toliiSurface,
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(color: context.toliiBorder),
+              ),
+              child: ListTile(
+                leading: Container(
+                  width: 44,
+                  height: 44,
+                  decoration: BoxDecoration(
+                    color: AppColors.categoryCafeBg,
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: const Icon(
+                    Icons.local_cafe_rounded,
+                    color: AppColors.primary,
+                    size: 22,
+                  ),
+                ),
+                title: Text(
+                  cafe.name,
+                  style: AppTypography.titleMedium.copyWith(fontSize: 14.5),
+                ),
+                subtitle: Text(
+                  '${cafe.category} · ${cafe.displayLocation}',
+                  style: AppTypography.caption,
+                ),
+                trailing: const Icon(
+                  Icons.chevron_right_rounded,
+                  color: Color(0xFF94A3B8),
+                ),
+                onTap: () {
+                  _addRecentSearch(cafe.name);
+                  Navigator.of(context).push(
+                    AppTransitions.slidePageRoute(CafeDetailScreen(cafe: cafe)),
+                  );
+                },
+              ),
+            ),
+          ),
+          const SizedBox(height: 18),
+        ],
+
+        // 5. OUTINGS SECTION
+        if (outings.isNotEmpty) ...[
+          _buildSectionHeader('OUTINGS & EXPERIENCES', outings.length),
+          ...outings.map(
+            (outing) => Container(
+              margin: const EdgeInsets.only(bottom: 10),
+              decoration: BoxDecoration(
+                color: context.toliiSurface,
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(color: context.toliiBorder),
+              ),
+              child: ListTile(
+                leading: Container(
+                  width: 44,
+                  height: 44,
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFECFDF5),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: const Icon(
+                    Icons.landscape_rounded,
+                    color: Color(0xFF059669),
+                    size: 22,
+                  ),
+                ),
+                title: Text(
+                  outing.name,
+                  style: AppTypography.titleMedium.copyWith(fontSize: 14.5),
+                ),
+                subtitle: Text(
+                  '${outing.category} · ${outing.displayLocation}',
+                  style: AppTypography.caption,
+                ),
+                trailing: const Icon(
+                  Icons.chevron_right_rounded,
+                  color: Color(0xFF94A3B8),
+                ),
+                onTap: () {
+                  _addRecentSearch(outing.name);
+                  Navigator.of(context).push(
+                    AppTransitions.slidePageRoute(
+                      OutingDetailScreen(outing: outing),
+                    ),
+                  );
+                },
+              ),
+            ),
+          ),
+          const SizedBox(height: 18),
+        ],
       ],
     );
   }
@@ -805,7 +951,7 @@ class _SearchScreenState extends State<SearchScreen> {
               fontSize: 11.5,
               fontWeight: FontWeight.w700,
               letterSpacing: 0.8,
-              color: const Color(0xFF64748B),
+              color: context.toliiTextSecondary,
             ),
           ),
           const SizedBox(width: 8),
@@ -820,7 +966,7 @@ class _SearchScreenState extends State<SearchScreen> {
               style: AppTypography.caption.copyWith(
                 fontSize: 11,
                 fontWeight: FontWeight.w700,
-                color: const Color(0xFF475569),
+                color: context.toliiTextSecondary,
               ),
             ),
           ),
@@ -834,9 +980,9 @@ class _SearchScreenState extends State<SearchScreen> {
     return Container(
       margin: const EdgeInsets.only(bottom: 10),
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: context.toliiSurface,
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: const Color(0xFFE2E8F0)),
+        border: Border.all(color: context.toliiBorder),
       ),
       child: Material(
         color: Colors.transparent,
@@ -866,7 +1012,7 @@ class _SearchScreenState extends State<SearchScreen> {
             style: AppTypography.bodyText.copyWith(
               fontSize: 14.5,
               fontWeight: FontWeight.w700,
-              color: AppColors.textDark,
+              color: context.toliiTextPrimary,
             ),
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
@@ -875,7 +1021,7 @@ class _SearchScreenState extends State<SearchScreen> {
             activity.subtitle,
             style: AppTypography.caption.copyWith(
               fontSize: 12,
-              color: AppColors.textSecondary,
+              color: context.toliiTextSecondary,
             ),
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
@@ -913,9 +1059,9 @@ class _SearchScreenState extends State<SearchScreen> {
     return Container(
       margin: const EdgeInsets.only(bottom: 10),
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: context.toliiSurface,
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: const Color(0xFFE2E8F0)),
+        border: Border.all(color: context.toliiBorder),
       ),
       child: Material(
         color: Colors.transparent,
@@ -937,7 +1083,7 @@ class _SearchScreenState extends State<SearchScreen> {
             style: AppTypography.bodyText.copyWith(
               fontSize: 14.5,
               fontWeight: FontWeight.w700,
-              color: AppColors.textDark,
+              color: context.toliiTextPrimary,
             ),
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
@@ -946,7 +1092,7 @@ class _SearchScreenState extends State<SearchScreen> {
             '${sport.membersCount} · Sports Community',
             style: AppTypography.caption.copyWith(
               fontSize: 12,
-              color: AppColors.textSecondary,
+              color: context.toliiTextSecondary,
             ),
           ),
           trailing: const Icon(
@@ -975,9 +1121,9 @@ class _SearchScreenState extends State<SearchScreen> {
     return Container(
       margin: const EdgeInsets.only(bottom: 10),
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: context.toliiSurface,
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: const Color(0xFFE2E8F0)),
+        border: Border.all(color: context.toliiBorder),
       ),
       child: Material(
         color: Colors.transparent,
@@ -989,7 +1135,7 @@ class _SearchScreenState extends State<SearchScreen> {
             width: 44,
             height: 44,
             decoration: BoxDecoration(
-              color: const Color(0xFFF1F5F9),
+              color: context.toliiElevated,
               borderRadius: BorderRadius.circular(12),
             ),
             clipBehavior: Clip.antiAlias,
@@ -1007,7 +1153,7 @@ class _SearchScreenState extends State<SearchScreen> {
             style: AppTypography.bodyText.copyWith(
               fontSize: 14.5,
               fontWeight: FontWeight.w700,
-              color: AppColors.textDark,
+              color: context.toliiTextPrimary,
             ),
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
@@ -1016,7 +1162,7 @@ class _SearchScreenState extends State<SearchScreen> {
             '${venue.address} · ${venue.distance}',
             style: AppTypography.caption.copyWith(
               fontSize: 12,
-              color: AppColors.textSecondary,
+              color: context.toliiTextSecondary,
             ),
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
@@ -1031,7 +1177,7 @@ class _SearchScreenState extends State<SearchScreen> {
                 style: AppTypography.caption.copyWith(
                   fontSize: 12,
                   fontWeight: FontWeight.w700,
-                  color: AppColors.textDark,
+                  color: context.toliiTextPrimary,
                 ),
               ),
             ],
@@ -1075,7 +1221,7 @@ class _SearchScreenState extends State<SearchScreen> {
             style: AppTypography.headline.copyWith(
               fontSize: 18,
               fontWeight: FontWeight.w700,
-              color: AppColors.textDark,
+              color: context.toliiTextPrimary,
             ),
           ),
           const SizedBox(height: 8),
@@ -1084,7 +1230,7 @@ class _SearchScreenState extends State<SearchScreen> {
             textAlign: TextAlign.center,
             style: AppTypography.bodySubtitle.copyWith(
               fontSize: 13.5,
-              color: AppColors.textSecondary,
+              color: context.toliiTextSecondary,
               height: 1.4,
             ),
           ),

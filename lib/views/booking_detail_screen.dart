@@ -9,6 +9,7 @@ import '../utils/booking_time_utils.dart';
 import '../widgets/toli_confirmation_dialog.dart';
 import 'create_activity_screen.dart';
 import 'location_map_screen.dart';
+import '../core/theme/tolii_colors.dart';
 
 class BookingDetailScreen extends StatefulWidget {
   final BookingModel booking;
@@ -176,9 +177,9 @@ class _BookingDetailScreenState extends State<BookingDetailScreen> {
         booking.startTimestamp > DateTime.now().millisecondsSinceEpoch;
 
     return Scaffold(
-      backgroundColor: const Color(0xFFF8FAFC),
+      backgroundColor: context.toliiBg,
       appBar: AppBar(
-        backgroundColor: Colors.white,
+        backgroundColor: context.toliiBgSecondary,
         elevation: 0,
         scrolledUnderElevation: 0,
         leading: GestureDetector(
@@ -189,24 +190,24 @@ class _BookingDetailScreenState extends State<BookingDetailScreen> {
           child: Container(
             margin: const EdgeInsets.all(10),
             decoration: BoxDecoration(
-              color: const Color(0xFFF8FAFC),
+              color: context.toliiBg,
               shape: BoxShape.circle,
-              border: Border.all(color: const Color(0xFFE2E8F0)),
+              border: Border.all(color: context.toliiBorder),
             ),
             alignment: Alignment.center,
-            child: const Icon(
+            child: Icon(
               Icons.arrow_back_ios_new_rounded,
               size: 16,
-              color: AppColors.textDark,
+              color: context.toliiTextPrimary,
             ),
           ),
         ),
-        title: const Text(
+        title: Text(
           'Booking Details',
           style: TextStyle(
             fontSize: 18,
             fontWeight: FontWeight.w700,
-            color: AppColors.textDark,
+            color: context.toliiTextPrimary,
           ),
         ),
         centerTitle: true,
@@ -223,9 +224,9 @@ class _BookingDetailScreenState extends State<BookingDetailScreen> {
                 width: double.infinity,
                 padding: const EdgeInsets.all(16),
                 decoration: BoxDecoration(
-                  color: Colors.white,
+                  color: context.toliiSurface,
                   borderRadius: BorderRadius.circular(18),
-                  border: Border.all(color: const Color(0xFFE2E8F0)),
+                  border: Border.all(color: context.toliiBorder),
                 ),
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -248,7 +249,7 @@ class _BookingDetailScreenState extends State<BookingDetailScreen> {
                           style: AppTypography.titleMedium.copyWith(
                             fontSize: 14.5,
                             fontWeight: FontWeight.w800,
-                            color: AppColors.textDark,
+                            color: context.toliiTextPrimary,
                           ),
                         ),
                       ],
@@ -278,9 +279,9 @@ class _BookingDetailScreenState extends State<BookingDetailScreen> {
               Container(
                 padding: const EdgeInsets.all(16),
                 decoration: BoxDecoration(
-                  color: Colors.white,
+                  color: context.toliiSurface,
                   borderRadius: BorderRadius.circular(18),
-                  border: Border.all(color: const Color(0xFFE2E8F0)),
+                  border: Border.all(color: context.toliiBorder),
                 ),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -291,7 +292,7 @@ class _BookingDetailScreenState extends State<BookingDetailScreen> {
                           width: 48,
                           height: 48,
                           decoration: BoxDecoration(
-                            color: const Color(0xFFEFF6FF),
+                            color: context.toliiElevated,
                             borderRadius: BorderRadius.circular(12),
                           ),
                           alignment: Alignment.center,
@@ -311,7 +312,7 @@ class _BookingDetailScreenState extends State<BookingDetailScreen> {
                                 style: AppTypography.titleMedium.copyWith(
                                   fontSize: 16,
                                   fontWeight: FontWeight.w800,
-                                  color: AppColors.textDark,
+                                  color: context.toliiTextPrimary,
                                 ),
                               ),
                               const SizedBox(height: 2),
@@ -319,7 +320,7 @@ class _BookingDetailScreenState extends State<BookingDetailScreen> {
                                 booking.venueAddress,
                                 style: AppTypography.caption.copyWith(
                                   fontSize: 12.5,
-                                  color: const Color(0xFF64748B),
+                                  color: context.toliiTextSecondary,
                                 ),
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
@@ -336,7 +337,7 @@ class _BookingDetailScreenState extends State<BookingDetailScreen> {
                         width: double.infinity,
                         height: 40,
                         decoration: BoxDecoration(
-                          color: const Color(0xFFF1F5F9),
+                          color: context.toliiElevated,
                           borderRadius: BorderRadius.circular(10),
                         ),
                         alignment: Alignment.center,
@@ -370,9 +371,9 @@ class _BookingDetailScreenState extends State<BookingDetailScreen> {
               Container(
                 padding: const EdgeInsets.all(16),
                 decoration: BoxDecoration(
-                  color: Colors.white,
+                  color: context.toliiSurface,
                   borderRadius: BorderRadius.circular(18),
-                  border: Border.all(color: const Color(0xFFE2E8F0)),
+                  border: Border.all(color: context.toliiBorder),
                 ),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -395,9 +396,9 @@ class _BookingDetailScreenState extends State<BookingDetailScreen> {
               Container(
                 padding: const EdgeInsets.all(16),
                 decoration: BoxDecoration(
-                  color: Colors.white,
+                  color: context.toliiSurface,
                   borderRadius: BorderRadius.circular(18),
-                  border: Border.all(color: const Color(0xFFE2E8F0)),
+                  border: Border.all(color: context.toliiBorder),
                 ),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -530,7 +531,7 @@ class _BookingDetailScreenState extends State<BookingDetailScreen> {
           label,
           style: AppTypography.caption.copyWith(
             fontSize: 13,
-            color: const Color(0xFF64748B),
+            color: context.toliiTextSecondary,
           ),
         ),
         const Spacer(),
@@ -539,7 +540,7 @@ class _BookingDetailScreenState extends State<BookingDetailScreen> {
           style: AppTypography.titleMedium.copyWith(
             fontSize: 13.5,
             fontWeight: FontWeight.w700,
-            color: AppColors.textDark,
+            color: context.toliiTextPrimary,
           ),
         ),
       ],

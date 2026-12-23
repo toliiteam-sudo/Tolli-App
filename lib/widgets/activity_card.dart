@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
-import '../constants/app_colors.dart';
 import '../constants/app_typography.dart';
+import '../core/theme/tolii_colors.dart';
 import '../models/activity_model.dart';
 import '../views/activity_detail_screen.dart';
 import 'avatar_stack.dart';
@@ -19,10 +19,10 @@ class ActivityCard extends StatelessWidget {
   Widget build(BuildContext context) {
     return Container(
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: context.toliiSurface,
         borderRadius: BorderRadius.circular(18),
         border: Border.all(
-          color: const Color(0xFFE5E7EB),
+          color: context.toliiBorder,
           width: 1.0,
         ),
         boxShadow: const [
@@ -58,7 +58,7 @@ class ActivityCard extends StatelessWidget {
                       width: 46,
                       height: 46,
                       decoration: BoxDecoration(
-                        color: const Color(0xFFEFF4FF),
+                        color: context.toliiElevated,
                         borderRadius: BorderRadius.circular(14),
                       ),
                       padding: const EdgeInsets.all(8),
@@ -66,10 +66,10 @@ class ActivityCard extends StatelessWidget {
                       child: Image.asset(
                         activity.iconAsset,
                         fit: BoxFit.contain,
-                        errorBuilder: (ctx, err, stack) => const Icon(
+                        errorBuilder: (ctx, err, stack) => Icon(
                           Icons.sports_rounded,
                           size: 24,
-                          color: AppColors.primary,
+                          color: context.toliiPrimary,
                         ),
                       ),
                     ),
@@ -81,18 +81,14 @@ class ActivityCard extends StatelessWidget {
                           Text(
                             activity.title,
                             style: AppTypography.titleMedium.copyWith(
-                              fontSize: 15.5,
-                              fontWeight: FontWeight.w700,
-                              color: AppColors.textDark,
+                              color: context.toliiTextPrimary,
                             ),
                           ),
                           const SizedBox(height: 3),
                           Text(
                             activity.displaySubtitle,
                             style: AppTypography.caption.copyWith(
-                              fontSize: 12,
-                              color: AppColors.textSecondary,
-                              fontWeight: FontWeight.w400,
+                              color: context.toliiTextSecondary,
                             ),
                           ),
                         ],
@@ -105,14 +101,21 @@ class ActivityCard extends StatelessWidget {
                         vertical: 4,
                       ),
                       decoration: BoxDecoration(
-                        color: activity.skillLevel.backgroundColor,
+                        color: context.isDarkMode
+                            ? context.toliiElevated
+                            : activity.skillLevel.backgroundColor,
                         borderRadius: BorderRadius.circular(8),
+                        border: context.isDarkMode
+                            ? Border.all(color: context.toliiBorder)
+                            : null,
                       ),
                       child: Text(
                         activity.skillLevel.label,
                         style: AppTypography.caption.copyWith(
-                          color: activity.skillLevel.textColor,
-                          fontWeight: FontWeight.w600,
+                          color: context.isDarkMode
+                              ? context.toliiTextSecondary
+                              : activity.skillLevel.textColor,
+                          fontWeight: FontWeight.w500,
                           fontSize: 11,
                         ),
                       ),
@@ -133,8 +136,7 @@ class ActivityCard extends StatelessWidget {
                           activity.playersText,
                           style: AppTypography.titleMedium.copyWith(
                             fontSize: 13.5,
-                            fontWeight: FontWeight.w700,
-                            color: AppColors.textDark,
+                            color: context.toliiTextPrimary,
                           ),
                         ),
                       ],
@@ -142,9 +144,8 @@ class ActivityCard extends StatelessWidget {
                     Text(
                       activity.priceText,
                       style: AppTypography.titleMedium.copyWith(
-                        fontSize: 14.5,
-                        fontWeight: FontWeight.w700,
-                        color: AppColors.primary,
+                        fontSize: 14,
+                        color: context.toliiPrimary,
                       ),
                     ),
                   ],
@@ -157,9 +158,9 @@ class ActivityCard extends StatelessWidget {
                   child: LinearProgressIndicator(
                     value: activity.progress,
                     minHeight: 5,
-                    backgroundColor: const Color(0xFFE2E8F0),
-                    valueColor: const AlwaysStoppedAnimation<Color>(
-                      AppColors.primary,
+                    backgroundColor: context.toliiDivider,
+                    valueColor: AlwaysStoppedAnimation<Color>(
+                      context.toliiPrimary,
                     ),
                   ),
                 ),
@@ -169,9 +170,7 @@ class ActivityCard extends StatelessWidget {
                 Text(
                   activity.note,
                   style: AppTypography.caption.copyWith(
-                    color: AppColors.textSecondary,
-                    fontSize: 11.5,
-                    fontWeight: FontWeight.w400,
+                    color: context.toliiTextSecondary,
                   ),
                 ),
               ],

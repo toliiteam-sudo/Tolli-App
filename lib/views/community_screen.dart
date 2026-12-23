@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../constants/app_colors.dart';
 import '../constants/app_typography.dart';
+import '../core/theme/tolii_colors.dart';
+import '../core/theme/tolii_theme.dart';
 import '../controllers/auth_controller.dart';
 import '../modules/chat/models/chat_module_models.dart';
 import '../modules/chat/presenters/chat_hub_presenter.dart';
@@ -250,13 +252,9 @@ class _CommunityScreenState extends State<CommunityScreen> {
   @override
   Widget build(BuildContext context) {
     return AnnotatedRegion<SystemUiOverlayStyle>(
-      value: const SystemUiOverlayStyle(
-        statusBarColor: Colors.transparent,
-        statusBarIconBrightness: Brightness.dark,
-        statusBarBrightness: Brightness.light,
-      ),
+      value: ToliiTheme.overlayStyle(context.isDarkMode),
       child: Scaffold(
-        backgroundColor: const Color(0xFFF8FAFC),
+        backgroundColor: context.toliiBg,
         body: SafeArea(
           bottom: false,
           child: ListenableBuilder(
@@ -272,14 +270,13 @@ class _CommunityScreenState extends State<CommunityScreen> {
                 children: [
                   // 1. Header
                   Container(
-                    color: const Color(0xFFF8FAFC),
+                    color: context.toliiBg,
                     padding: const EdgeInsets.fromLTRB(16, 14, 16, 8),
                     child: ListenableBuilder(
                       listenable: AuthController.instance,
                       builder: (context, _) {
                         final state = AuthController.instance.state;
-                        final firstName = state.firstName.trim();
-                        final title = firstName.isNotEmpty ? 'Hey $firstName!' : 'Hey!';
+                        const title = 'Community';
                         final city = state.selectedCity.trim().isNotEmpty
                             ? state.selectedCity.trim()
                             : 'Bhavnagar';
@@ -288,28 +285,28 @@ class _CommunityScreenState extends State<CommunityScreen> {
                     ),
                   ),
 
-                  // 2. Search Bar
+                  // 2. Search Bar (Unified style matching Home & Discover)
                   Padding(
                     padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
                     child: Container(
-                      height: 50,
+                      height: 48,
                       decoration: BoxDecoration(
-                        color: Colors.white,
-                        borderRadius: BorderRadius.circular(25),
-                        border: Border.all(color: const Color(0xFFE2E8F0)),
-                        boxShadow: [
+                        color: context.toliiSurface,
+                        borderRadius: BorderRadius.circular(24),
+                        border: Border.all(color: context.toliiBorder),
+                        boxShadow: const [
                           BoxShadow(
-                            color: Colors.black.withValues(alpha: 0.03),
-                            blurRadius: 8,
-                            offset: const Offset(0, 2),
+                            color: Color(0x06000000),
+                            blurRadius: 10,
+                            offset: Offset(0, 2),
                           ),
                         ],
                       ),
-                      padding: const EdgeInsets.symmetric(horizontal: 18),
+                      padding: const EdgeInsets.symmetric(horizontal: 16),
                       child: Row(
                         children: [
-                          const Icon(Icons.search_rounded, color: AppColors.primary, size: 22),
-                          const SizedBox(width: 12),
+                          const Icon(Icons.search_rounded, color: Color(0xFF94A3B8), size: 20),
+                          const SizedBox(width: 10),
                           Expanded(
                             child: TextField(
                               controller: _searchController,
@@ -327,7 +324,10 @@ class _CommunityScreenState extends State<CommunityScreen> {
                                   color: const Color(0xFF94A3B8),
                                   fontWeight: FontWeight.w400,
                                 ),
+                                filled: false,
                                 border: InputBorder.none,
+                                enabledBorder: InputBorder.none,
+                                focusedBorder: InputBorder.none,
                                 isDense: true,
                                 counterText: '',
                                 contentPadding: EdgeInsets.zero,
@@ -464,24 +464,41 @@ class _CommunityScreenState extends State<CommunityScreen> {
             ),
           ),
           const SizedBox(height: 14),
-          Row(
-            children: [
-              ...discoverCommunities.asMap().entries.map((entry) {
+          Container(
+            decoration: BoxDecoration(
+              color: context.toliiSurface,
+              borderRadius: BorderRadius.circular(18),
+              border: Border.all(color: context.toliiBorder),
+              boxShadow: const [
+                BoxShadow(
+                  color: Color(0x05000000),
+                  blurRadius: 8,
+                  offset: Offset(0, 2),
+                ),
+              ],
+            ),
+            child: Column(
+              children: discoverCommunities.asMap().entries.map((entry) {
                 final idx = entry.key;
                 final comm = entry.value;
                 final isLast = idx == discoverCommunities.length - 1;
-                return Expanded(
-                  child: Padding(
-                    padding: EdgeInsets.only(right: isLast ? 0 : 10),
-                    child: _buildDiscoverCard(comm),
-                  ),
+                return Column(
+                  children: [
+                    _buildDiscoverCard(
+                      comm,
+                      isFirst: idx == 0,
+                      isLast: isLast,
+                    ),
+                    if (!isLast)
+                      Divider(
+                        color: context.toliiDivider,
+                        height: 1,
+                        indent: 74,
+                      ),
+                  ],
                 );
-              }),
-              if (discoverCommunities.length == 1)
-                const Spacer(flex: 2)
-              else if (discoverCommunities.length == 2)
-                const Spacer(flex: 1),
-            ],
+              }).toList(),
+            ),
           ),
         ],
         SizedBox(height: MediaQuery.of(context).padding.bottom + 90),
@@ -498,13 +515,13 @@ class _CommunityScreenState extends State<CommunityScreen> {
       width: double.infinity,
       padding: const EdgeInsets.all(24),
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: context.toliiSurface,
         borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: const Color(0xFFE2E8F0)),
+        border: Border.all(color: context.toliiBorder),
       ),
       child: Column(
         children: [
-          Icon(icon, size: 36, color: const Color(0xFF94A3B8)),
+          Icon(icon, size: 36, color: context.toliiTextMuted),
           const SizedBox(height: 8),
           Text(
             title,
@@ -512,7 +529,7 @@ class _CommunityScreenState extends State<CommunityScreen> {
             style: AppTypography.titleMedium.copyWith(
               fontSize: 14,
               fontWeight: FontWeight.w600,
-              color: const Color(0xFF64748B),
+              color: context.toliiTextPrimary,
             ),
           ),
           const SizedBox(height: 4),
@@ -521,7 +538,7 @@ class _CommunityScreenState extends State<CommunityScreen> {
             textAlign: TextAlign.center,
             style: AppTypography.caption.copyWith(
               fontSize: 12,
-              color: const Color(0xFF94A3B8),
+              color: context.toliiTextSecondary,
             ),
           ),
         ],
@@ -532,9 +549,9 @@ class _CommunityScreenState extends State<CommunityScreen> {
   Widget _buildChatGroupList(List<ChatGroupItem> items) {
     return Container(
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: context.toliiSurface,
         borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: const Color(0xFFE2E8F0)),
+        border: Border.all(color: context.toliiBorder),
         boxShadow: [
           BoxShadow(
             color: Colors.black.withValues(alpha: 0.02),
@@ -671,36 +688,78 @@ class _CommunityScreenState extends State<CommunityScreen> {
     );
   }
 
-  Widget _buildDiscoverCard(ChatGroupItem comm) {
-    return GestureDetector(
+  Widget _buildDiscoverCard(
+    ChatGroupItem comm, {
+    bool isFirst = false,
+    bool isLast = false,
+  }) {
+    final subtitle = comm.description.trim().isNotEmpty
+        ? comm.description.trim()
+        : (comm.membersCount.trim().isNotEmpty
+            ? comm.membersCount.trim()
+            : 'Local TOLII community');
+
+    return InkWell(
       onTap: () => _showJoinCommunityDialog(comm),
-      child: Container(
-        height: 106,
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 12),
-        decoration: BoxDecoration(
-          color: comm.iconBgColor,
-          borderRadius: BorderRadius.circular(16),
-        ),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
+      borderRadius: BorderRadius.vertical(
+        top: Radius.circular(isFirst ? 18 : 0),
+        bottom: Radius.circular(isLast ? 18 : 0),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
+        child: Row(
           children: [
             Container(
-              width: 38,
-              height: 38,
-              decoration: const BoxDecoration(color: Colors.white, shape: BoxShape.circle),
-              child: Icon(comm.icon, color: comm.iconColor, size: 20),
-            ),
-            const SizedBox(height: 10),
-            Text(
-              comm.title,
-              style: AppTypography.caption.copyWith(
-                fontSize: 12,
-                fontWeight: FontWeight.w700,
-                color: const Color(0xFF0F172A),
+              width: 44,
+              height: 44,
+              decoration: BoxDecoration(
+                color: context.toliiElevated,
+                shape: BoxShape.circle,
               ),
-              textAlign: TextAlign.center,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
+              child: Icon(comm.icon, color: context.toliiPrimary, size: 22),
+            ),
+            const SizedBox(width: 14),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    comm.title,
+                    style: AppTypography.titleMedium.copyWith(
+                      fontSize: 14.5,
+                      color: context.toliiTextPrimary,
+                    ),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    subtitle,
+                    style: AppTypography.caption.copyWith(
+                      fontSize: 12.5,
+                      color: context.toliiTextSecondary,
+                    ),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 10),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+              decoration: BoxDecoration(
+                color: context.toliiElevated,
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Text(
+                'Join',
+                style: AppTypography.caption.copyWith(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  color: context.toliiPrimary,
+                ),
+              ),
             ),
           ],
         ),
