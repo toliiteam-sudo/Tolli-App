@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../constants/app_colors.dart';
 import '../constants/app_typography.dart';
+import '../core/theme/tolii_colors.dart';
 
 class CustomButton extends StatefulWidget {
   final String text;
@@ -70,6 +71,9 @@ class _CustomButtonState extends State<CustomButton>
   @override
   Widget build(BuildContext context) {
     final bool isEnabled = widget.onPressed != null && !widget.isLoading;
+    final effectiveBg = widget.backgroundColor == AppColors.primary
+        ? context.toliiPrimary
+        : widget.backgroundColor;
 
     return GestureDetector(
       onTapDown: _onTapDown,
@@ -86,12 +90,12 @@ class _CustomButtonState extends State<CustomButton>
           width: double.infinity,
           height: widget.height,
           decoration: BoxDecoration(
-            color: isEnabled ? widget.backgroundColor : AppColors.disabledButton,
+            color: isEnabled ? effectiveBg : AppColors.disabledButton,
             borderRadius: BorderRadius.circular(widget.borderRadius),
             boxShadow: isEnabled
                 ? [
                     BoxShadow(
-                      color: widget.backgroundColor.withValues(alpha: 0.25),
+                      color: effectiveBg.withValues(alpha: 0.25),
                       blurRadius: 8,
                       offset: const Offset(0, 3),
                     ),

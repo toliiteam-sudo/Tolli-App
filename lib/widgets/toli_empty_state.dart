@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import '../constants/app_colors.dart';
 import '../constants/app_typography.dart';
+import '../core/theme/tolii_colors.dart';
 import '../widgets/custom_button.dart';
 
 class ToliEmptyState extends StatefulWidget {
@@ -164,7 +164,7 @@ class _ToliEmptyStateState extends State<ToliEmptyState>
                           height: 130,
                           decoration: BoxDecoration(
                             shape: BoxShape.circle,
-                            color: AppColors.primary.withValues(alpha: 0.06),
+                            color: context.toliiPrimary.withValues(alpha: 0.08),
                           ),
                         ),
                       ),
@@ -174,25 +174,25 @@ class _ToliEmptyStateState extends State<ToliEmptyState>
                         height: 104,
                         decoration: BoxDecoration(
                           shape: BoxShape.circle,
-                          color: AppColors.primary.withValues(alpha: 0.10),
+                          color: context.toliiPrimary.withValues(alpha: 0.14),
                         ),
                       ),
-                      // Central White Card Badge
+                      // Central Card Badge
                       Transform.translate(
                         offset: Offset(0, _floatAnim.value),
                         child: Container(
                           width: 82,
                           height: 82,
                           decoration: BoxDecoration(
-                            color: Colors.white,
+                            color: context.toliiSurface,
                             shape: BoxShape.circle,
                             border: Border.all(
-                              color: const Color(0xFFDBEAFE),
-                              width: 2.0,
+                              color: context.toliiBorder,
+                              width: 1.5,
                             ),
                             boxShadow: const [
                               BoxShadow(
-                                color: Color(0x10063E9E),
+                                color: Color(0x10000000),
                                 blurRadius: 16,
                                 offset: Offset(0, 4),
                               ),
@@ -201,7 +201,7 @@ class _ToliEmptyStateState extends State<ToliEmptyState>
                           alignment: Alignment.center,
                           child: Icon(
                             widget.mainIcon,
-                            color: AppColors.primary,
+                            color: context.toliiPrimary,
                             size: 38,
                           ),
                         ),
@@ -216,9 +216,12 @@ class _ToliEmptyStateState extends State<ToliEmptyState>
                             width: 32,
                             height: 32,
                             decoration: BoxDecoration(
-                              color: const Color(0xFFEFF6FF),
+                              color: context.toliiElevated,
                               shape: BoxShape.circle,
-                              border: Border.all(color: Colors.white, width: 1.5),
+                              border: Border.all(
+                                color: context.toliiBorder,
+                                width: 1.2,
+                              ),
                               boxShadow: const [
                                 BoxShadow(
                                   color: Color(0x0C000000),
@@ -230,7 +233,7 @@ class _ToliEmptyStateState extends State<ToliEmptyState>
                             alignment: Alignment.center,
                             child: Icon(
                               widget.badgeIcon1,
-                              color: AppColors.primary,
+                              color: context.toliiPrimary,
                               size: 16,
                             ),
                           ),
@@ -245,9 +248,12 @@ class _ToliEmptyStateState extends State<ToliEmptyState>
                             width: 30,
                             height: 30,
                             decoration: BoxDecoration(
-                              color: const Color(0xFFEEF4FF),
+                              color: context.toliiElevated,
                               shape: BoxShape.circle,
-                              border: Border.all(color: Colors.white, width: 1.5),
+                              border: Border.all(
+                                color: context.toliiBorder,
+                                width: 1.2,
+                              ),
                               boxShadow: const [
                                 BoxShadow(
                                   color: Color(0x0C000000),
@@ -259,7 +265,7 @@ class _ToliEmptyStateState extends State<ToliEmptyState>
                             alignment: Alignment.center,
                             child: Icon(
                               widget.badgeIcon2,
-                              color: AppColors.primary,
+                              color: context.toliiPrimary,
                               size: 15,
                             ),
                           ),
@@ -276,11 +282,8 @@ class _ToliEmptyStateState extends State<ToliEmptyState>
             Text(
               widget.title,
               textAlign: TextAlign.center,
-              style: AppTypography.headline.copyWith(
-                fontSize: 18.5,
-                fontWeight: FontWeight.w800,
-                color: const Color(0xFF0F172A),
-                letterSpacing: -0.3,
+              style: AppTypography.titleLarge.copyWith(
+                color: context.toliiTextPrimary,
               ),
             ),
 
@@ -292,10 +295,9 @@ class _ToliEmptyStateState extends State<ToliEmptyState>
               child: Text(
                 widget.subtitle,
                 textAlign: TextAlign.center,
-                style: AppTypography.bodySubtitle.copyWith(
+                style: AppTypography.caption.copyWith(
                   fontSize: 13.5,
-                  fontWeight: FontWeight.w400,
-                  color: const Color(0xFF64748B),
+                  color: context.toliiTextSecondary,
                   height: 1.4,
                 ),
               ),
@@ -327,10 +329,8 @@ class _ToliEmptyStateState extends State<ToliEmptyState>
                 },
                 child: Text(
                   widget.secondaryCtaText!,
-                  style: AppTypography.caption.copyWith(
-                    fontSize: 14,
-                    fontWeight: FontWeight.w700,
-                    color: AppColors.primary,
+                  style: AppTypography.linkText.copyWith(
+                    color: context.toliiPrimary,
                   ),
                 ),
               ),

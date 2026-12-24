@@ -1,7 +1,85 @@
 enum ChatMessageDeliveryStatus {
+  sending, // subtle animated clock/pending indicator
   sent, // single grey tick
   delivered, // double grey tick
   read, // double blue tick
+}
+
+/// Minimal quoted-message metadata attached to replies.
+class ChatReplyPreview {
+  final String messageId;
+  final String senderId;
+  final String senderName;
+  final String text;
+  final String type; // 'text' | 'image' | 'video' | 'location' | 'poll'
+  final String? mediaUrl;
+
+  const ChatReplyPreview({
+    required this.messageId,
+    this.senderId = '',
+    required this.senderName,
+    required this.text,
+    this.type = 'text',
+    this.mediaUrl,
+  });
+
+  bool get isImage => type == 'image' || (mediaUrl != null && mediaUrl!.isNotEmpty && type != 'video');
+  bool get isLocation => type == 'location';
+  bool get isPoll => type == 'poll';
+
+  String get displayText {
+    final trimmed = text.trim();
+    if (trimmed.isNotEmpty) return trimmed;
+    switch (type) {
+      case 'image':
+        return 'Photo';
+      case 'video':
+        return 'Video';
+      case 'location':
+        return 'Location';
+      case 'poll':
+        return 'Poll';
+      default:
+        return 'Message unavailable';
+    }
+  }
+
+  factory ChatReplyPreview.fromMessage(ChatMessageModel msg) {
+    return ChatReplyPreview(
+      messageId: msg.id,
+      senderId: msg.senderId,
+      senderName: msg.isMe ? 'You' : msg.sender,
+      text: msg.isPoll
+          ? (msg.pollData?.question ?? msg.text)
+          : msg.isLocation
+              ? (msg.locationData?.name ?? msg.text)
+              : msg.text,
+      type: msg.type,
+      mediaUrl: msg.isImage ? (msg.mediaUrl ?? msg.imageUrl) : null,
+    );
+  }
+
+  factory ChatReplyPreview.fromMap(Map<String, dynamic> map) {
+    return ChatReplyPreview(
+      messageId: (map['messageId'] ?? map['id'] ?? '').toString(),
+      senderId: (map['senderId'] ?? '').toString(),
+      senderName: (map['senderName'] ?? map['sender'] ?? 'User').toString(),
+      text: (map['text'] ?? '').toString(),
+      type: (map['type'] ?? map['msgType'] ?? 'text').toString(),
+      mediaUrl: (map['mediaUrl'] ?? map['imageUrl'])?.toString(),
+    );
+  }
+
+  Map<String, dynamic> toMap() {
+    return {
+      'messageId': messageId,
+      if (senderId.isNotEmpty) 'senderId': senderId,
+      'senderName': senderName,
+      'text': text,
+      'type': type,
+      if (mediaUrl != null && mediaUrl!.isNotEmpty) 'mediaUrl': mediaUrl,
+    };
+  }
 }
 
 class ChatLocationData {
@@ -175,6 +253,7 @@ class ChatPollData {
 
 class ChatMessageModel {
   final String id;
+  final String? clientTempId;
   final String roomId;
   final String senderId;
   final String sender;
@@ -192,6 +271,8 @@ class ChatMessageModel {
   final String? mediaName;
   final ChatLocationData? locationData;
   final ChatPollData? pollData;
+  final String? replyToMessageId;
+  final ChatReplyPreview? replyTo;
   final List<String> deliveredTo;
   final List<String> readBy;
   final ChatMessageDeliveryStatus? explicitDeliveryStatus;
@@ -200,6 +281,7 @@ class ChatMessageModel {
 
   const ChatMessageModel({
     required this.id,
+    this.clientTempId,
     this.roomId = '',
     this.senderId = '',
     required this.sender,
@@ -217,12 +299,16 @@ class ChatMessageModel {
     this.mediaName,
     this.locationData,
     this.pollData,
+    this.replyToMessageId,
+    this.replyTo,
     this.deliveredTo = const [],
     this.readBy = const [],
     this.explicitDeliveryStatus,
     this.deliveredToCount = 0,
     this.readByCount = 0,
   });
+
+  bool get isSending => explicitDeliveryStatus == ChatMessageDeliveryStatus.sending;
 
   bool get isSystem => type == 'system';
   bool get isImage =>
@@ -234,6 +320,9 @@ class ChatMessageModel {
 
   /// Resolves WhatsApp-style tick status for the sender's messages
   ChatMessageDeliveryStatus get deliveryStatus {
+    if (explicitDeliveryStatus == ChatMessageDeliveryStatus.sending) {
+      return ChatMessageDeliveryStatus.sending;
+    }
     final othersRead = readBy.any((uid) => uid.isNotEmpty && uid != senderId);
     if (othersRead || readByCount > 0 || explicitDeliveryStatus == ChatMessageDeliveryStatus.read) {
       return ChatMessageDeliveryStatus.read;
@@ -250,6 +339,8 @@ class ChatMessageModel {
 
   static ChatMessageDeliveryStatus? _parseDeliveryStatus(dynamic raw) {
     switch (raw?.toString().trim().toLowerCase()) {
+      case 'sending':
+        return ChatMessageDeliveryStatus.sending;
       case 'read':
         return ChatMessageDeliveryStatus.read;
       case 'delivered':
@@ -331,11 +422,23 @@ class ChatMessageModel {
         ? (data['readBy'] as List).map((e) => e.toString()).toList()
         : const <String>[];
 
+    ChatReplyPreview? replyTo;
+    String? replyToMessageId = data['replyToMessageId']?.toString();
+    if (data['replyTo'] is Map) {
+      replyTo = ChatReplyPreview.fromMap(
+        Map<String, dynamic>.from(data['replyTo'] as Map),
+      );
+      replyToMessageId ??= replyTo.messageId.isNotEmpty ? replyTo.messageId : null;
+    } else if (replyToMessageId != null && replyToMessageId.isEmpty) {
+      replyToMessageId = null;
+    }
+
     final bool isSenderMe =
         currentUid.isNotEmpty && senderId.isNotEmpty && senderId == currentUid;
 
     return ChatMessageModel(
       id: id,
+      clientTempId: data['clientTempId']?.toString(),
       roomId: roomId,
       senderId: senderId,
       sender: isSenderMe ? 'You' : senderName,
@@ -353,6 +456,8 @@ class ChatMessageModel {
       mediaName: data['mediaName']?.toString(),
       locationData: locationData,
       pollData: pollData,
+      replyToMessageId: replyToMessageId,
+      replyTo: replyTo,
       deliveredTo: deliveredList,
       readBy: readList,
       explicitDeliveryStatus: _parseDeliveryStatus(data['deliveryStatus']),
@@ -374,7 +479,11 @@ class ChatMessageModel {
   }
 
   ChatMessageModel copyWith({
+    String? id,
+    String? clientTempId,
     ChatPollData? pollData,
+    String? replyToMessageId,
+    ChatReplyPreview? replyTo,
     List<String>? deliveredTo,
     List<String>? readBy,
     ChatMessageDeliveryStatus? explicitDeliveryStatus,
@@ -382,7 +491,8 @@ class ChatMessageModel {
     int? readByCount,
   }) {
     return ChatMessageModel(
-      id: id,
+      id: id ?? this.id,
+      clientTempId: clientTempId ?? this.clientTempId,
       roomId: roomId,
       senderId: senderId,
       sender: sender,
@@ -400,6 +510,8 @@ class ChatMessageModel {
       mediaName: mediaName,
       locationData: locationData,
       pollData: pollData ?? this.pollData,
+      replyToMessageId: replyToMessageId ?? this.replyToMessageId,
+      replyTo: replyTo ?? this.replyTo,
       deliveredTo: deliveredTo ?? this.deliveredTo,
       readBy: readBy ?? this.readBy,
       explicitDeliveryStatus: explicitDeliveryStatus ?? this.explicitDeliveryStatus,
@@ -411,6 +523,8 @@ class ChatMessageModel {
   Map<String, dynamic> toJson() {
     return {
       if (id.isNotEmpty) 'id': id,
+      if (clientTempId != null && clientTempId!.isNotEmpty)
+        'clientTempId': clientTempId,
       if (roomId.isNotEmpty) 'roomId': roomId,
       'senderId': senderId,
       'senderName': sender,
@@ -430,6 +544,9 @@ class ChatMessageModel {
           'allowMultiple': pollData!.allowMultiple,
           'options': pollData!.options.map((o) => o.text).toList(),
         },
+      if (replyToMessageId != null && replyToMessageId!.isNotEmpty)
+        'replyToMessageId': replyToMessageId,
+      if (replyTo != null) 'replyTo': replyTo!.toMap(),
       'deliveredTo': deliveredTo,
       'readBy': readBy,
       if (createdAt != null) 'createdAt': createdAt!.toUtc().toIso8601String(),

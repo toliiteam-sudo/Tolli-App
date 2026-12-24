@@ -5,6 +5,7 @@ import '../controllers/activities_controller.dart';
 import '../widgets/activity_card.dart';
 import '../widgets/toli_empty_state.dart';
 import 'create_activity_screen.dart';
+import '../core/theme/tolii_colors.dart';
 
 class MyGamesScreen extends StatefulWidget {
   const MyGamesScreen({super.key});
@@ -44,9 +45,9 @@ class _MyGamesScreenState extends State<MyGamesScreen> with SingleTickerProvider
     final hostedGames = userGames.where((a) => a.isHost).toList();
 
     return Scaffold(
-      backgroundColor: const Color(0xFFF8FAFC),
+      backgroundColor: context.toliiBg,
       appBar: AppBar(
-        backgroundColor: Colors.white,
+        backgroundColor: context.toliiBgSecondary,
         elevation: 0,
         scrolledUnderElevation: 0,
         leading: GestureDetector(
@@ -57,24 +58,24 @@ class _MyGamesScreenState extends State<MyGamesScreen> with SingleTickerProvider
           child: Container(
             margin: const EdgeInsets.all(10),
             decoration: BoxDecoration(
-              color: const Color(0xFFF8FAFC),
+              color: context.toliiBg,
               shape: BoxShape.circle,
-              border: Border.all(color: const Color(0xFFE2E8F0)),
+              border: Border.all(color: context.toliiBorder),
             ),
             alignment: Alignment.center,
-            child: const Icon(
+            child: Icon(
               Icons.arrow_back_ios_new_rounded,
               size: 16,
-              color: AppColors.textDark,
+              color: context.toliiTextPrimary,
             ),
           ),
         ),
-        title: const Text(
+        title: Text(
           'My Games',
           style: TextStyle(
             fontSize: 18,
             fontWeight: FontWeight.w700,
-            color: AppColors.textDark,
+            color: context.toliiTextPrimary,
           ),
         ),
         centerTitle: true,

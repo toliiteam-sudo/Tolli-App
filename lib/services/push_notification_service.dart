@@ -42,6 +42,10 @@ class PushNotificationService {
   static const String androidChannelDescription =
       'Real-time updates for activities, join requests, and group chats.';
 
+  static const String chatChannelId = 'tolii_chat_channel';
+  static const String bookingChannelId = 'tolii_booking_channel';
+  static const String activityChannelId = 'tolii_activity_channel';
+
   final FlutterLocalNotificationsPlugin _localNotifications =
       FlutterLocalNotificationsPlugin();
   NotificationsApiService _apiService = NotificationsApiService();
@@ -70,7 +74,7 @@ class PushNotificationService {
     _initialized = true;
 
     try {
-      const androidInit = AndroidInitializationSettings('@mipmap/ic_launcher');
+      const androidInit = AndroidInitializationSettings('ic_stat_tolii');
       const darwinInit = DarwinInitializationSettings(
         requestAlertPermission: true,
         requestBadgePermission: true,
@@ -106,6 +110,39 @@ class PushNotificationService {
             androidChannelName,
             description: androidChannelDescription,
             importance: Importance.max,
+            playSound: true,
+            enableVibration: true,
+            showBadge: true,
+          ),
+        );
+        await androidPlugin.createNotificationChannel(
+          const AndroidNotificationChannel(
+            chatChannelId,
+            'Messages & Group Chats',
+            description: 'Direct messages, activity chats, and community updates.',
+            importance: Importance.high,
+            playSound: true,
+            enableVibration: true,
+            showBadge: true,
+          ),
+        );
+        await androidPlugin.createNotificationChannel(
+          const AndroidNotificationChannel(
+            bookingChannelId,
+            'Bookings & Offers',
+            description: 'Confirmed venue bookings, reminders, and TOLII offers.',
+            importance: Importance.high,
+            playSound: true,
+            enableVibration: true,
+            showBadge: true,
+          ),
+        );
+        await androidPlugin.createNotificationChannel(
+          const AndroidNotificationChannel(
+            activityChannelId,
+            'Activities & Invitations',
+            description: 'Invitations, join requests, and schedule updates.',
+            importance: Importance.high,
             playSound: true,
             enableVibration: true,
             showBadge: true,
@@ -253,16 +290,50 @@ class PushNotificationService {
       }
       _recentAlertTimestamps[dedupSignature] = now;
 
+      final String channelId;
+      final String channelName;
+      final String channelDesc;
+      final String subText;
+      if (type == NotificationTypes.chatMessage ||
+          type == NotificationTypes.communityChat) {
+        channelId = chatChannelId;
+        channelName = 'Messages & Group Chats';
+        channelDesc = 'Direct messages, activity chats, and community updates.';
+        subText = 'TOLII · Chat';
+      } else if (type.toLowerCase().contains('booking')) {
+        channelId = bookingChannelId;
+        channelName = 'Bookings & Offers';
+        channelDesc = 'Confirmed venue bookings, reminders, and TOLII offers.';
+        subText = 'TOLII · Booking';
+      } else if (type.toLowerCase().contains('activity') ||
+          type.toLowerCase().contains('join')) {
+        channelId = activityChannelId;
+        channelName = 'Activities & Invitations';
+        channelDesc = 'Invitations, join requests, and schedule updates.';
+        subText = 'TOLII · Activity';
+      } else {
+        channelId = androidChannelId;
+        channelName = androidChannelName;
+        channelDesc = androidChannelDescription;
+        subText = 'TOLII';
+      }
+
       final int notifIntId = effectiveKey.hashCode & 0x7fffffff;
       final androidDetails = AndroidNotificationDetails(
-        androidChannelId,
-        androidChannelName,
-        channelDescription: androidChannelDescription,
+        channelId,
+        channelName,
+        channelDescription: channelDesc,
+        icon: 'ic_stat_tolii',
+        subText: subText,
         importance: Importance.max,
         priority: Priority.high,
         color: const Color(0xFF063E9E),
-        styleInformation: BigTextStyleInformation(body),
-        groupKey: roomId.isNotEmpty ? 'tolii_room_$roomId' : 'tolii_alerts',
+        styleInformation: BigTextStyleInformation(
+          body,
+          contentTitle: title,
+          summaryText: subText,
+        ),
+        groupKey: roomId.isNotEmpty ? 'tolii_room_$roomId' : 'tolii_$channelId',
         ticker: title,
       );
       const darwinDetails = DarwinNotificationDetails(
@@ -279,8 +350,41 @@ class PushNotificationService {
         payload: jsonEncode(data),
       );
     } catch (e) {
-      debugPrint('[PushNotificationService] showLocalNotification error: $e');
+      debugPrint('[PushNotificationService] showLocalNotification error (retrying fallback icon): $e');
+      try {
+        final fallbackId = effectiveKeyFallback(uniqueKey, data);
+        await _localNotifications.show(
+          fallbackId,
+          title,
+          body,
+          NotificationDetails(
+            android: AndroidNotificationDetails(
+              androidChannelId,
+              androidChannelName,
+              channelDescription: androidChannelDescription,
+              icon: '@mipmap/ic_launcher',
+              importance: Importance.max,
+              priority: Priority.high,
+              color: const Color(0xFF063E9E),
+              styleInformation: BigTextStyleInformation(body),
+            ),
+            iOS: const DarwinNotificationDetails(
+              presentAlert: true,
+              presentBadge: true,
+              presentSound: true,
+            ),
+          ),
+          payload: jsonEncode(data),
+        );
+      } catch (e2) {
+        debugPrint('[PushNotificationService] fallback notification error: $e2');
+      }
     }
+  }
+
+  int effectiveKeyFallback(String uniqueKey, Map<String, dynamic> data) {
+    final id = data['notificationId']?.toString().trim() ?? '';
+    return (id.isNotEmpty ? id : uniqueKey).hashCode & 0x7fffffff;
   }
 
   Future<void> showForNotificationModel(NotificationModel model) async {

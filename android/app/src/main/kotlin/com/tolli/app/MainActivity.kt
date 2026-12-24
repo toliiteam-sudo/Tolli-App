@@ -2,8 +2,10 @@ package com.tolli.app
 
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import android.view.WindowManager
 import io.flutter.embedding.android.FlutterFragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.EventChannel
@@ -19,7 +21,40 @@ class MainActivity : FlutterFragmentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        enableHighRefreshRateIfSupported()
         initialDeepLink = extractDeepLink(intent)
+    }
+
+    /**
+     * Requests the display's highest supported refresh rate matching the current
+     * physical resolution (e.g., 120Hz or 90Hz). Respects OS battery/display policies.
+     */
+    private fun enableHighRefreshRateIfSupported() {
+        try {
+            val activeDisplay = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                display
+            } else {
+                @Suppress("DEPRECATION")
+                windowManager.defaultDisplay
+            } ?: return
+
+            val currentMode = activeDisplay.mode
+            val bestMode = activeDisplay.supportedModes
+                .filter {
+                    it.physicalWidth == currentMode.physicalWidth &&
+                        it.physicalHeight == currentMode.physicalHeight
+                }
+                .maxByOrNull { it.refreshRate }
+                ?: return
+
+            if (bestMode.modeId != currentMode.modeId && bestMode.refreshRate > currentMode.refreshRate) {
+                val params = window.attributes
+                params.preferredDisplayModeId = bestMode.modeId
+                window.attributes = params
+            }
+        } catch (_: Exception) {
+            // Gracefully fall back to the OS default refresh rate.
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -100,6 +135,22 @@ class MainActivity : FlutterFragmentActivity() {
                             } catch (_: Exception) {
                                 result.success(false)
                             }
+                        }
+                    }
+                    "openPhoneDialer" -> {
+                        val phone = call.argument<String>("phone")?.trim()
+                        if (phone.isNullOrEmpty()) {
+                            result.success(false)
+                            return@setMethodCallHandler
+                        }
+                        try {
+                            val dialIntent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:$phone")).apply {
+                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            }
+                            startActivity(dialIntent)
+                            result.success(true)
+                        } catch (_: Exception) {
+                            result.success(false)
                         }
                     }
                     else -> result.notImplemented()

@@ -4,6 +4,7 @@ import '../constants/app_colors.dart';
 import '../constants/app_typography.dart';
 import '../models/coupon_model.dart';
 import '../modules/bookings/services/bookings_api_service.dart';
+import '../core/theme/tolii_colors.dart';
 
 class CouponScreenResult {
   final CouponModel? appliedCoupon;
@@ -157,9 +158,9 @@ class _CouponScreenState extends State<CouponScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: const Color(0xFFF8FAFC),
+      backgroundColor: context.toliiBg,
       appBar: AppBar(
-        backgroundColor: Colors.white,
+        backgroundColor: context.toliiBgSecondary,
         elevation: 0,
         scrolledUnderElevation: 0,
         leading: GestureDetector(
@@ -170,24 +171,24 @@ class _CouponScreenState extends State<CouponScreen> {
           child: Container(
             margin: const EdgeInsets.all(10),
             decoration: BoxDecoration(
-              color: const Color(0xFFF8FAFC),
+              color: context.toliiBg,
               shape: BoxShape.circle,
-              border: Border.all(color: const Color(0xFFE2E8F0)),
+              border: Border.all(color: context.toliiBorder),
             ),
             alignment: Alignment.center,
-            child: const Icon(
+            child: Icon(
               Icons.arrow_back_ios_new_rounded,
               size: 16,
-              color: AppColors.textDark,
+              color: context.toliiTextPrimary,
             ),
           ),
         ),
-        title: const Text(
+        title: Text(
           'Coupons',
           style: TextStyle(
             fontSize: 18,
             fontWeight: FontWeight.w700,
-            color: AppColors.textDark,
+            color: context.toliiTextPrimary,
           ),
         ),
         centerTitle: true,
@@ -210,9 +211,9 @@ class _CouponScreenState extends State<CouponScreen> {
                     Container(
                       padding: const EdgeInsets.all(14),
                       decoration: BoxDecoration(
-                        color: Colors.white,
+                        color: context.toliiSurface,
                         borderRadius: BorderRadius.circular(16),
-                        border: Border.all(color: const Color(0xFFE2E8F0)),
+                        border: Border.all(color: context.toliiBorder),
                         boxShadow: [
                           BoxShadow(
                             color: Colors.black.withValues(alpha: 0.02),
@@ -234,11 +235,11 @@ class _CouponScreenState extends State<CouponScreen> {
                               controller: _inputController,
                               focusNode: _inputFocus,
                               textCapitalization: TextCapitalization.characters,
-                              style: const TextStyle(
+                              style: TextStyle(
                                 fontSize: 14.5,
                                 fontWeight: FontWeight.w700,
                                 letterSpacing: 0.8,
-                                color: AppColors.textDark,
+                                color: context.toliiTextPrimary,
                               ),
                               decoration: const InputDecoration(
                                 hintText: 'Enter coupon code',
@@ -338,7 +339,7 @@ class _CouponScreenState extends State<CouponScreen> {
                           fontSize: 11.5,
                           fontWeight: FontWeight.w800,
                           letterSpacing: 0.8,
-                          color: const Color(0xFF64748B),
+                          color: context.toliiTextSecondary,
                         ),
                       ),
                       const SizedBox(height: 10),
@@ -398,7 +399,7 @@ class _CouponScreenState extends State<CouponScreen> {
                                   vertical: 6,
                                 ),
                                 decoration: BoxDecoration(
-                                  color: Colors.white,
+                                  color: context.toliiSurface,
                                   borderRadius: BorderRadius.circular(8),
                                   border: Border.all(color: const Color(0xFFFCA5A5)),
                                 ),
@@ -429,7 +430,7 @@ class _CouponScreenState extends State<CouponScreen> {
                             fontSize: 11.5,
                             fontWeight: FontWeight.w800,
                             letterSpacing: 0.8,
-                            color: const Color(0xFF64748B),
+                            color: context.toliiTextSecondary,
                           ),
                         ),
                         Text(
@@ -461,7 +462,7 @@ class _CouponScreenState extends State<CouponScreen> {
                               'No promotions currently available',
                               style: AppTypography.caption.copyWith(
                                 fontSize: 13,
-                                color: const Color(0xFF64748B),
+                                color: context.toliiTextSecondary,
                               ),
                             ),
                           ],
@@ -492,7 +493,7 @@ class _CouponScreenState extends State<CouponScreen> {
 
     return Container(
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: context.toliiSurface,
         borderRadius: BorderRadius.circular(16),
         border: Border.all(
           color: isApplied
@@ -561,9 +562,9 @@ class _CouponScreenState extends State<CouponScreen> {
                               vertical: 3,
                             ),
                             decoration: BoxDecoration(
-                              color: const Color(0xFFF1F5F9),
+                              color: context.toliiElevated,
                               borderRadius: BorderRadius.circular(6),
-                              border: Border.all(color: const Color(0xFFE2E8F0)),
+                              border: Border.all(color: context.toliiBorder),
                             ),
                             child: Text(
                               coupon.code,
@@ -600,9 +601,9 @@ class _CouponScreenState extends State<CouponScreen> {
                       const SizedBox(height: 3),
                       Text(
                         coupon.description,
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontSize: 12,
-                          color: Color(0xFF64748B),
+                          color: context.toliiTextSecondary,
                           height: 1.3,
                         ),
                       ),

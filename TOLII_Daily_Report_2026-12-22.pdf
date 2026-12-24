@@ -1,0 +1,305 @@
+%PDF-1.4
+1 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>
+endobj
+2 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>
+endobj
+3 0 obj
+<< /Type /Pages /Kids [5 0 R 7 0 R] /Count 2 >>
+endobj
+4 0 obj
+<< /Length 7445 >>
+stream
+0.024 0.243 0.620 rg
+44.0 725.0 507.0 74.0 re f
+0.800 0.880 1.000 rg
+BT /F2 9 Tf 60.0 777.0 Td (TOLII ENGINEERING) Tj ET
+1.000 1.000 1.000 rg
+BT /F2 20 Tf 60.0 754.0 Td (Daily Progress Report) Tj ET
+0.900 0.940 1.000 rg
+BT /F1 9 Tf 60.0 736.0 Td (December 22, 2026  |  Branch: dev \(base 8e2d2d9\)  |  Flutter + MySQL Backend Spec) Tj ET
+0.973 0.980 0.988 rg
+44.0 658.0 120.0 44.0 re f
+0.886 0.910 0.941 RG
+44.0 658.0 120.0 44.0 re S
+0.024 0.243 0.620 rg
+BT /F2 15 Tf 56.0 682.0 Td (3) Tj ET
+0.390 0.450 0.550 rg
+BT /F1 8.2 Tf 56.0 667.0 Td (New Modules Built) Tj ET
+0.973 0.980 0.988 rg
+173.0 658.0 120.0 44.0 re f
+0.886 0.910 0.941 RG
+173.0 658.0 120.0 44.0 re S
+0.024 0.243 0.620 rg
+BT /F2 15 Tf 185.0 682.0 Td (13) Tj ET
+0.390 0.450 0.550 rg
+BT /F1 8.2 Tf 185.0 667.0 Td (Tracked Files Updated) Tj ET
+0.973 0.980 0.988 rg
+302.0 658.0 120.0 44.0 re f
+0.886 0.910 0.941 RG
+302.0 658.0 120.0 44.0 re S
+0.024 0.243 0.620 rg
+BT /F2 15 Tf 314.0 682.0 Td (206 / 206) Tj ET
+0.390 0.450 0.550 rg
+BT /F1 8.2 Tf 314.0 667.0 Td (Full Suite Tests Passed) Tj ET
+0.973 0.980 0.988 rg
+431.0 658.0 120.0 44.0 re f
+0.886 0.910 0.941 RG
+431.0 658.0 120.0 44.0 re S
+0.024 0.243 0.620 rg
+BT /F2 15 Tf 443.0 682.0 Td (0) Tj ET
+0.390 0.450 0.550 rg
+BT /F1 8.2 Tf 443.0 667.0 Td (Analyzer Issues) Tj ET
+0.024 0.243 0.620 rg
+BT /F2 12.5 Tf 44.0 630.0 Td (1. Executive Summary) Tj ET
+0.910 0.937 0.988 rg
+44.0 625.0 507.0 1.4 re f
+0.200 0.250 0.330 rg
+BT /F1 9.5 Tf 44.0 611.0 Td (Today we expanded TOLII from a sports-focused booking app into a unified lifestyle discovery) Tj ET
+0.200 0.250 0.330 rg
+BT /F1 9.5 Tf 44.0 597.5 Td (platform bringing together Sports, Cafes & Exclusive Offers, and Outings, while preserving) Tj ET
+0.200 0.250 0.330 rg
+BT /F1 9.5 Tf 44.0 584.0 Td (all existing sports booking, activities, chat, authentication, profile, and Razorpay Test) Tj ET
+0.200 0.250 0.330 rg
+BT /F1 9.5 Tf 44.0 570.5 Td (Mode flows. We also completed a cross-app UI consistency pass covering headers, search bars,) Tj ET
+0.200 0.250 0.330 rg
+BT /F1 9.5 Tf 44.0 557.0 Td (filter bars, animated tab switches, direct calling, and the Community screen.) Tj ET
+0.024 0.243 0.620 rg
+BT /F2 12.5 Tf 44.0 533.5 Td (2. Features Implemented) Tj ET
+0.910 0.937 0.988 rg
+44.0 528.5 507.0 1.4 re f
+0.060 0.090 0.160 rg
+BT /F2 10.5 Tf 44.0 510.5 Td (A. Cafe Discovery, Exclusive Offers & QR Coupons \(lib/modules/cafes/\)) Tj ET
+0.024 0.243 0.620 rg
+BT /F2 9.3 Tf 50.0 496.5 Td (-) Tj ET
+0.200 0.250 0.330 rg
+BT /F1 9.3 Tf 60.0 496.5 Td (Models, API & Controller: cafe_models.dart \(8 menu categories: Coffee, Tea, Cold) Tj ET
+0.200 0.250 0.330 rg
+BT /F1 9.3 Tf 60.0 483.5 Td (Drinks, Snacks, Pizza & Burgers, Desserts, Meals, Special Items; per-item TOLII) Tj ET
+0.200 0.250 0.330 rg
+BT /F1 9.3 Tf 60.0 470.5 Td (discounted price & savings; offer validity/terms; coupons; reviews\),) Tj ET
+0.200 0.250 0.330 rg
+BT /F1 9.3 Tf 60.0 457.5 Td (cafes_api_service.dart, and cafes_controller.dart.) Tj ET
+0.024 0.243 0.620 rg
+BT /F2 9.3 Tf 50.0 444.5 Td (-) Tj ET
+0.200 0.250 0.330 rg
+BT /F1 9.3 Tf 60.0 444.5 Td (Preview Dummy Data: cafe_dummy_data.dart with 4 local cafes \(Roast & Bloom, The) Tj ET
+0.200 0.250 0.330 rg
+BT /F1 9.3 Tf 60.0 431.5 Td (Courtyard Bakery, Skyline Rooftop Lounge, Chai & Chapters\) used strictly as read-only) Tj ET
+0.200 0.250 0.330 rg
+BT /F1 9.3 Tf 60.0 418.5 Td (discovery fallback when /api/cafes is unreachable.) Tj ET
+0.024 0.243 0.620 rg
+BT /F2 9.3 Tf 50.0 405.5 Td (-) Tj ET
+0.200 0.250 0.330 rg
+BT /F1 9.3 Tf 60.0 405.5 Td (Customer Screens & Widgets: cafes_discovery_screen.dart, cafe_detail_screen.dart) Tj ET
+0.200 0.250 0.330 rg
+BT /F1 9.3 Tf 60.0 392.5 Td (\(gallery, Google Maps directions, Direct Call via native Android dialer, Instagram) Tj ET
+0.200 0.250 0.330 rg
+BT /F1 9.3 Tf 60.0 379.5 Td (action, discounted menu items, offers, reviews\), cafe_offer_checkout_screen.dart \(free) Tj ET
+0.200 0.250 0.330 rg
+BT /F1 9.3 Tf 60.0 366.5 Td (claim or server-verified Razorpay Test Mode checkout\), my_cafe_coupons_screen.dart \(My) Tj ET
+0.200 0.250 0.330 rg
+BT /F1 9.3 Tf 60.0 353.5 Td (TOLII Offers\), cafe_card.dart, cafe_offer_card.dart, and cafe_qr_widget.dart.) Tj ET
+0.024 0.243 0.620 rg
+BT /F2 9.3 Tf 50.0 340.5 Td (-) Tj ET
+0.200 0.250 0.330 rg
+BT /F1 9.3 Tf 60.0 340.5 Td (Separate Cafe Owner Portal: cafe_owner_dashboard_screen.dart \(role-restricted Overview) Tj ET
+0.200 0.250 0.330 rg
+BT /F1 9.3 Tf 60.0 327.5 Td (| Redeem | Menu | Offers, cafe details editor, atomic two-step staff coupon) Tj ET
+0.200 0.250 0.330 rg
+BT /F1 9.3 Tf 60.0 314.5 Td (verification & redemption\), cafe_owner_menu_editor_screen.dart, and) Tj ET
+0.200 0.250 0.330 rg
+BT /F1 9.3 Tf 60.0 301.5 Td (cafe_owner_offer_editor_screen.dart.) Tj ET
+0.060 0.090 0.160 rg
+BT /F2 10.5 Tf 44.0 284.5 Td (B. Outings & Experiences Module \(lib/modules/outings/\)) Tj ET
+0.024 0.243 0.620 rg
+BT /F2 9.3 Tf 50.0 270.5 Td (-) Tj ET
+0.200 0.250 0.330 rg
+BT /F1 9.3 Tf 60.0 270.5 Td (Built outing_models.dart, outings_api_service.dart, outings_controller.dart,) Tj ET
+0.200 0.250 0.330 rg
+BT /F1 9.3 Tf 60.0 257.5 Td (outing_card.dart, and outing_detail_screen.dart.) Tj ET
+0.024 0.243 0.620 rg
+BT /F2 9.3 Tf 50.0 244.5 Td (-) Tj ET
+0.200 0.250 0.330 rg
+BT /F1 9.3 Tf 60.0 244.5 Td (Added outing_dummy_data.dart with 5 local spots & experiences \(Ghogha Beach Sunset) Tj ET
+0.200 0.250 0.330 rg
+BT /F1 9.3 Tf 60.0 231.5 Td (Point, Victoria Park Nature Trail, Bortalav Lake, Takhteshwar Hilltop Sunset Jam,) Tj ET
+0.200 0.250 0.330 rg
+BT /F1 9.3 Tf 60.0 218.5 Td (Weekend Photography Walk\).) Tj ET
+0.024 0.243 0.620 rg
+BT /F2 9.3 Tf 50.0 205.5 Td (-) Tj ET
+0.200 0.250 0.330 rg
+BT /F1 9.3 Tf 60.0 205.5 Td (Reuses the existing ActivitiesController -> ActivityDetailScreen for upcoming meetups) Tj ET
+0.200 0.250 0.330 rg
+BT /F1 9.3 Tf 60.0 192.5 Td (\(no duplicate activity system\).) Tj ET
+0.060 0.090 0.160 rg
+BT /F2 10.5 Tf 44.0 175.5 Td (C. Unified Editorial Discover Hub \(lib/views/venues_landing_screen.dart\)) Tj ET
+0.024 0.243 0.620 rg
+BT /F2 9.3 Tf 50.0 161.5 Td (-) Tj ET
+0.200 0.250 0.330 rg
+BT /F1 9.3 Tf 60.0 161.5 Td (Sports: Recommended for you editorial carousel -> Popular near you venue cards with) Tj ET
+0.200 0.250 0.330 rg
+BT /F1 9.3 Tf 60.0 148.5 Td (existing Book Slot flow preserved.) Tj ET
+0.024 0.243 0.620 rg
+BT /F2 9.3 Tf 50.0 135.5 Td (-) Tj ET
+0.200 0.250 0.330 rg
+BT /F1 9.3 Tf 60.0 135.5 Td (Cafes: Today's TOLII Deals spotlight carousel -> Featured cafes -> Explore all cafes.) Tj ET
+0.024 0.243 0.620 rg
+BT /F2 9.3 Tf 50.0 122.5 Td (-) Tj ET
+0.200 0.250 0.330 rg
+BT /F1 9.3 Tf 60.0 122.5 Td (Outings: Weekend escapes editorial carousel -> Upcoming community activities ->) Tj ET
+0.200 0.250 0.330 rg
+BT /F1 9.3 Tf 60.0 109.5 Td (Discover all outings.) Tj ET
+0.024 0.243 0.620 rg
+BT /F2 9.3 Tf 50.0 96.5 Td (-) Tj ET
+0.200 0.250 0.330 rg
+BT /F1 9.3 Tf 60.0 96.5 Td (Created reusable editorial widgets \(discover_editorial_widgets.dart\) and) Tj ET
+0.200 0.250 0.330 rg
+BT /F1 9.3 Tf 60.0 83.5 Td (enlarged/animated the Sports | Cafes | Outings sliding pill selector.) Tj ET
+0.024 0.243 0.620 rg
+BT /F2 9.3 Tf 50.0 70.5 Td (-) Tj ET
+0.200 0.250 0.330 rg
+BT /F1 9.3 Tf 60.0 70.5 Td (Removed duplicate stacked filter bars and removed unwanted compact row sections) Tj ET
+0.58 0.64 0.72 rg BT /F1 8 Tf 44 26 Td (Generated for TOLII App (dev branch) - December 22, 2026) Tj ET
+0.58 0.64 0.72 rg BT /F1 8 Tf 515 26 Td (Page 1 of 1) Tj ET
+endstream
+endobj
+5 0 obj
+<< /Type /Page /Parent 3 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 1 0 R /F2 2 0 R >> >> /Contents 4 0 R >>
+endobj
+6 0 obj
+<< /Length 5420 >>
+stream
+0.200 0.250 0.330 rg
+BT /F1 9.3 Tf 60.0 795.0 Td (\(Top-rated venues, Hidden cafe gems, Photography walks & jamming\).) Tj ET
+0.060 0.090 0.160 rg
+BT /F2 10.5 Tf 44.0 778.0 Td (D. Cross-App UI Consistency & Flow Links) Tj ET
+0.024 0.243 0.620 rg
+BT /F2 9.3 Tf 50.0 764.0 Td (-) Tj ET
+0.200 0.250 0.330 rg
+BT /F1 9.3 Tf 60.0 764.0 Td (Page-Named Headers: Kept 'Hey <name>!' strictly on Home. Updated Discover, Explore, and) Tj ET
+0.200 0.250 0.330 rg
+BT /F1 9.3 Tf 60.0 751.0 Td (Community headers to page names and removed the duplicate notification bell on) Tj ET
+0.200 0.250 0.330 rg
+BT /F1 9.3 Tf 60.0 738.0 Td (Discover.) Tj ET
+0.024 0.243 0.620 rg
+BT /F2 9.3 Tf 50.0 725.0 Td (-) Tj ET
+0.200 0.250 0.330 rg
+BT /F1 9.3 Tf 60.0 725.0 Td (Unified Sliding Tabs: Created reusable lib/widgets/tolii_sliding_tabs.dart and applied) Tj ET
+0.200 0.250 0.330 rg
+BT /F1 9.3 Tf 60.0 712.0 Td (the smooth sliding-pill animation to My TOLII Offers, Cafe Detail, Cafe Owner Portal,) Tj ET
+0.200 0.250 0.330 rg
+BT /F1 9.3 Tf 60.0 699.0 Td (and Community.) Tj ET
+0.024 0.243 0.620 rg
+BT /F2 9.3 Tf 50.0 686.0 Td (-) Tj ET
+0.200 0.250 0.330 rg
+BT /F1 9.3 Tf 60.0 686.0 Td (Universal Search: Upgraded search_screen.dart \(matching Home & Discover pill styling\)) Tj ET
+0.200 0.250 0.330 rg
+BT /F1 9.3 Tf 60.0 673.0 Td (to search Activities, Sports, Venues, Cafes & Outings together.) Tj ET
+0.024 0.243 0.620 rg
+BT /F2 9.3 Tf 50.0 660.0 Td (-) Tj ET
+0.200 0.250 0.330 rg
+BT /F1 9.3 Tf 60.0 660.0 Td (Venue <-> Create Activity Links: Added Host Here button in VenueDetailScreen \(prefills) Tj ET
+0.200 0.250 0.330 rg
+BT /F1 9.3 Tf 60.0 647.0 Td (venue name in CreateActivityScreen\) and Book a Venue button in CreateActivityScreen.) Tj ET
+0.024 0.243 0.620 rg
+BT /F2 9.3 Tf 50.0 634.0 Td (-) Tj ET
+0.200 0.250 0.330 rg
+BT /F1 9.3 Tf 60.0 634.0 Td (Community Screen Fix: Replaced the squished 6-column rainbow Discover Communities row) Tj ET
+0.200 0.250 0.330 rg
+BT /F1 9.3 Tf 60.0 621.0 Td (with a clean, full-width white card list matching Your Communities and TOLII's brand) Tj ET
+0.200 0.250 0.330 rg
+BT /F1 9.3 Tf 60.0 608.0 Td (theme.) Tj ET
+0.024 0.243 0.620 rg
+BT /F2 9.3 Tf 50.0 595.0 Td (-) Tj ET
+0.200 0.250 0.330 rg
+BT /F1 9.3 Tf 60.0 595.0 Td (Direct Call: Added native Android Intent.ACTION_DIAL handler \(openPhoneDialer\) in) Tj ET
+0.200 0.250 0.330 rg
+BT /F1 9.3 Tf 60.0 582.0 Td (MainActivity.kt and DeepLinkService \(replaced Call / Copy\).) Tj ET
+0.024 0.243 0.620 rg
+BT /F2 9.3 Tf 50.0 569.0 Td (-) Tj ET
+0.200 0.250 0.330 rg
+BT /F1 9.3 Tf 60.0 569.0 Td (Home & Profile Entry Points: Added Cafes & Exclusive Offers card on Home and My Cafe) Tj ET
+0.200 0.250 0.330 rg
+BT /F1 9.3 Tf 60.0 556.0 Td (Coupons / Cafe Owner Portal cards on Profile.) Tj ET
+0.024 0.243 0.620 rg
+BT /F2 12.5 Tf 44.0 533.0 Td (3. Backend Specification \(TOLII_CAFE_BACKEND_SPEC.md\)) Tj ET
+0.910 0.937 0.988 rg
+44.0 528.0 507.0 1.4 re f
+0.200 0.250 0.330 rg
+BT /F1 9.5 Tf 44.0 514.0 Td (Complete MySQL 8.0 DDL \(002_cafes_module.sql, 003_outings_and_admin.sql\) and REST API) Tj ET
+0.200 0.250 0.330 rg
+BT /F1 9.5 Tf 44.0 500.5 Td (contract covering Cafes, 8-category menus, discounted items, offers, atomic single-use) Tj ET
+0.200 0.250 0.330 rg
+BT /F1 9.5 Tf 44.0 487.0 Td (coupon redemption, Razorpay Test Mode HMAC-SHA256 verification, Outings, Cafe Owner RBAC,) Tj ET
+0.200 0.250 0.330 rg
+BT /F1 9.5 Tf 44.0 473.5 Td (and TOLII Admin endpoints.) Tj ET
+0.024 0.243 0.620 rg
+BT /F2 12.5 Tf 44.0 450.0 Td (4. Verification Summary) Tj ET
+0.910 0.937 0.988 rg
+44.0 445.0 507.0 1.4 re f
+0.024 0.243 0.620 rg
+BT /F2 9.3 Tf 50.0 431.0 Td (-) Tj ET
+0.200 0.250 0.330 rg
+BT /F1 9.3 Tf 60.0 431.0 Td (flutter analyze --no-pub \(all new & modified modules/screens\): 0 issues found.) Tj ET
+0.024 0.243 0.620 rg
+BT /F2 9.3 Tf 50.0 418.0 Td (-) Tj ET
+0.200 0.250 0.330 rg
+BT /F1 9.3 Tf 60.0 418.0 Td (flutter test --no-pub \(full existing + cafe test suite\): 206 / 206 passed.) Tj ET
+0.024 0.243 0.620 rg
+BT /F2 9.3 Tf 50.0 405.0 Td (-) Tj ET
+0.200 0.250 0.330 rg
+BT /F1 9.3 Tf 60.0 405.0 Td (Targeted regression runs \(cafe_module_test, outings_and_discover_test, widget_test\): 21) Tj ET
+0.200 0.250 0.330 rg
+BT /F1 9.3 Tf 60.0 392.0 Td (/ 21 passed.) Tj ET
+0.024 0.243 0.620 rg
+BT /F2 12.5 Tf 44.0 369.0 Td (5. Pending Next Steps) Tj ET
+0.910 0.937 0.988 rg
+44.0 364.0 507.0 1.4 re f
+0.024 0.243 0.620 rg
+BT /F2 9.3 Tf 50.0 350.0 Td (-) Tj ET
+0.200 0.250 0.330 rg
+BT /F1 9.3 Tf 60.0 350.0 Td (Deploy SQL migrations and REST endpoints from TOLII_CAFE_BACKEND_SPEC.md to the) Tj ET
+0.200 0.250 0.330 rg
+BT /F1 9.3 Tf 60.0 337.0 Td (standalone tolii-backend repo \(https://api.tolii.in\).) Tj ET
+0.024 0.243 0.620 rg
+BT /F2 9.3 Tf 50.0 324.0 Td (-) Tj ET
+0.200 0.250 0.330 rg
+BT /F1 9.3 Tf 60.0 324.0 Td (Add qr_flutter if full ISO/IEC 18004 camera-scannable QR encoding is required in) Tj ET
+0.200 0.250 0.330 rg
+BT /F1 9.3 Tf 60.0 311.0 Td (production.) Tj ET
+0.024 0.243 0.620 rg
+BT /F2 9.3 Tf 50.0 298.0 Td (-) Tj ET
+0.200 0.250 0.330 rg
+BT /F1 9.3 Tf 60.0 298.0 Td (Add iOS tel: handler in AppDelegate.swift to mirror Android's openPhoneDialer.) Tj ET
+0.024 0.243 0.620 rg
+BT /F2 9.3 Tf 50.0 285.0 Td (-) Tj ET
+0.200 0.250 0.330 rg
+BT /F1 9.3 Tf 60.0 285.0 Td (Decide whether to keep or revert the auto-generated pubspec.lock and desktop plugin) Tj ET
+0.200 0.250 0.330 rg
+BT /F1 9.3 Tf 60.0 272.0 Td (registrant changes before committing.) Tj ET
+endstream
+endobj
+7 0 obj
+<< /Type /Page /Parent 3 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 1 0 R /F2 2 0 R >> >> /Contents 6 0 R >>
+endobj
+8 0 obj
+<< /Type /Catalog /Pages 3 0 R >>
+endobj
+xref
+0 9
+0000000000 65535 f 
+0000000009 00000 n 
+0000000079 00000 n 
+0000000154 00000 n 
+0000000217 00000 n 
+0000007714 00000 n 
+0000007850 00000 n 
+0000013322 00000 n 
+0000013458 00000 n 
+trailer
+<< /Size 9 /Root 8 0 R >>
+startxref
+13507
+%%EOF

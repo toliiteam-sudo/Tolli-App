@@ -256,4 +256,18 @@ class DeepLinkService {
       return false;
     }
   }
+
+  /// Opens the native phone dialer for a direct call without copying.
+  static Future<bool> openPhoneDialer(String phone) async {
+    final cleaned = phone.trim().replaceAll(RegExp(r'[^0-9+]'), '');
+    if (cleaned.isEmpty) return false;
+    try {
+      final result = await _methodChannel.invokeMethod<bool>('openPhoneDialer', {
+        'phone': cleaned,
+      });
+      return result == true;
+    } catch (_) {
+      return false;
+    }
+  }
 }

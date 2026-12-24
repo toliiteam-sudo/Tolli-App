@@ -8,6 +8,7 @@ import '../widgets/date_picker_bottom_sheet.dart';
 import '../widgets/select_activity_sheet.dart';
 import '../widgets/select_location_sheet.dart';
 import '../widgets/time_picker_modal.dart';
+import '../core/theme/tolii_colors.dart';
 
 class EditActivityScreen extends StatefulWidget {
   final ActivityModel activity;
@@ -106,7 +107,27 @@ class _EditActivityScreenState extends State<EditActivityScreen> {
     }
   }
 
+  bool get _hasLinkedBooking =>
+      widget.activity.linkedBookingId != null &&
+      widget.activity.linkedBookingId!.trim().isNotEmpty;
+
+  void _showBookingLockedMessage() {
+    HapticFeedback.lightImpact();
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text(
+          'Date, time, and venue are locked to your confirmed booking.',
+        ),
+        behavior: SnackBarBehavior.floating,
+      ),
+    );
+  }
+
   void _openSelectLocation() async {
+    if (_hasLinkedBooking) {
+      _showBookingLockedMessage();
+      return;
+    }
     HapticFeedback.lightImpact();
     final result = await showModalBottomSheet<LocationVenueItem>(
       context: context,
@@ -122,6 +143,10 @@ class _EditActivityScreenState extends State<EditActivityScreen> {
   }
 
   void _openDatePicker() async {
+    if (_hasLinkedBooking) {
+      _showBookingLockedMessage();
+      return;
+    }
     HapticFeedback.lightImpact();
     final result = await showModalBottomSheet<Map<String, dynamic>>(
       context: context,
@@ -138,6 +163,10 @@ class _EditActivityScreenState extends State<EditActivityScreen> {
   }
 
   void _openTimePicker() async {
+    if (_hasLinkedBooking) {
+      _showBookingLockedMessage();
+      return;
+    }
     HapticFeedback.lightImpact();
     final result = await showDialog<Map<String, dynamic>>(
       context: context,
@@ -164,17 +193,21 @@ class _EditActivityScreenState extends State<EditActivityScreen> {
     });
 
     int hour24 = _isPm ? (_hour % 12 + 12) : (_hour % 12);
-    final startTimestamp = DateTime(
-      _selectedDate.year,
-      _selectedDate.month,
-      _selectedDate.day,
-      hour24,
-      _minute,
-    );
+    final startTimestamp = _hasLinkedBooking
+        ? (widget.activity.date ?? DateTime.now())
+        : DateTime(
+            _selectedDate.year,
+            _selectedDate.month,
+            _selectedDate.day,
+            hour24,
+            _minute,
+          );
 
     final updatedActivity = widget.activity.copyWith(
       title: _sportTitle,
-      subtitle: '$_dateFormatted · $_timeFormatted · $_venueName',
+      subtitle: _hasLinkedBooking
+          ? widget.activity.subtitle
+          : '$_dateFormatted · $_timeFormatted · $_venueName',
       iconAsset: _sportIcon,
       sportCategory: _sportCategory,
       skillLevel: _selectedSkillLevel,
@@ -182,10 +215,10 @@ class _EditActivityScreenState extends State<EditActivityScreen> {
       pricePerPerson: _selectedCost,
       note: _noteController.text.trim(),
       date: startTimestamp,
-      venueName: _venueName,
+      venueName: _hasLinkedBooking ? widget.activity.venueName : _venueName,
       isInviteOnly: _whoCanJoin == 'Invite only',
       equipment: _equipmentController.text.trim().isEmpty ? 'None' : _equipmentController.text.trim(),
-      durationMinutes: _durationMinutes,
+      durationMinutes: _hasLinkedBooking ? widget.activity.durationMinutes : _durationMinutes,
     );
 
     await ActivitiesController().updateActivity(
@@ -217,7 +250,7 @@ class _EditActivityScreenState extends State<EditActivityScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: const Color(0xFFF8FAFC),
+      backgroundColor: context.toliiBg,
       body: SafeArea(
         child: Column(
           children: [
@@ -232,9 +265,9 @@ class _EditActivityScreenState extends State<EditActivityScreen> {
                       width: 36,
                       height: 36,
                       decoration: BoxDecoration(
-                        color: Colors.white,
+                        color: context.toliiSurface,
                         shape: BoxShape.circle,
-                        border: Border.all(color: const Color(0xFFE2E8F0)),
+                        border: Border.all(color: context.toliiBorder),
                         boxShadow: [
                           BoxShadow(
                             color: Colors.black.withValues(alpha: 0.03),
@@ -243,21 +276,21 @@ class _EditActivityScreenState extends State<EditActivityScreen> {
                           ),
                         ],
                       ),
-                      child: const Icon(
+                      child: Icon(
                         Icons.arrow_back_ios_new_rounded,
                         size: 15,
-                        color: AppColors.textDark,
+                        color: context.toliiTextPrimary,
                       ),
                     ),
                   ),
-                  const Expanded(
+                  Expanded(
                     child: Text(
                       'Edit Activity',
                       style: TextStyle(
                         fontSize: 18,
                         fontWeight: FontWeight.w800,
                         letterSpacing: -0.3,
-                        color: AppColors.textDark,
+                        color: context.toliiTextPrimary,
                       ),
                       textAlign: TextAlign.center,
                     ),
@@ -320,9 +353,9 @@ class _EditActivityScreenState extends State<EditActivityScreen> {
   Widget _buildGroupedInfoCard() {
     return Container(
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: context.toliiSurface,
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: const Color(0xFFE2E8F0), width: 1.0),
+        border: Border.all(color: context.toliiBorder, width: 1.0),
         boxShadow: [
           BoxShadow(
             color: Colors.black.withValues(alpha: 0.025),
@@ -342,7 +375,7 @@ class _EditActivityScreenState extends State<EditActivityScreen> {
               width: 28,
               height: 28,
               decoration: BoxDecoration(
-                color: const Color(0xFFEEF4FF),
+                color: context.toliiElevated,
                 borderRadius: BorderRadius.circular(7),
               ),
               padding: const EdgeInsets.all(5),
@@ -350,39 +383,67 @@ class _EditActivityScreenState extends State<EditActivityScreen> {
             ),
             onTap: _openSelectActivity,
           ),
-          const Divider(color: Color(0xFFF1F5F9), height: 1),
+          Divider(color: context.toliiDivider, height: 1),
+
+          if (_hasLinkedBooking)
+            Container(
+              width: double.infinity,
+              margin: const EdgeInsets.only(top: 6, bottom: 4),
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+              decoration: BoxDecoration(
+                color: const Color(0xFFF0FDF4),
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: const Color(0xFFBBF7D0)),
+              ),
+              child: const Row(
+                children: [
+                  Icon(Icons.lock_rounded, size: 14, color: Color(0xFF15803D)),
+                  SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      'Date, time, and venue are locked to your confirmed booking.',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w500,
+                        color: Color(0xFF166534),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
 
           _formItemRow(
             label: 'Where?',
             value: _venueName,
-            iconWidget: const Icon(
-              Icons.location_on_outlined,
+            iconWidget: Icon(
+              _hasLinkedBooking ? Icons.lock_rounded : Icons.location_on_outlined,
               size: 18,
-              color: AppColors.primary,
+              color: _hasLinkedBooking ? const Color(0xFF15803D) : AppColors.primary,
             ),
             onTap: _openSelectLocation,
           ),
-          const Divider(color: Color(0xFFF1F5F9), height: 1),
+          Divider(color: context.toliiDivider, height: 1),
 
           _formItemRow(
             label: 'Date',
             value: _dateFormatted,
-            iconWidget: const Icon(
-              Icons.calendar_today_outlined,
+            iconWidget: Icon(
+              _hasLinkedBooking ? Icons.lock_rounded : Icons.calendar_today_outlined,
               size: 17,
-              color: AppColors.primary,
+              color: _hasLinkedBooking ? const Color(0xFF15803D) : AppColors.primary,
             ),
             onTap: _openDatePicker,
           ),
-          const Divider(color: Color(0xFFF1F5F9), height: 1),
+          Divider(color: context.toliiDivider, height: 1),
 
           _formItemRow(
             label: 'Time',
             value: _timeFormatted,
-            iconWidget: const Icon(
-              Icons.access_time_rounded,
+            iconWidget: Icon(
+              _hasLinkedBooking ? Icons.lock_rounded : Icons.access_time_rounded,
               size: 17,
-              color: AppColors.primary,
+              color: _hasLinkedBooking ? const Color(0xFF15803D) : AppColors.primary,
             ),
             onTap: _openTimePicker,
           ),
@@ -426,10 +487,10 @@ class _EditActivityScreenState extends State<EditActivityScreen> {
                       children: [
                         TextSpan(
                           text: label,
-                          style: const TextStyle(
+                          style: TextStyle(
                             fontSize: 11.5,
                             fontWeight: FontWeight.w500,
-                            color: Color(0xFF64748B),
+                            color: context.toliiTextSecondary,
                           ),
                         ),
                         const TextSpan(
@@ -446,10 +507,10 @@ class _EditActivityScreenState extends State<EditActivityScreen> {
                   const SizedBox(height: 2),
                   Text(
                     value,
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontSize: 14,
                       fontWeight: FontWeight.w600,
-                      color: AppColors.textDark,
+                      color: context.toliiTextPrimary,
                     ),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
@@ -474,9 +535,9 @@ class _EditActivityScreenState extends State<EditActivityScreen> {
   Widget _buildPlayersNeededCard() {
     return Container(
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: context.toliiSurface,
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: const Color(0xFFE2E8F0), width: 1.0),
+        border: Border.all(color: context.toliiBorder, width: 1.0),
         boxShadow: [
           BoxShadow(
             color: Colors.black.withValues(alpha: 0.025),
@@ -493,14 +554,14 @@ class _EditActivityScreenState extends State<EditActivityScreen> {
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               RichText(
-                text: const TextSpan(
+                text: TextSpan(
                   children: [
                     TextSpan(
                       text: 'Players needed',
                       style: TextStyle(
                         fontSize: 13.5,
                         fontWeight: FontWeight.w600,
-                        color: AppColors.textDark,
+                        color: context.toliiTextPrimary,
                       ),
                     ),
                     TextSpan(
@@ -551,10 +612,10 @@ class _EditActivityScreenState extends State<EditActivityScreen> {
                   const SizedBox(width: 14),
                   Text(
                     '$_playersNeeded',
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontSize: 16,
                       fontWeight: FontWeight.w700,
-                      color: AppColors.textDark,
+                      color: context.toliiTextPrimary,
                     ),
                   ),
                   const SizedBox(width: 14),
@@ -585,11 +646,11 @@ class _EditActivityScreenState extends State<EditActivityScreen> {
             ],
           ),
           const SizedBox(height: 4),
-          const Text(
+          Text(
             'How many people can join?',
             style: TextStyle(
               fontSize: 11.5,
-              color: Color(0xFF64748B),
+              color: context.toliiTextSecondary,
             ),
           ),
           const SizedBox(height: 1),
@@ -610,13 +671,13 @@ class _EditActivityScreenState extends State<EditActivityScreen> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const Text(
+        Text(
           'SKILL LEVEL',
           style: TextStyle(
             fontSize: 11,
             fontWeight: FontWeight.w700,
             letterSpacing: 0.6,
-            color: Color(0xFF64748B),
+            color: context.toliiTextSecondary,
           ),
         ),
         const SizedBox(height: 8),
@@ -665,9 +726,9 @@ class _EditActivityScreenState extends State<EditActivityScreen> {
   Widget _buildCostCard() {
     return Container(
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: context.toliiSurface,
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: const Color(0xFFE2E8F0), width: 1.0),
+        border: Border.all(color: context.toliiBorder, width: 1.0),
         boxShadow: [
           BoxShadow(
             color: Colors.black.withValues(alpha: 0.025),
@@ -680,13 +741,13 @@ class _EditActivityScreenState extends State<EditActivityScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text(
+          Text(
             'COST PER PERSON',
             style: TextStyle(
               fontSize: 11,
               fontWeight: FontWeight.w700,
               letterSpacing: 0.6,
-              color: Color(0xFF64748B),
+              color: context.toliiTextSecondary,
             ),
           ),
           const SizedBox(height: 10),
@@ -819,12 +880,12 @@ class _EditActivityScreenState extends State<EditActivityScreen> {
             ),
           ),
           const SizedBox(height: 12),
-          const Divider(color: Color(0xFFF1F5F9), height: 1),
+          Divider(color: context.toliiDivider, height: 1),
           const SizedBox(height: 8),
 
           Row(
             children: [
-              const Expanded(
+              Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
@@ -833,7 +894,7 @@ class _EditActivityScreenState extends State<EditActivityScreen> {
                       style: TextStyle(
                         fontSize: 13,
                         fontWeight: FontWeight.w600,
-                        color: AppColors.textDark,
+                        color: context.toliiTextPrimary,
                       ),
                     ),
                     SizedBox(height: 1),
@@ -841,7 +902,7 @@ class _EditActivityScreenState extends State<EditActivityScreen> {
                       'Split venue cost between players',
                       style: TextStyle(
                         fontSize: 11,
-                        color: Color(0xFF64748B),
+                        color: context.toliiTextSecondary,
                       ),
                     ),
                   ],
@@ -871,9 +932,9 @@ class _EditActivityScreenState extends State<EditActivityScreen> {
   Widget _buildWhoCanJoinCard() {
     return Container(
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: context.toliiSurface,
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: const Color(0xFFE2E8F0), width: 1.0),
+        border: Border.all(color: context.toliiBorder, width: 1.0),
         boxShadow: [
           BoxShadow(
             color: Colors.black.withValues(alpha: 0.025),
@@ -886,20 +947,20 @@ class _EditActivityScreenState extends State<EditActivityScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text(
+          Text(
             'WHO CAN JOIN?',
             style: TextStyle(
               fontSize: 11,
               fontWeight: FontWeight.w700,
               letterSpacing: 0.6,
-              color: Color(0xFF64748B),
+              color: context.toliiTextSecondary,
             ),
           ),
           const SizedBox(height: 10),
 
           Container(
             decoration: BoxDecoration(
-              color: const Color(0xFFF1F5F9),
+              color: context.toliiElevated,
               borderRadius: BorderRadius.circular(12),
             ),
             padding: const EdgeInsets.all(3),
@@ -977,21 +1038,21 @@ class _EditActivityScreenState extends State<EditActivityScreen> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const Text(
+        Text(
           'ADD A NOTE (OPTIONAL)',
           style: TextStyle(
             fontSize: 11,
             fontWeight: FontWeight.w700,
             letterSpacing: 0.6,
-            color: Color(0xFF64748B),
+            color: context.toliiTextSecondary,
           ),
         ),
         const SizedBox(height: 8),
         Container(
           decoration: BoxDecoration(
-            color: Colors.white,
+            color: context.toliiSurface,
             borderRadius: BorderRadius.circular(14),
-            border: Border.all(color: const Color(0xFFE2E8F0), width: 1.0),
+            border: Border.all(color: context.toliiBorder, width: 1.0),
           ),
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
           child: TextField(
@@ -999,9 +1060,9 @@ class _EditActivityScreenState extends State<EditActivityScreen> {
             maxLines: 3,
             minLines: 2,
             maxLength: 500,
-            style: const TextStyle(
+            style: TextStyle(
               fontSize: 13,
-              color: AppColors.textDark,
+              color: context.toliiTextPrimary,
               height: 1.4,
             ),
             decoration: const InputDecoration(
@@ -1041,7 +1102,7 @@ class _EditActivityScreenState extends State<EditActivityScreen> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      const Text('Hours', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Color(0xFF64748B))),
+                      Text('Hours', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: context.toliiTextSecondary)),
                       const SizedBox(height: 4),
                       TextField(
                         controller: hoursCtrl,
@@ -1060,7 +1121,7 @@ class _EditActivityScreenState extends State<EditActivityScreen> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      const Text('Minutes', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Color(0xFF64748B))),
+                      Text('Minutes', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: context.toliiTextSecondary)),
                       const SizedBox(height: 4),
                       TextField(
                         controller: minsCtrl,
@@ -1129,13 +1190,13 @@ class _EditActivityScreenState extends State<EditActivityScreen> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const Text(
+        Text(
           'DURATION',
           style: TextStyle(
             fontSize: 11,
             fontWeight: FontWeight.w700,
             letterSpacing: 0.6,
-            color: Color(0xFF64748B),
+            color: context.toliiTextSecondary,
           ),
         ),
         const SizedBox(height: 8),
@@ -1207,29 +1268,29 @@ class _EditActivityScreenState extends State<EditActivityScreen> {
           ),
         ),
         const SizedBox(height: 14),
-        const Text(
+        Text(
           'EQUIPMENT NEEDED',
           style: TextStyle(
             fontSize: 11,
             fontWeight: FontWeight.w700,
             letterSpacing: 0.6,
-            color: Color(0xFF64748B),
+            color: context.toliiTextSecondary,
           ),
         ),
         const SizedBox(height: 8),
         Container(
           decoration: BoxDecoration(
-            color: Colors.white,
+            color: context.toliiSurface,
             borderRadius: BorderRadius.circular(14),
-            border: Border.all(color: const Color(0xFFE2E8F0), width: 1.0),
+            border: Border.all(color: context.toliiBorder, width: 1.0),
           ),
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
           child: TextField(
             controller: _equipmentController,
             maxLength: 100,
-            style: const TextStyle(
+            style: TextStyle(
               fontSize: 13,
-              color: AppColors.textDark,
+              color: context.toliiTextPrimary,
             ),
             decoration: const InputDecoration(
               hintText: 'e.g. None, Bring your own racket, Football...',

@@ -1,90 +1,23 @@
 import 'package:flutter/material.dart';
-import 'package:google_fonts/google_fonts.dart';
-import 'app_colors.dart';
+import '../core/theme/tolii_typography.dart';
 
+/// Backward-compatible alias delegating every token to [ToliiTypography].
+/// Prefer [ToliiTypography] in new code.
 class AppTypography {
   AppTypography._();
 
-  static TextStyle get headline => GoogleFonts.inter(
-        fontSize: 20,
-        fontWeight: FontWeight.w700,
-        color: AppColors.textPrimary,
-        letterSpacing: -0.2,
-      );
-
-  static TextStyle get titleLarge => GoogleFonts.inter(
-        fontSize: 18,
-        fontWeight: FontWeight.w700,
-        color: AppColors.textPrimary,
-        letterSpacing: -0.2,
-      );
-
-  static TextStyle get titleMedium => GoogleFonts.inter(
-        fontSize: 16,
-        fontWeight: FontWeight.w600,
-        color: AppColors.textPrimary,
-      );
-
-  static TextStyle get bodySubtitle => GoogleFonts.inter(
-        fontSize: 13.5,
-        fontWeight: FontWeight.w400,
-        color: AppColors.textSecondary,
-      );
-
-  static TextStyle get bodyMedium => GoogleFonts.inter(
-        fontSize: 14,
-        fontWeight: FontWeight.w400,
-        color: AppColors.textPrimary,
-      );
-
-  static TextStyle get bodyText => bodyMedium;
-
-  static TextStyle get labelMedium => GoogleFonts.inter(
-        fontSize: 13.5,
-        fontWeight: FontWeight.w500,
-        color: AppColors.textSecondary,
-      );
-
-  static TextStyle get inputLabel => GoogleFonts.inter(
-        fontSize: 13,
-        fontWeight: FontWeight.w500,
-        color: AppColors.textSecondary,
-      );
-
-  static TextStyle get inputText => GoogleFonts.inter(
-        fontSize: 15,
-        fontWeight: FontWeight.w500,
-        color: AppColors.textDark,
-      );
-
-  static TextStyle get buttonText => GoogleFonts.inter(
-        fontSize: 15,
-        fontWeight: FontWeight.w600,
-        color: AppColors.textWhite,
-        letterSpacing: 0.2,
-      );
-
-  static TextStyle get errorText => GoogleFonts.inter(
-        fontSize: 12.5,
-        fontWeight: FontWeight.w400,
-        color: AppColors.errorRed,
-      );
-
-  static TextStyle get caption => GoogleFonts.inter(
-        fontSize: 12,
-        fontWeight: FontWeight.w400,
-        color: AppColors.textSecondary,
-      );
-
-  static TextStyle get linkText => GoogleFonts.inter(
-        fontSize: 12,
-        fontWeight: FontWeight.w500,
-        color: AppColors.textPrimary,
-      );
-
-  static TextStyle get otpDigit => GoogleFonts.inter(
-        fontSize: 20,
-        fontWeight: FontWeight.w700,
-        color: AppColors.textPrimary,
-      );
+  static TextStyle get headline => ToliiTypography.screenHeading;
+  static TextStyle get titleLarge => ToliiTypography.sectionHeading;
+  static TextStyle get titleMedium => ToliiTypography.cardTitle;
+  static TextStyle get bodySubtitle => ToliiTypography.supporting;
+  static TextStyle get bodyMedium => ToliiTypography.body;
+  static TextStyle get bodyText => ToliiTypography.body;
+  static TextStyle get labelMedium => ToliiTypography.inputLabel;
+  static TextStyle get inputLabel => ToliiTypography.inputLabel;
+  static TextStyle get inputText => ToliiTypography.inputText;
+  static TextStyle get buttonText => ToliiTypography.primaryButton;
+  static TextStyle get errorText => ToliiTypography.error;
+  static TextStyle get caption => ToliiTypography.supporting;
+  static TextStyle get linkText => ToliiTypography.textButton;
+  static TextStyle get otpDigit => ToliiTypography.otpDigit;
 }

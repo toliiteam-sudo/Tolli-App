@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../../constants/app_colors.dart';
 import '../../../constants/app_typography.dart';
+import '../../../core/theme/tolii_colors.dart';
 import '../models/chat_module_models.dart';
 
 /// Animated segmented slide bar switching between Active Activity Chats and Communities.
@@ -28,33 +29,35 @@ class ChatTabSlider extends StatelessWidget {
     final isActivities = selectedTab == ChatFilterTab.activities;
 
     return Container(
-      height: 46,
+      height: 50,
       padding: const EdgeInsets.all(4),
       decoration: BoxDecoration(
-        color: const Color(0xFFE2E8F0).withValues(alpha: 0.72),
-        borderRadius: BorderRadius.circular(14),
+        color: context.toliiBgSecondary,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: context.toliiBorder),
       ),
       child: LayoutBuilder(
         builder: (context, constraints) {
           final halfWidth = constraints.maxWidth / 2;
           return Stack(
             children: [
-              AnimatedPositioned(
-                duration: const Duration(milliseconds: 220),
+              AnimatedAlign(
+                duration: const Duration(milliseconds: 260),
                 curve: Curves.easeOutCubic,
-                left: isActivities ? 0 : halfWidth,
-                top: 0,
-                bottom: 0,
-                width: halfWidth,
+                alignment: isActivities
+                    ? Alignment.centerLeft
+                    : Alignment.centerRight,
                 child: Container(
+                  width: halfWidth,
+                  height: double.infinity,
                   decoration: BoxDecoration(
-                    color: Colors.white,
-                    borderRadius: BorderRadius.circular(10),
-                    boxShadow: [
+                    color: context.toliiSurface,
+                    borderRadius: BorderRadius.circular(12),
+                    boxShadow: const [
                       BoxShadow(
-                        color: Colors.black.withValues(alpha: 0.06),
-                        blurRadius: 6,
-                        offset: const Offset(0, 2),
+                        color: Color(0x14063E9E),
+                        blurRadius: 10,
+                        offset: Offset(0, 3),
                       ),
                     ],
                   ),
@@ -108,10 +111,10 @@ class ChatTabSlider extends StatelessWidget {
             children: [
               Text(
                 label,
-                style: AppTypography.caption.copyWith(
-                  fontSize: 13.5,
-                  fontWeight: selected ? FontWeight.w800 : FontWeight.w600,
-                  color: selected ? AppColors.primary : const Color(0xFF64748B),
+                style: AppTypography.titleMedium.copyWith(
+                  fontSize: 14,
+                  fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                  color: selected ? AppColors.primary : const Color(0xFF667085),
                 ),
               ),
               if (count > 0) ...[

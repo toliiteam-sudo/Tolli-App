@@ -2,14 +2,36 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../constants/app_assets.dart';
 import '../constants/app_colors.dart';
+import '../controllers/auth_controller.dart';
+import '../core/theme/tolii_colors.dart';
+import '../core/theme/tolii_typography.dart';
+import '../models/activity_model.dart';
+import '../models/booking_model.dart';
 import '../models/location_venue_item.dart';
+import '../models/venue_model.dart';
+import '../modules/activities/utils/activity_venue_matcher.dart';
+import '../modules/cafes/controllers/cafes_controller.dart';
+import '../modules/outings/controllers/outings_controller.dart';
+import '../repositories/booking_repository.dart';
+import '../repositories/venue_repository.dart';
+import '../widgets/booked_venue_summary_card.dart';
+import '../widgets/tolii_sliding_tabs.dart';
+import 'venues_landing_screen.dart';
 
 class SelectLocationScreen extends StatefulWidget {
   final String currentSelectedVenue;
+  final String activityTitle;
+  final SportCategory sportCategory;
+  final String? currentBookingId;
+  final Set<String> alreadyLinkedBookingIds;
 
   const SelectLocationScreen({
     super.key,
     required this.currentSelectedVenue,
+    this.activityTitle = '',
+    this.sportCategory = SportCategory.boxCricket,
+    this.currentBookingId,
+    this.alreadyLinkedBookingIds = const {},
   });
 
   @override
@@ -18,86 +40,45 @@ class SelectLocationScreen extends StatefulWidget {
 
 class _SelectLocationScreenState extends State<SelectLocationScreen> {
   final TextEditingController _searchController = TextEditingController();
+  late final VenueTargetMode _targetMode;
+  late final String? _sportFilter;
+  late final String? _outingFilter;
+
+  /// For Sports: 0 = Booked Venue, 1 = Regular Location
+  int _sportsTabIndex = 1;
   String _selectedFilter = 'All';
-  late String _selectedVenueId;
+  bool _isLoading = true;
+
+  List<LocationVenueItem> _catalogItems = [];
+  List<BookingModel> _eligibleBookings = [];
   LocationVenueItem? _customVenue;
+  LocationVenueItem? _selectedItem;
+  BookingModel? _selectedBooking;
 
-  final List<String> _filters = ['All', 'Nearby', 'Bookable', 'Top Rated'];
-
-  final List<LocationVenueItem> _venues = const [
-    LocationVenueItem(
-      id: 'venue_decide_later',
-      name: 'Decide location later',
-      address: 'Host will specify location before match',
-      rating: 5.0,
-      reviewsCount: 1,
-      distance: 'TBD',
-      imageAsset: AppAssets.ahmedabadPng,
-    ),
-    LocationVenueItem(
-      id: 'venue_1',
-      name: 'Sports Arena Sidsar',
-      address: 'Sidsar Road, Bhavnagar',
-      rating: 4.8,
-      reviewsCount: 142,
-      distance: '2.3 km',
-      imageAsset: AppAssets.pickleballCourtsPng,
-    ),
-    LocationVenueItem(
-      id: 'venue_2',
-      name: 'Bhavnagar Sports Club',
-      address: 'Jewel Circle, Bhavnagar',
-      rating: 4.5,
-      reviewsCount: 88,
-      distance: '3.1 km',
-      imageAsset: AppAssets.aanganBadmintonPng,
-    ),
-    LocationVenueItem(
-      id: 'venue_3',
-      name: 'Victoria Park Turf',
-      address: 'Victoria Park, Bhavnagar',
-      rating: 4.2,
-      reviewsCount: 34,
-      distance: '4.5 km',
-      imageAsset: AppAssets.ahmedabadPng,
-    ),
-    LocationVenueItem(
-      id: 'venue_4',
-      name: 'Ahmedabad Academy',
-      address: 'Bodakdev, Ahmedabad',
-      rating: 4.9,
-      reviewsCount: 210,
-      distance: '1.5 km',
-      imageAsset: AppAssets.ahmedabadPng,
-    ),
-  ];
+  final List<String> _filters = ['All', 'Top Rated'];
 
   @override
   void initState() {
     super.initState();
-    final query = widget.currentSelectedVenue.trim();
-    final match = _venues.firstWhere(
-      (v) => v.name.toLowerCase() == query.toLowerCase() || v.id == query,
-      orElse: () {
-        if (query.isNotEmpty &&
-            query.toLowerCase() != 'bhavnagar' &&
-            query.toLowerCase() != 'select location') {
-          final custom = LocationVenueItem(
-            id: 'venue_custom_initial',
-            name: query,
-            address: 'Arranged location · Bhavnagar',
-            rating: 5.0,
-            reviewsCount: 1,
-            distance: 'Custom',
-            imageAsset: AppAssets.pickleballCourtsPng,
-          );
-          _customVenue = custom;
-          return custom;
-        }
-        return _venues.firstWhere((v) => v.id == 'venue_1', orElse: () => _venues.first);
-      },
+    _targetMode = ActivityVenueMatcher.resolveTargetMode(
+      widget.activityTitle,
+      widget.sportCategory,
     );
-    _selectedVenueId = match.id;
+    _sportFilter = _targetMode == VenueTargetMode.sports
+        ? ActivityVenueMatcher.resolveSportFilter(
+            widget.activityTitle,
+            widget.sportCategory,
+          )
+        : null;
+    _outingFilter = _targetMode == VenueTargetMode.outings
+        ? ActivityVenueMatcher.resolveOutingFilter(widget.activityTitle)
+        : null;
+
+    if (widget.currentBookingId != null && widget.currentBookingId!.isNotEmpty) {
+      _sportsTabIndex = 0;
+    }
+
+    _loadData();
   }
 
   @override
@@ -106,491 +87,393 @@ class _SelectLocationScreenState extends State<SelectLocationScreen> {
     super.dispose();
   }
 
-  List<LocationVenueItem> get _filteredVenues {
-    final query = _searchController.text.trim().toLowerCase();
-    List<LocationVenueItem> list = List.from(_venues);
-    if (_customVenue != null && !list.any((v) => v.id == _customVenue!.id)) {
-      list.insert(1, _customVenue!);
-    }
+  Future<void> _loadData() async {
+    setState(() => _isLoading = true);
+    try {
+      if (_targetMode == VenueTargetMode.sports) {
+        final uid = AuthController.instance.currentUserId ?? '';
+        final results = await Future.wait([
+          VenueRepository()
+              .getVenues(selectedSport: _sportFilter)
+              .catchError((_) => <VenueModel>[]),
+          uid.isNotEmpty
+              ? BookingRepository().getMyBookings().catchError((_) => <BookingModel>[])
+              : Future.value(<BookingModel>[]),
+        ]);
 
-    if (_selectedFilter == 'Nearby') {
-      list = list.where((v) => v.id == 'venue_decide_later' || v.distance.contains('1.') || v.distance.contains('2.')).toList();
-    } else if (_selectedFilter == 'Bookable') {
-      list = list.where((v) => v.id != 'venue_decide_later' && v.id != 'venue_custom_initial' && v.id != 'venue_custom_search').toList();
-    } else if (_selectedFilter == 'Top Rated') {
-      list = list.where((v) => v.rating >= 4.5).toList();
-    }
+        final rawVenues = results[0] as List<VenueModel>;
+        final venues = ActivityVenueMatcher.filterSportsVenues(
+          rawVenues,
+          sportFilter: _sportFilter,
+        );
+        _catalogItems = [
+          for (final v in venues)
+            LocationVenueItem(
+              id: v.id,
+              venueId: v.id,
+              name: v.name,
+              address: v.address.isNotEmpty ? v.address : v.city,
+              rating: v.rating,
+              reviewsCount: v.reviewsCount,
+              distance: v.distanceKm != null && v.distanceKm! > 0
+                  ? '${v.distanceKm!.toStringAsFixed(1)} km'
+                  : v.city,
+              imageAsset: v.imageAssets.isNotEmpty ? v.imageAssets.first : AppAssets.pickleballCourtsPng,
+              categoryLabel: 'Sports Venue',
+              tags: v.supportedSports,
+            ),
+        ];
 
-    if (query.isNotEmpty) {
-      list = list.where((v) =>
-        v.name.toLowerCase().contains(query) ||
-        v.address.toLowerCase().contains(query)
-      ).toList();
-    }
+        final allBookings = results[1] as List<BookingModel>;
+        _eligibleBookings = allBookings
+            .where(
+              (b) =>
+                  ActivityVenueMatcher.isEligibleConfirmedBooking(
+                    b,
+                    currentUserId: uid,
+                    alreadyLinkedBookingIds: widget.alreadyLinkedBookingIds,
+                  ) &&
+                  ActivityVenueMatcher.isBookingCompatibleWithActivity(
+                    b,
+                    widget.activityTitle,
+                    widget.sportCategory,
+                  ),
+            )
+            .toList();
 
-    return list;
+        if (widget.currentBookingId != null) {
+          for (final b in _eligibleBookings) {
+            if (b.bookingId == widget.currentBookingId) {
+              _selectedBooking = b;
+              _sportsTabIndex = 0;
+              break;
+            }
+          }
+        }
+      } else if (_targetMode == VenueTargetMode.cafes) {
+        final ctrl = CafesController.instance;
+        if (ctrl.cafes.isEmpty) {
+          await ctrl.loadCafes();
+        }
+        final cafes = ActivityVenueMatcher.filterCafes(ctrl.cafes);
+        _catalogItems = [
+          for (final c in cafes)
+            LocationVenueItem(
+              id: c.id,
+              venueId: c.id,
+              name: c.name,
+              address: c.address.isNotEmpty ? c.address : c.city,
+              rating: c.rating,
+              reviewsCount: c.reviewCount,
+              distance: c.distanceKm != null ? '${c.distanceKm!.toStringAsFixed(1)} km' : c.city,
+              imageAsset: c.coverImageUrl.isNotEmpty ? c.coverImageUrl : AppAssets.categoryCafesJpg,
+              categoryLabel: 'Café',
+              tags: c.tags,
+            ),
+        ];
+      } else {
+        final ctrl = OutingsController.instance;
+        if (ctrl.outings.isEmpty) {
+          await ctrl.loadOutings();
+        }
+        final outings = ActivityVenueMatcher.filterOutings(
+          ctrl.outings,
+          outingFilter: _outingFilter,
+        );
+        _catalogItems = [
+          for (final o in outings)
+            LocationVenueItem(
+              id: o.id,
+              venueId: o.id,
+              name: o.name,
+              address: o.address.isNotEmpty ? o.address : o.city,
+              rating: o.rating,
+              reviewsCount: o.reviewCount,
+              distance: o.distanceKm != null ? '${o.distanceKm!.toStringAsFixed(1)} km' : o.city,
+              imageAsset: o.coverImageUrl.isNotEmpty ? o.coverImageUrl : AppAssets.categoryOutingsJpg,
+              categoryLabel: o.category,
+              tags: o.thingsToDo,
+            ),
+        ];
+      }
+
+      // Match initial selected item by name or id if present.
+      final query = widget.currentSelectedVenue.trim().toLowerCase();
+      if (_selectedBooking == null && query.isNotEmpty) {
+        for (final item in _catalogItems) {
+          if (item.name.toLowerCase() == query || item.id.toLowerCase() == query) {
+            _selectedItem = item;
+            break;
+          }
+        }
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _isLoading = false);
+      }
+    }
   }
 
-  LocationVenueItem _getSelectedVenue() {
-    if (_customVenue != null && _selectedVenueId == _customVenue!.id) {
-      return _customVenue!;
+  List<LocationVenueItem> get _filteredItems {
+    final query = _searchController.text.trim().toLowerCase();
+    final List<LocationVenueItem> list = [];
+    if (_customVenue != null) list.add(_customVenue!);
+    list.addAll(_catalogItems);
+
+    Iterable<LocationVenueItem> filtered = list;
+    if (_selectedFilter == 'Top Rated') {
+      filtered = filtered.where((v) => v.rating >= 4.5);
     }
-    return _venues.firstWhere(
-      (v) => v.id == _selectedVenueId,
-      orElse: () => _customVenue ?? _venues.first,
+    if (query.isNotEmpty) {
+      filtered = filtered.where(
+        (v) =>
+            v.name.toLowerCase().contains(query) ||
+            v.address.toLowerCase().contains(query) ||
+            v.tags.any((t) => t.toLowerCase().contains(query)),
+      );
+    }
+    return filtered.toList();
+  }
+
+  Widget _buildThumbnail(String src) {
+    if (src.startsWith('http://') || src.startsWith('https://')) {
+      return Image.network(
+        src,
+        width: 64,
+        height: 64,
+        cacheWidth: 180,
+        cacheHeight: 180,
+        fit: BoxFit.cover,
+        gaplessPlayback: true,
+        errorBuilder: (_, _, _) => _fallbackThumb(),
+      );
+    }
+    return Image.asset(
+      src,
+      width: 64,
+      height: 64,
+      cacheWidth: 180,
+      cacheHeight: 180,
+      fit: BoxFit.cover,
+      gaplessPlayback: true,
+      errorBuilder: (_, _, _) => _fallbackThumb(),
+    );
+  }
+
+  Widget _fallbackThumb() {
+    return Container(
+      width: 64,
+      height: 64,
+      color: const Color(0xFFEFF6FF),
+      child: const Icon(Icons.place_rounded, color: AppColors.primary, size: 24),
+    );
+  }
+
+  void _confirmSelection() {
+    HapticFeedback.mediumImpact();
+    if (_targetMode == VenueTargetMode.sports && _sportsTabIndex == 0 && _selectedBooking != null) {
+      final b = _selectedBooking!;
+      Navigator.of(context).pop(
+        LocationVenueItem(
+          id: b.venueId,
+          venueId: b.venueId,
+          name: b.courtName.isNotEmpty ? '${b.venueName} (${b.courtName})' : b.venueName,
+          address: b.venueAddress,
+          rating: 5.0,
+          reviewsCount: 0,
+          distance: 'Booked',
+          imageAsset: b.venueImageAsset,
+          categoryLabel: 'Confirmed Booking',
+          selectedBooking: b,
+        ),
+      );
+      return;
+    }
+    if (_selectedItem != null) {
+      Navigator.of(context).pop(_selectedItem);
+      return;
+    }
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('Please select a venue or location first.'),
+        behavior: SnackBarBehavior.floating,
+      ),
     );
   }
 
   @override
   Widget build(BuildContext context) {
-    final filteredList = _filteredVenues;
+    final sectionTitle = ActivityVenueMatcher.venueSectionLabel(
+      _targetMode,
+      sportFilter: _sportFilter,
+    );
+    final isBookedMode = _targetMode == VenueTargetMode.sports && _sportsTabIndex == 0;
+    final filteredList = _filteredItems;
     final searchQuery = _searchController.text.trim();
-    final bool hasExactSearchMatch = filteredList.any((v) => v.name.toLowerCase() == searchQuery.toLowerCase());
+    final hasExactMatch = filteredList.any(
+      (v) => v.name.toLowerCase() == searchQuery.toLowerCase(),
+    );
+    final canConfirm = isBookedMode ? _selectedBooking != null : _selectedItem != null;
 
     return Scaffold(
-      backgroundColor: const Color(0xFFF8FAFC),
+      backgroundColor: context.toliiBg,
       appBar: AppBar(
         backgroundColor: Colors.white,
         elevation: 0,
         scrolledUnderElevation: 0,
-        leading: GestureDetector(
-          onTap: () {
+        leading: IconButton(
+          onPressed: () {
             HapticFeedback.lightImpact();
             Navigator.of(context).pop();
           },
-          child: Container(
-            margin: const EdgeInsets.all(10),
-            decoration: BoxDecoration(
-              color: const Color(0xFFF8FAFC),
-              shape: BoxShape.circle,
-              border: Border.all(color: const Color(0xFFE2E8F0)),
-            ),
-            alignment: Alignment.center,
-            child: const Icon(
-              Icons.arrow_back_ios_new_rounded,
-              size: 16,
-              color: AppColors.textDark,
-            ),
+          icon: Icon(
+            Icons.arrow_back_ios_new_rounded,
+            size: 18,
+            color: context.toliiTextPrimary,
           ),
         ),
-        title: const Text(
-          'Select Location',
-          style: TextStyle(
-            fontSize: 18,
-            fontWeight: FontWeight.w700,
-            color: AppColors.textDark,
-          ),
+        title: Column(
+          children: [
+            Text(
+              'Select Location',
+              style: ToliiTypography.cardTitle.copyWith(color: context.toliiTextPrimary),
+            ),
+            Text(
+              'Showing $sectionTitle',
+              style: ToliiTypography.metadata.copyWith(color: context.toliiTextSecondary),
+            ),
+          ],
         ),
         centerTitle: true,
       ),
       body: SafeArea(
         child: Column(
           children: [
-            // Search Box
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 12, 16, 10),
-              child: Container(
-                height: 50,
-                decoration: BoxDecoration(
-                  color: Colors.white,
-                  borderRadius: BorderRadius.circular(25),
-                  border: Border.all(color: const Color(0xFFE2E8F0), width: 1.0),
-                  boxShadow: const [
-                    BoxShadow(
-                      color: Color(0x05000000),
-                      blurRadius: 8,
-                      offset: Offset(0, 2),
+            if (_targetMode == VenueTargetMode.sports)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 6),
+                child: ToliiSlidingTabs(
+                  items: [
+                    ToliiTabItem(
+                      label: 'Booked Venue',
+                      icon: Icons.verified_outlined,
+                      badgeCount: _eligibleBookings.length,
+                    ),
+                    const ToliiTabItem(
+                      label: 'Regular Location',
+                      icon: Icons.place_outlined,
                     ),
                   ],
+                  activeIndex: _sportsTabIndex,
+                  onSelected: (idx) {
+                    setState(() => _sportsTabIndex = idx);
+                  },
                 ),
+              ),
+
+            if (!isBookedMode) ...[
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
+                child: Container(
+                  height: 48,
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(24),
+                    border: Border.all(color: context.toliiBorder),
+                  ),
+                  padding: const EdgeInsets.symmetric(horizontal: 14),
+                  child: Row(
+                    children: [
+                      const Icon(Icons.search_rounded, color: AppColors.primary, size: 20),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: TextField(
+                          controller: _searchController,
+                          maxLength: 100,
+                          style: ToliiTypography.inputText,
+                          decoration: InputDecoration(
+                            hintText: 'Search $sectionTitle or custom place',
+                            hintStyle: ToliiTypography.inputHint,
+                            filled: false,
+                            border: InputBorder.none,
+                            enabledBorder: InputBorder.none,
+                            focusedBorder: InputBorder.none,
+                            isDense: true,
+                            counterText: '',
+                            contentPadding: EdgeInsets.zero,
+                          ),
+                          onChanged: (_) => setState(() {}),
+                        ),
+                      ),
+                      if (searchQuery.isNotEmpty)
+                        GestureDetector(
+                          onTap: () {
+                            _searchController.clear();
+                            setState(() {});
+                          },
+                          child: const Icon(Icons.close_rounded, size: 18, color: Color(0xFF94A3B8)),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+              Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 16),
                 child: Row(
-                  children: [
-                    const Icon(
-                      Icons.search_rounded,
-                      color: AppColors.primary,
-                      size: 22,
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: TextField(
-                        controller: _searchController,
-                        maxLength: 100,
-                        style: const TextStyle(
-                          fontSize: 14.5,
-                          color: AppColors.textDark,
+                  children: _filters.map((filter) {
+                    final selected = _selectedFilter == filter;
+                    return Padding(
+                      padding: const EdgeInsets.only(right: 8),
+                      child: ChoiceChip(
+                        label: Text(filter),
+                        selected: selected,
+                        onSelected: (_) => setState(() => _selectedFilter = filter),
+                        selectedColor: AppColors.primary,
+                        backgroundColor: Colors.white,
+                        labelStyle: ToliiTypography.supporting.copyWith(
+                          color: selected ? Colors.white : context.toliiTextPrimary,
+                          fontWeight: FontWeight.w500,
                         ),
-                        decoration: const InputDecoration(
-                          hintText: 'Search venues, grounds or custom location',
-                          hintStyle: TextStyle(
-                            fontSize: 14,
-                            color: Color(0xFF94A3B8),
-                            fontWeight: FontWeight.w400,
-                          ),
-                          border: InputBorder.none,
-                          isDense: true,
-                          counterText: '',
-                          contentPadding: EdgeInsets.zero,
-                        ),
-                        onChanged: (val) {
-                          setState(() {});
-                        },
-                      ),
-                    ),
-                    if (_searchController.text.isNotEmpty)
-                      GestureDetector(
-                        onTap: () {
-                          _searchController.clear();
-                          setState(() {});
-                        },
-                        child: const Icon(
-                          Icons.close_rounded,
-                          size: 18,
-                          color: Color(0xFF94A3B8),
-                        ),
-                      ),
-                  ],
-                ),
-              ),
-            ),
-
-            // Filter Chips Bar
-            SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              physics: const BouncingScrollPhysics(),
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              child: Row(
-                children: _filters.map((filter) {
-                  final bool isSelected = _selectedFilter == filter;
-                  return Padding(
-                    padding: const EdgeInsets.only(right: 8),
-                    child: GestureDetector(
-                      onTap: () {
-                        HapticFeedback.lightImpact();
-                        setState(() {
-                          _selectedFilter = filter;
-                        });
-                      },
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 16,
-                          vertical: 8,
-                        ),
-                        decoration: BoxDecoration(
-                          color: isSelected ? AppColors.primary : Colors.white,
+                        shape: RoundedRectangleBorder(
                           borderRadius: BorderRadius.circular(20),
-                          border: Border.all(
-                            color: isSelected
-                                ? AppColors.primary
-                                : const Color(0xFFE2E8F0),
+                          side: BorderSide(
+                            color: selected ? AppColors.primary : const Color(0xFFE2E8F0),
                           ),
-                        ),
-                        child: Text(
-                          filter,
-                          style: TextStyle(
-                            fontSize: 13.5,
-                            fontWeight:
-                                isSelected ? FontWeight.w700 : FontWeight.w500,
-                            color: isSelected ? Colors.white : AppColors.textDark,
-                          ),
-                        ),
-                      ),
-                    ),
-                  );
-                }).toList(),
-              ),
-            ),
-            const SizedBox(height: 14),
-
-            // Venues Selection List
-            Expanded(
-              child: ListView(
-                physics: const BouncingScrollPhysics(),
-                padding: const EdgeInsets.symmetric(horizontal: 16),
-                children: [
-                  // If user entered custom search query not matching any venue, show "Use custom location" card
-                  if (searchQuery.isNotEmpty && !hasExactSearchMatch) ...[
-                    GestureDetector(
-                      onTap: () {
-                        HapticFeedback.lightImpact();
-                        final customItem = LocationVenueItem(
-                          id: 'venue_custom_search',
-                          name: searchQuery,
-                          address: 'Host-arranged custom ground · Bhavnagar',
-                          rating: 5.0,
-                          reviewsCount: 1,
-                          distance: 'Arranged',
-                          imageAsset: AppAssets.pickleballCourtsPng,
-                        );
-                        setState(() {
-                          _customVenue = customItem;
-                          _selectedVenueId = customItem.id;
-                        });
-                      },
-                      child: Container(
-                        margin: const EdgeInsets.only(bottom: 12),
-                        padding: const EdgeInsets.all(14),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFFF0FDF4),
-                          borderRadius: BorderRadius.circular(16),
-                          border: Border.all(
-                            color: _selectedVenueId == 'venue_custom_search'
-                                ? const Color(0xFF16A34A)
-                                : const Color(0xFFBBF7D0),
-                            width: _selectedVenueId == 'venue_custom_search' ? 2.0 : 1.0,
-                          ),
-                        ),
-                        child: Row(
-                          children: [
-                            Container(
-                              width: 44,
-                              height: 44,
-                              decoration: BoxDecoration(
-                                color: const Color(0xFFDCFCE7),
-                                borderRadius: BorderRadius.circular(12),
-                              ),
-                              child: const Icon(
-                                Icons.add_location_alt_rounded,
-                                color: Color(0xFF16A34A),
-                                size: 22,
-                              ),
-                            ),
-                            const SizedBox(width: 12),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    'Use "$searchQuery"',
-                                    style: const TextStyle(
-                                      fontSize: 14.5,
-                                      fontWeight: FontWeight.w700,
-                                      color: Color(0xFF166534),
-                                    ),
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
-                                  const SizedBox(height: 2),
-                                  const Text(
-                                    'Specify this as an already-arranged venue',
-                                    style: TextStyle(
-                                      fontSize: 12,
-                                      color: Color(0xFF15803D),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                            const SizedBox(width: 8),
-                            Container(
-                              width: 24,
-                              height: 24,
-                              decoration: BoxDecoration(
-                                shape: BoxShape.circle,
-                                color: _selectedVenueId == 'venue_custom_search'
-                                    ? const Color(0xFF16A34A)
-                                    : Colors.transparent,
-                                border: Border.all(
-                                  color: _selectedVenueId == 'venue_custom_search'
-                                      ? const Color(0xFF16A34A)
-                                      : const Color(0xFF86EFAC),
-                                  width: 1.8,
-                                ),
-                              ),
-                              alignment: Alignment.center,
-                              child: _selectedVenueId == 'venue_custom_search'
-                                  ? const Icon(
-                                      Icons.check_rounded,
-                                      size: 15,
-                                      color: Colors.white,
-                                    )
-                                  : null,
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ],
-
-                  // Venue List Items
-                  ...filteredList.map((venue) {
-                    final bool isSelected = venue.id == _selectedVenueId;
-
-                    return GestureDetector(
-                      onTap: () {
-                        HapticFeedback.lightImpact();
-                        setState(() {
-                          _selectedVenueId = venue.id;
-                        });
-                      },
-                      child: Container(
-                        margin: const EdgeInsets.only(bottom: 12),
-                        padding: const EdgeInsets.all(14),
-                        decoration: BoxDecoration(
-                          color: Colors.white,
-                          borderRadius: BorderRadius.circular(16),
-                          border: Border.all(
-                            color: isSelected
-                                ? AppColors.primary
-                                : const Color(0xFFE2E8F0),
-                            width: isSelected ? 2.0 : 1.0,
-                          ),
-                          boxShadow: [
-                            BoxShadow(
-                              color: isSelected
-                                  ? AppColors.primary.withValues(alpha: 0.08)
-                                  : Colors.black.withValues(alpha: 0.025),
-                              blurRadius: 8,
-                              offset: const Offset(0, 2),
-                            ),
-                          ],
-                        ),
-                        child: Row(
-                          children: [
-                            ClipRRect(
-                              borderRadius: BorderRadius.circular(12),
-                              child: Image.asset(
-                                venue.imageAsset,
-                                width: 68,
-                                height: 68,
-                                cacheWidth: 220,
-                                fit: BoxFit.cover,
-                              ),
-                            ),
-                            const SizedBox(width: 14),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    venue.name,
-                                    style: const TextStyle(
-                                      fontSize: 15,
-                                      fontWeight: FontWeight.w700,
-                                      color: AppColors.textDark,
-                                    ),
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
-                                  const SizedBox(height: 3),
-                                  Text(
-                                    venue.address,
-                                    style: const TextStyle(
-                                      fontSize: 12.5,
-                                      color: Color(0xFF64748B),
-                                    ),
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
-                                  const SizedBox(height: 6),
-                                  Row(
-                                    children: [
-                                      const Icon(
-                                        Icons.star_rounded,
-                                        size: 15,
-                                        color: Color(0xFFF59E0B),
-                                      ),
-                                      const SizedBox(width: 3),
-                                      Text(
-                                        '${venue.rating} (${venue.reviewsCount})',
-                                        style: const TextStyle(
-                                          fontSize: 12,
-                                          fontWeight: FontWeight.w600,
-                                          color: AppColors.textDark,
-                                        ),
-                                      ),
-                                      const Spacer(),
-                                      Text(
-                                        venue.distance,
-                                        style: const TextStyle(
-                                          fontSize: 12,
-                                          color: Color(0xFF64748B),
-                                          fontWeight: FontWeight.w500,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ],
-                              ),
-                            ),
-                            const SizedBox(width: 10),
-
-                            // Selection Radio Check Icon
-                            Container(
-                              width: 26,
-                              height: 26,
-                              decoration: BoxDecoration(
-                                shape: BoxShape.circle,
-                                color: isSelected
-                                    ? AppColors.primary
-                                    : Colors.transparent,
-                                border: Border.all(
-                                  color: isSelected
-                                      ? AppColors.primary
-                                      : const Color(0xFFCBD5E1),
-                                  width: 1.8,
-                                ),
-                              ),
-                              alignment: Alignment.center,
-                              child: isSelected
-                                  ? const Icon(
-                                      Icons.check_rounded,
-                                      size: 16,
-                                      color: Colors.white,
-                                    )
-                                  : null,
-                            ),
-                          ],
                         ),
                       ),
                     );
-                  }),
-
-                  if (filteredList.isEmpty && searchQuery.isEmpty)
-                    Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 32),
-                      child: Center(
-                        child: Text(
-                          'No venues found for "$_selectedFilter"',
-                          style: const TextStyle(color: Color(0xFF94A3B8), fontSize: 14),
-                        ),
-                      ),
-                    ),
-                ],
+                  }).toList(),
+                ),
               ),
+              const SizedBox(height: 8),
+            ],
+
+            Expanded(
+              child: _isLoading
+                  ? const Center(
+                      child: CircularProgressIndicator(color: AppColors.primary),
+                    )
+                  : isBookedMode
+                      ? _buildBookedVenuesList()
+                      : _buildCatalogList(filteredList, searchQuery, hasExactMatch),
             ),
 
-            // Confirm Venue Sticky Bottom Button
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
-              child: GestureDetector(
-                onTap: () {
-                  HapticFeedback.mediumImpact();
-                  final selected = _getSelectedVenue();
-                  Navigator.of(context).pop(selected);
-                },
-                child: Container(
-                  width: double.infinity,
-                  height: 52,
-                  decoration: BoxDecoration(
-                    color: AppColors.primary,
-                    borderRadius: BorderRadius.circular(14),
-                    boxShadow: [
-                      BoxShadow(
-                        color: AppColors.primary.withValues(alpha: 0.3),
-                        blurRadius: 10,
-                        offset: const Offset(0, 4),
-                      ),
-                    ],
+              child: SizedBox(
+                width: double.infinity,
+                height: 50,
+                child: ElevatedButton(
+                  onPressed: canConfirm ? _confirmSelection : null,
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: AppColors.primary,
+                    disabledBackgroundColor: const Color(0xFFCBD5E1),
+                    elevation: 0,
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
                   ),
-                  alignment: Alignment.center,
-                  child: const Text(
-                    'Confirm Location',
-                    style: TextStyle(
-                      fontSize: 16,
-                      fontWeight: FontWeight.w700,
-                      color: Colors.white,
-                    ),
+                  child: Text(
+                    isBookedMode ? 'Use Confirmed Booking' : 'Confirm Location',
+                    style: ToliiTypography.primaryButton,
                   ),
                 ),
               ),
@@ -598,6 +481,240 @@ class _SelectLocationScreenState extends State<SelectLocationScreen> {
           ],
         ),
       ),
+    );
+  }
+
+  Widget _buildBookedVenuesList() {
+    if (_eligibleBookings.isEmpty) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 56,
+                height: 56,
+                decoration: const BoxDecoration(
+                  color: Color(0xFFEFF6FF),
+                  shape: BoxShape.circle,
+                ),
+                child: const Icon(Icons.event_busy_rounded, color: AppColors.primary, size: 28),
+              ),
+              const SizedBox(height: 12),
+              Text(
+                'No eligible confirmed bookings',
+                style: ToliiTypography.cardTitle.copyWith(color: context.toliiTextPrimary),
+                textAlign: TextAlign.center,
+              ),
+              const SizedBox(height: 4),
+              Text(
+                'Book a sports venue first or switch to Regular Location mode.',
+                style: ToliiTypography.supporting.copyWith(color: context.toliiTextSecondary),
+                textAlign: TextAlign.center,
+              ),
+              const SizedBox(height: 16),
+              OutlinedButton.icon(
+                onPressed: () {
+                  Navigator.of(context).push(
+                    MaterialPageRoute(builder: (_) => const VenuesLandingScreen()),
+                  );
+                },
+                icon: const Icon(Icons.stadium_outlined, size: 18),
+                label: Text('Book a Venue', style: ToliiTypography.secondaryButton),
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: AppColors.primary,
+                  side: const BorderSide(color: AppColors.primary),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    return ListView.separated(
+      padding: const EdgeInsets.all(16),
+      itemCount: _eligibleBookings.length,
+      separatorBuilder: (_, _) => const SizedBox(height: 12),
+      itemBuilder: (context, index) {
+        final b = _eligibleBookings[index];
+        final isSelected = _selectedBooking?.bookingId == b.bookingId;
+        return GestureDetector(
+          onTap: () {
+            HapticFeedback.lightImpact();
+            setState(() => _selectedBooking = b);
+          },
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 160),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(18),
+              border: Border.all(
+                color: isSelected ? AppColors.primary : Colors.transparent,
+                width: 2,
+              ),
+            ),
+            child: BookedVenueSummaryCard(
+              booking: b,
+              showLockedNotice: false,
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildCatalogList(
+    List<LocationVenueItem> items,
+    String searchQuery,
+    bool hasExactMatch,
+  ) {
+    return ListView(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+      children: [
+        if (searchQuery.isNotEmpty && !hasExactMatch)
+          GestureDetector(
+            onTap: () {
+              final custom = LocationVenueItem(
+                id: 'custom_$searchQuery',
+                name: searchQuery,
+                address: 'Custom location',
+                rating: 0,
+                reviewsCount: 0,
+                distance: 'Custom',
+                imageAsset: AppAssets.pickleballCourtsPng,
+                categoryLabel: 'Custom',
+              );
+              setState(() {
+                _customVenue = custom;
+                _selectedItem = custom;
+              });
+            },
+            child: Container(
+              margin: const EdgeInsets.only(bottom: 10),
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: const Color(0xFFF0FDF4),
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: const Color(0xFFBBF7D0)),
+              ),
+              child: Row(
+                children: [
+                  const Icon(Icons.add_location_alt_rounded, color: Color(0xFF15803D)),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      'Use "$searchQuery"',
+                      style: ToliiTypography.cardTitle.copyWith(
+                        fontSize: 14.5,
+                        color: const Color(0xFF166534),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        if (items.isEmpty)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 48),
+            child: Center(
+              child: Text(
+                'No matching venues found for this category.',
+                style: ToliiTypography.supporting.copyWith(color: context.toliiTextSecondary),
+                textAlign: TextAlign.center,
+              ),
+            ),
+          ),
+        ...items.map((item) {
+          final isSelected = _selectedItem?.id == item.id;
+          return GestureDetector(
+            onTap: () {
+              HapticFeedback.lightImpact();
+              setState(() => _selectedItem = item);
+            },
+            child: Container(
+              margin: const EdgeInsets.only(bottom: 10),
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(
+                  color: isSelected ? AppColors.primary : context.toliiBorder,
+                  width: isSelected ? 1.8 : 1.0,
+                ),
+              ),
+              child: Row(
+                children: [
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(12),
+                    child: _buildThumbnail(item.imageAsset),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          item.name,
+                          style: ToliiTypography.cardTitle.copyWith(
+                            fontSize: 15,
+                            color: context.toliiTextPrimary,
+                          ),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          item.address,
+                          style: ToliiTypography.supporting.copyWith(
+                            color: context.toliiTextSecondary,
+                          ),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        const SizedBox(height: 6),
+                        Row(
+                          children: [
+                            if (item.categoryLabel != null)
+                              Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFFEFF6FF),
+                                  borderRadius: BorderRadius.circular(6),
+                                ),
+                                child: Text(
+                                  item.categoryLabel!,
+                                  style: ToliiTypography.metadata.copyWith(
+                                    color: AppColors.primary,
+                                    fontWeight: FontWeight.w500,
+                                  ),
+                                ),
+                              ),
+                            const Spacer(),
+                            if (item.rating > 0) ...[
+                              const Icon(Icons.star_rounded, size: 14, color: Color(0xFFF59E0B)),
+                              const SizedBox(width: 2),
+                              Text(
+                                item.rating.toStringAsFixed(1),
+                                style: ToliiTypography.metadata.copyWith(
+                                  fontWeight: FontWeight.w600,
+                                  color: context.toliiTextPrimary,
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          );
+        }),
+      ],
     );
   }
 }

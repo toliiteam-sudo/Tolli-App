@@ -2,24 +2,34 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../constants/app_assets.dart';
 import '../constants/app_colors.dart';
+import '../core/theme/tolii_colors.dart';
+import '../core/theme/tolii_theme.dart';
 import '../controllers/activities_controller.dart';
 import '../controllers/auth_controller.dart';
 import '../models/activity_model.dart';
 import '../models/booking_model.dart';
+import '../modules/activities/utils/activity_venue_matcher.dart';
 import '../repositories/activity_repository.dart';
+import '../repositories/booking_repository.dart';
+import '../widgets/booked_venue_summary_card.dart';
 import '../widgets/date_picker_bottom_sheet.dart';
 import '../widgets/select_activity_sheet.dart';
 import '../widgets/time_picker_modal.dart';
 import 'activity_created_screen.dart';
 import 'browse_locations_screen.dart';
 import 'select_location_screen.dart';
+import 'venues_landing_screen.dart';
 
 class CreateActivityScreen extends StatefulWidget {
   final BookingModel? prefilledBooking;
+  final String? prefilledBookingId;
+  final String? prefilledVenueName;
 
   const CreateActivityScreen({
     super.key,
     this.prefilledBooking,
+    this.prefilledBookingId,
+    this.prefilledVenueName,
   });
 
   @override
@@ -35,6 +45,10 @@ class _CreateActivityScreenState extends State<CreateActivityScreen> {
   SportCategory _sportCategory = SportCategory.boxCricket;
 
   String _venueName = 'Sports Arena Sidsar';
+  String? _selectedVenueId;
+  VenueTargetMode? _selectedVenueTargetMode;
+  BookingModel? _attachedBooking;
+  bool _isLoadingBooking = false;
   late DateTime _selectedDate;
   late String _dateFormatted;
 
@@ -80,6 +94,10 @@ class _CreateActivityScreenState extends State<CreateActivityScreen> {
     super.initState();
     final now = DateTime.now();
     _selectedDate = DateTime(now.year, now.month, now.day);
+    if (widget.prefilledVenueName != null &&
+        widget.prefilledVenueName!.trim().isNotEmpty) {
+      _venueName = widget.prefilledVenueName!.trim();
+    }
     _dateFormatted = 'Today, ${_selectedDate.day} ${_getMonthName(_selectedDate.month)}';
 
     final defaultTodayTime = DateTime(now.year, now.month, now.day, 18, 30);
@@ -97,15 +115,69 @@ class _CreateActivityScreenState extends State<CreateActivityScreen> {
     }
 
     if (widget.prefilledBooking != null) {
-      final b = widget.prefilledBooking!;
-      _sportTitle = b.sportName.isNotEmpty ? b.sportName : 'Box Cricket';
-      _venueName = '${b.venueName} (${b.courtName})';
+      _applyBookingToState(widget.prefilledBooking!, notify: false);
+    } else if (widget.prefilledBookingId != null &&
+        widget.prefilledBookingId!.trim().isNotEmpty) {
+      _loadPrefilledBookingById(widget.prefilledBookingId!.trim());
+    }
+  }
+
+  Future<void> _loadPrefilledBookingById(String bookingId) async {
+    setState(() => _isLoadingBooking = true);
+    try {
+      final uid = AuthController.instance.currentUserId ?? '';
+      final booking = await BookingRepository().getBookingById(bookingId);
+      if (!mounted) return;
+      if (booking == null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Could not find that booking.'),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+        return;
+      }
+      if (!ActivityVenueMatcher.isEligibleConfirmedBooking(
+        booking,
+        currentUserId: uid,
+      )) {
+        final msg = (booking.createdGameId != null && booking.createdGameId!.isNotEmpty)
+            ? 'This booking is already linked to an existing activity.'
+            : 'This booking is not eligible (must be confirmed, paid, and upcoming).';
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(msg), behavior: SnackBarBehavior.floating),
+        );
+        return;
+      }
+      _applyBookingToState(booking, notify: true);
+    } finally {
+      if (mounted) setState(() => _isLoadingBooking = false);
+    }
+  }
+
+  void _applyBookingToState(BookingModel b, {required bool notify}) {
+    void update() {
+      _attachedBooking = b;
+      _selectedVenueId = b.venueId;
+      _selectedVenueTargetMode = VenueTargetMode.sports;
+      if (b.sportName.isNotEmpty) {
+        _sportTitle = b.sportName;
+      }
+      _venueName = b.courtName.isNotEmpty
+          ? '${b.venueName} (${b.courtName})'
+          : b.venueName;
       if (b.startTime.isNotEmpty) {
         _timeFormatted = b.startTime;
         _applyParsedTime(b.startTime);
       }
-      _durationMinutes = b.durationMinutes;
-      _noteController.text = 'Confirmed venue booking #${b.bookingId}. Looking for players to join!';
+      if (b.endTimestamp > b.startTimestamp && b.startTimestamp > 0) {
+        _durationMinutes = ((b.endTimestamp - b.startTimestamp) / 60000).round();
+      } else {
+        _durationMinutes = b.durationMinutes > 0 ? b.durationMinutes : 60;
+      }
+      _recalculateBookedSplitCost();
+      _noteController.text =
+          'Confirmed venue booking #${b.bookingId}. Looking for players to join!';
       if (b.bookingDate.isNotEmpty) {
         _dateFormatted = b.bookingDate;
         final parsed = DateTime.tryParse(b.bookingDate);
@@ -114,6 +186,45 @@ class _CreateActivityScreenState extends State<CreateActivityScreen> {
         }
       }
     }
+
+    if (notify) {
+      setState(update);
+    } else {
+      update();
+    }
+  }
+
+  void _recalculateBookedSplitCost() {
+    final b = _attachedBooking;
+    if (b == null || b.finalAmountPaise <= 0 || _playersNeeded <= 0) return;
+    final perPersonPaise = (b.finalAmountPaise / _playersNeeded).round();
+    _selectedCost = (perPersonPaise / 100.0).round();
+  }
+
+  void _removeAttachedBooking() {
+    HapticFeedback.lightImpact();
+    setState(() {
+      _attachedBooking = null;
+      _selectedVenueId = null;
+    });
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('Booking removed. Date and time are now unlocked.'),
+        behavior: SnackBarBehavior.floating,
+      ),
+    );
+  }
+
+  void _showLockedScheduleNotice() {
+    HapticFeedback.lightImpact();
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text(
+          'Date and time are locked to your confirmed booking. Remove the booking to edit.',
+        ),
+        behavior: SnackBarBehavior.floating,
+      ),
+    );
   }
 
   String _getWeekdayName(int weekday) {
@@ -151,28 +262,81 @@ class _CreateActivityScreenState extends State<CreateActivityScreen> {
       ),
     );
     if (result != null) {
+      final nextMode = ActivityVenueMatcher.resolveTargetMode(
+        result.title,
+        result.sportCategory,
+      );
+      bool clearedVenue = false;
       setState(() {
         _sportTitle = result.title;
         _sportIcon = result.iconAsset;
         _sportCategory = result.sportCategory;
+
+        if (_attachedBooking != null &&
+            !ActivityVenueMatcher.isBookingCompatibleWithActivity(
+              _attachedBooking!,
+              result.title,
+              result.sportCategory,
+            )) {
+          _attachedBooking = null;
+          _selectedVenueId = null;
+          _venueName = 'Select location';
+          clearedVenue = true;
+        } else if (_selectedVenueTargetMode != null &&
+            _selectedVenueTargetMode != nextMode) {
+          _selectedVenueId = null;
+          _selectedVenueTargetMode = null;
+          _venueName = 'Select location';
+          clearedVenue = true;
+        }
       });
+
+      if (clearedVenue && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              'Previous venue cleared to match "${result.title}". Please select a compatible location.',
+            ),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+      }
     }
   }
 
   void _openSelectLocation() async {
     final result = await Navigator.of(context).push<LocationVenueItem>(
       MaterialPageRoute(
-        builder: (_) => SelectLocationScreen(currentSelectedVenue: _venueName),
+        builder: (_) => SelectLocationScreen(
+          currentSelectedVenue: _venueName,
+          activityTitle: _sportTitle,
+          sportCategory: _sportCategory,
+          currentBookingId: _attachedBooking?.bookingId,
+        ),
       ),
     );
     if (result != null) {
-      setState(() {
-        _venueName = result.name;
-      });
+      if (result.selectedBooking != null) {
+        _applyBookingToState(result.selectedBooking!, notify: true);
+      } else {
+        setState(() {
+          _attachedBooking = null;
+          _selectedVenueId = result.venueId;
+          _selectedVenueTargetMode = ActivityVenueMatcher.resolveTargetMode(
+            _sportTitle,
+            _sportCategory,
+          );
+          _venueName = result.name;
+        });
+      }
     }
   }
 
   void _openDatePicker() async {
+    if (_attachedBooking != null) {
+      _showLockedScheduleNotice();
+      return;
+    }
     final result = await showModalBottomSheet<Map<String, dynamic>>(
       context: context,
       isScrollControlled: true,
@@ -188,6 +352,10 @@ class _CreateActivityScreenState extends State<CreateActivityScreen> {
   }
 
   void _openTimePicker() async {
+    if (_attachedBooking != null) {
+      _showLockedScheduleNotice();
+      return;
+    }
     final result = await showDialog<Map<String, dynamic>>(
       context: context,
       builder: (_) => TimePickerModal(
@@ -228,6 +396,18 @@ class _CreateActivityScreenState extends State<CreateActivityScreen> {
       _minute,
     );
 
+    if (_attachedBooking != null &&
+        _attachedBooking!.createdGameId != null &&
+        _attachedBooking!.createdGameId!.trim().isNotEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('This booking is already linked to another activity.'),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+      return;
+    }
+
     if (startTimestamp.isBefore(DateTime.now())) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
@@ -258,11 +438,11 @@ class _CreateActivityScreenState extends State<CreateActivityScreen> {
       hostName: authState.displayName.isNotEmpty ? authState.displayName : 'Host',
       hostUsername: authState.username,
       hostPhotoUrl: authState.effectiveAvatarUrl,
-      venueId: widget.prefilledBooking?.venueId,
+      venueId: _attachedBooking?.venueId ?? _selectedVenueId,
       venueName: _venueName,
-      venueLocation: widget.prefilledBooking?.venueAddress ?? '$_venueName · Bhavnagar',
-      venueConfirmed: true,
-      linkedBookingId: widget.prefilledBooking?.bookingId,
+      venueLocation: _attachedBooking?.venueAddress ?? '$_venueName · Bhavnagar',
+      venueConfirmed: _attachedBooking != null,
+      linkedBookingId: _attachedBooking?.bookingId,
       equipment: _equipmentController.text.trim().isEmpty ? 'None' : _equipmentController.text.trim(),
       durationMinutes: _durationMinutes,
       status: 'scheduled',
@@ -275,8 +455,15 @@ class _CreateActivityScreenState extends State<CreateActivityScreen> {
         hostName: authState.displayName.isNotEmpty ? authState.displayName : 'Host',
         hostUsername: authState.username,
         hostPhotoUrl: authState.effectiveAvatarUrl,
-        linkedBookingId: widget.prefilledBooking?.bookingId,
+        linkedBookingId: _attachedBooking?.bookingId,
       );
+
+      if (activityId != null && _attachedBooking != null) {
+        await BookingRepository().linkGameToBooking(
+          _attachedBooking!.bookingId,
+          activityId,
+        );
+      }
 
       if (!mounted) return;
 
@@ -310,13 +497,9 @@ class _CreateActivityScreenState extends State<CreateActivityScreen> {
   @override
   Widget build(BuildContext context) {
     return AnnotatedRegion<SystemUiOverlayStyle>(
-      value: const SystemUiOverlayStyle(
-        statusBarColor: Colors.transparent,
-        statusBarIconBrightness: Brightness.dark,
-        statusBarBrightness: Brightness.light,
-      ),
+      value: ToliiTheme.overlayStyle(context.isDarkMode),
       child: Scaffold(
-        backgroundColor: const Color(0xFFF8FAFC),
+        backgroundColor: context.toliiBg,
         body: SafeArea(
           child: Column(
             children: [
@@ -331,9 +514,9 @@ class _CreateActivityScreenState extends State<CreateActivityScreen> {
                       width: 40,
                       height: 40,
                       decoration: BoxDecoration(
-                        color: Colors.white,
+                        color: context.toliiSurface,
                         shape: BoxShape.circle,
-                        border: Border.all(color: const Color(0xFFE2E8F0)),
+                        border: Border.all(color: context.toliiBorder),
                         boxShadow: [
                           BoxShadow(
                             color: Colors.black.withValues(alpha: 0.03),
@@ -342,14 +525,14 @@ class _CreateActivityScreenState extends State<CreateActivityScreen> {
                           ),
                         ],
                       ),
-                      child: const Icon(
+                      child: Icon(
                         Icons.arrow_back_ios_new_rounded,
                         size: 16,
-                        color: AppColors.textDark,
+                        color: context.toliiTextPrimary,
                       ),
                     ),
                   ),
-                  const Expanded(
+                  Expanded(
                     child: Column(
                       children: [
                         Text(
@@ -358,7 +541,7 @@ class _CreateActivityScreenState extends State<CreateActivityScreen> {
                             fontSize: 18,
                             fontWeight: FontWeight.w700,
                             letterSpacing: -0.2,
-                            color: AppColors.textDark,
+                            color: context.toliiTextPrimary,
                           ),
                         ),
                         SizedBox(height: 2),
@@ -366,7 +549,7 @@ class _CreateActivityScreenState extends State<CreateActivityScreen> {
                           'Bring people together',
                           style: TextStyle(
                             fontSize: 13.5,
-                            color: Color(0xFF64748B),
+                            color: context.toliiTextSecondary,
                           ),
                         ),
                       ],
@@ -433,9 +616,9 @@ class _CreateActivityScreenState extends State<CreateActivityScreen> {
   Widget _buildGroupedInfoCard() {
     return Container(
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: context.toliiSurface,
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: const Color(0xFFE2E8F0), width: 1.0),
+        border: Border.all(color: context.toliiBorder, width: 1.0),
         boxShadow: [
           BoxShadow(
             color: Colors.black.withValues(alpha: 0.025),
@@ -456,7 +639,7 @@ class _CreateActivityScreenState extends State<CreateActivityScreen> {
               width: 32,
               height: 32,
               decoration: BoxDecoration(
-                color: const Color(0xFFEEF4FF),
+                color: context.toliiElevated,
                 borderRadius: BorderRadius.circular(8),
               ),
               padding: const EdgeInsets.all(6),
@@ -464,7 +647,7 @@ class _CreateActivityScreenState extends State<CreateActivityScreen> {
             ),
             onTap: _openSelectActivity,
           ),
-          const Divider(color: Color(0xFFF1F5F9), height: 1),
+          Divider(color: context.toliiDivider, height: 1),
 
           // Where row
           _formItemRow(
@@ -477,42 +660,100 @@ class _CreateActivityScreenState extends State<CreateActivityScreen> {
             ),
             onTap: _openSelectLocation,
           ),
-          const Divider(color: Color(0xFFF1F5F9), height: 1),
+          // Quick shortcut to Book a Venue
+          if (_isLoadingBooking)
+            const Padding(
+              padding: EdgeInsets.only(bottom: 10),
+              child: LinearProgressIndicator(minHeight: 2, color: AppColors.primary),
+            ),
+          if (_attachedBooking != null) ...[
+            Padding(
+              padding: const EdgeInsets.only(bottom: 10),
+              child: BookedVenueSummaryCard(
+                booking: _attachedBooking!,
+                onRemove: _removeAttachedBooking,
+              ),
+            ),
+          ],
+          if (_attachedBooking == null)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 10),
+              child: Align(
+                alignment: Alignment.centerRight,
+                child: TextButton.icon(
+                  onPressed: () {
+                    HapticFeedback.lightImpact();
+                    Navigator.of(context).push(
+                      MaterialPageRoute(
+                        builder: (_) => const VenuesLandingScreen(),
+                      ),
+                    );
+                  },
+                  icon: const Icon(Icons.stadium_outlined, size: 16),
+                  label: const Text('Book a Venue'),
+                  style: TextButton.styleFrom(
+                    foregroundColor: AppColors.primary,
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                    visualDensity: VisualDensity.compact,
+                  ),
+                ),
+              ),
+            ),
+          Divider(color: context.toliiDivider, height: 1),
 
           // Date row
           _formItemRow(
             label: 'Date',
             value: _dateFormatted,
-            iconWidget: const Icon(
-              Icons.calendar_today_outlined,
-              size: 19,
-              color: AppColors.primary,
+            isLocked: _attachedBooking != null,
+            iconWidget: Icon(
+              _attachedBooking != null
+                  ? Icons.lock_rounded
+                  : Icons.calendar_today_outlined,
+              size: 18,
+              color: _attachedBooking != null
+                  ? const Color(0xFF15803D)
+                  : AppColors.primary,
             ),
             onTap: _openDatePicker,
           ),
-          const Divider(color: Color(0xFFF1F5F9), height: 1),
+          Divider(color: context.toliiDivider, height: 1),
 
           // Time row
           _formItemRow(
             label: 'Time',
-            value: _timeFormatted,
-            iconWidget: const Icon(
-              Icons.access_time_rounded,
-              size: 19,
-              color: AppColors.primary,
+            value: _attachedBooking != null
+                ? '${_attachedBooking!.startTime} – ${_attachedBooking!.endTime}'
+                : _timeFormatted,
+            isLocked: _attachedBooking != null,
+            iconWidget: Icon(
+              _attachedBooking != null
+                  ? Icons.lock_rounded
+                  : Icons.access_time_rounded,
+              size: 18,
+              color: _attachedBooking != null
+                  ? const Color(0xFF15803D)
+                  : AppColors.primary,
             ),
             onTap: _openTimePicker,
           ),
           const SizedBox(height: 4),
 
           // Estimated duration helper
-          const Padding(
-            padding: EdgeInsets.symmetric(vertical: 4),
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 4),
             child: Text(
-              'Estimated duration · 1 hour',
+              _attachedBooking != null
+                  ? 'Duration locked · $_durationMinutes min'
+                  : 'Estimated duration · $_durationMinutes min',
               style: TextStyle(
                 fontSize: 13,
-                color: Color(0xFF94A3B8),
+                color: _attachedBooking != null
+                    ? const Color(0xFF15803D)
+                    : const Color(0xFF94A3B8),
+                fontWeight: _attachedBooking != null
+                    ? FontWeight.w500
+                    : FontWeight.w400,
               ),
             ),
           ),
@@ -527,6 +768,7 @@ class _CreateActivityScreenState extends State<CreateActivityScreen> {
     required String value,
     required Widget iconWidget,
     required VoidCallback onTap,
+    bool isLocked = false,
   }) {
     return InkWell(
       onTap: onTap,
@@ -544,10 +786,10 @@ class _CreateActivityScreenState extends State<CreateActivityScreen> {
                       children: [
                         TextSpan(
                           text: label,
-                          style: const TextStyle(
+                          style: TextStyle(
                             fontSize: 13.5,
                             fontWeight: FontWeight.w500,
-                            color: Color(0xFF64748B),
+                            color: context.toliiTextSecondary,
                           ),
                         ),
                         const TextSpan(
@@ -564,10 +806,12 @@ class _CreateActivityScreenState extends State<CreateActivityScreen> {
                   const SizedBox(height: 3),
                   Text(
                     value,
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontSize: 14.5,
                       fontWeight: FontWeight.w600,
-                      color: AppColors.textDark,
+                      color: isLocked
+                          ? const Color(0xFF166534)
+                          : context.toliiTextPrimary,
                     ),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
@@ -577,11 +821,12 @@ class _CreateActivityScreenState extends State<CreateActivityScreen> {
             ),
             iconWidget,
             const SizedBox(width: 6),
-            const Icon(
-              Icons.chevron_right_rounded,
-              color: Color(0xFF94A3B8),
-              size: 18,
-            ),
+            if (!isLocked)
+              const Icon(
+                Icons.chevron_right_rounded,
+                color: Color(0xFF94A3B8),
+                size: 18,
+              ),
           ],
         ),
       ),
@@ -594,9 +839,9 @@ class _CreateActivityScreenState extends State<CreateActivityScreen> {
   Widget _buildPlayersNeededCard() {
     return Container(
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: context.toliiSurface,
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: const Color(0xFFE2E8F0), width: 1.0),
+        border: Border.all(color: context.toliiBorder, width: 1.0),
         boxShadow: [
           BoxShadow(
             color: Colors.black.withValues(alpha: 0.025),
@@ -613,14 +858,14 @@ class _CreateActivityScreenState extends State<CreateActivityScreen> {
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               RichText(
-                text: const TextSpan(
+                text: TextSpan(
                   children: [
                     TextSpan(
                       text: 'Players needed',
                       style: TextStyle(
                         fontSize: 14.5,
                         fontWeight: FontWeight.w600,
-                        color: AppColors.textDark,
+                        color: context.toliiTextPrimary,
                       ),
                     ),
                     TextSpan(
@@ -643,6 +888,7 @@ class _CreateActivityScreenState extends State<CreateActivityScreen> {
                         ? () {
                             setState(() {
                               _playersNeeded--;
+                              _recalculateBookedSplitCost();
                             });
                           }
                         : null,
@@ -671,10 +917,10 @@ class _CreateActivityScreenState extends State<CreateActivityScreen> {
                   const SizedBox(width: 14),
                   Text(
                     '$_playersNeeded',
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontSize: 17,
                       fontWeight: FontWeight.w700,
-                      color: AppColors.textDark,
+                      color: context.toliiTextPrimary,
                     ),
                   ),
                   const SizedBox(width: 14),
@@ -682,6 +928,7 @@ class _CreateActivityScreenState extends State<CreateActivityScreen> {
                     onTap: () {
                       setState(() {
                         _playersNeeded++;
+                        _recalculateBookedSplitCost();
                       });
                     },
                     child: Container(
@@ -704,11 +951,11 @@ class _CreateActivityScreenState extends State<CreateActivityScreen> {
             ],
           ),
           const SizedBox(height: 6),
-          const Text(
+          Text(
             'How many people can join?',
             style: TextStyle(
               fontSize: 13.5,
-              color: Color(0xFF64748B),
+              color: context.toliiTextSecondary,
             ),
           ),
           const SizedBox(height: 2),
@@ -731,13 +978,13 @@ class _CreateActivityScreenState extends State<CreateActivityScreen> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const Text(
+        Text(
           'SKILL LEVEL',
           style: TextStyle(
             fontSize: 13.5,
             fontWeight: FontWeight.w600,
             letterSpacing: 0.5,
-            color: Color(0xFF64748B),
+            color: context.toliiTextSecondary,
           ),
         ),
         const SizedBox(height: 8),
@@ -784,11 +1031,25 @@ class _CreateActivityScreenState extends State<CreateActivityScreen> {
   // 4. Cost Per Person Card
   // ─────────────────────────────────────────
   Widget _buildCostCard() {
+    final booking = _attachedBooking;
+    final hasLockedBookingCost = booking != null && booking.finalAmountPaise > 0;
+    final totalRupees = hasLockedBookingCost ? (booking.finalAmountPaise / 100.0) : 0.0;
+    final perPersonPaise = hasLockedBookingCost
+        ? (booking.finalAmountPaise ~/ _playersNeeded)
+        : 0;
+    final remainderPaise = hasLockedBookingCost
+        ? (booking.finalAmountPaise % _playersNeeded)
+        : 0;
+    final perPersonRupees = perPersonPaise / 100.0;
+
     return Container(
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: context.toliiSurface,
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: const Color(0xFFE2E8F0), width: 1.0),
+        border: Border.all(
+          color: hasLockedBookingCost ? const Color(0xFFBBF7D0) : context.toliiBorder,
+          width: 1.0,
+        ),
         boxShadow: [
           BoxShadow(
             color: Colors.black.withValues(alpha: 0.025),
@@ -801,16 +1062,114 @@ class _CreateActivityScreenState extends State<CreateActivityScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text(
-            'COST PER PERSON',
-            style: TextStyle(
-              fontSize: 13.5,
-              fontWeight: FontWeight.w600,
-              letterSpacing: 0.5,
-              color: Color(0xFF64748B),
-            ),
+          Row(
+            children: [
+              Text(
+                'COST PER PERSON',
+                style: TextStyle(
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w600,
+                  letterSpacing: 0.5,
+                  color: context.toliiTextSecondary,
+                ),
+              ),
+              if (hasLockedBookingCost) ...[
+                const Spacer(),
+                const Icon(Icons.lock_rounded, size: 14, color: Color(0xFF15803D)),
+                const SizedBox(width: 4),
+                const Text(
+                  'From booking',
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                    color: Color(0xFF15803D),
+                  ),
+                ),
+              ],
+            ],
           ),
           const SizedBox(height: 10),
+          if (hasLockedBookingCost) ...[
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: const Color(0xFFF0FDF4),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: const Color(0xFFBBF7D0)),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      const Text(
+                        'Total booking cost',
+                        style: TextStyle(fontSize: 12.5, color: Color(0xFF166534)),
+                      ),
+                      Text(
+                        '₹${totalRupees == totalRupees.roundToDouble() ? totalRupees.round() : totalRupees.toStringAsFixed(2)}',
+                        style: const TextStyle(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w700,
+                          color: Color(0xFF14532D),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 4),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      const Text(
+                        'Participants',
+                        style: TextStyle(fontSize: 12.5, color: Color(0xFF166534)),
+                      ),
+                      Text(
+                        '$_playersNeeded players',
+                        style: const TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                          color: Color(0xFF14532D),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const Divider(height: 14, color: Color(0xFFBBF7D0)),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      const Text(
+                        'Estimated cost per participant',
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                          color: Color(0xFF14532D),
+                        ),
+                      ),
+                      Text(
+                        '₹${remainderPaise == 0 ? perPersonRupees.round() : perPersonRupees.toStringAsFixed(2)}',
+                        style: const TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.w700,
+                          color: Color(0xFF15803D),
+                        ),
+                      ),
+                    ],
+                  ),
+                  if (remainderPaise > 0) ...[
+                    const SizedBox(height: 4),
+                    Text(
+                      'Remainder: $remainderPaise paise distributed with host share.',
+                      style: const TextStyle(fontSize: 11, color: Color(0xFF166534)),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            const SizedBox(height: 8),
+          ] else ...[
 
           // Chips Row: Free, ₹60, ₹100, ₹150, Custom
           SingleChildScrollView(
@@ -935,14 +1294,15 @@ class _CreateActivityScreenState extends State<CreateActivityScreen> {
               ],
             ),
           ),
+          ],
           const SizedBox(height: 12),
-          const Divider(color: Color(0xFFF1F5F9), height: 1),
+          Divider(color: context.toliiDivider, height: 1),
           const SizedBox(height: 10),
 
           // Split cost Switch Row
           Row(
             children: [
-              const Expanded(
+              Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
@@ -951,7 +1311,7 @@ class _CreateActivityScreenState extends State<CreateActivityScreen> {
                       style: TextStyle(
                         fontSize: 14.5,
                         fontWeight: FontWeight.w600,
-                        color: AppColors.textDark,
+                        color: context.toliiTextPrimary,
                       ),
                     ),
                     SizedBox(height: 2),
@@ -959,7 +1319,7 @@ class _CreateActivityScreenState extends State<CreateActivityScreen> {
                       'Split venue cost between players',
                       style: TextStyle(
                         fontSize: 13,
-                        color: Color(0xFF64748B),
+                        color: context.toliiTextSecondary,
                       ),
                     ),
                   ],
@@ -990,9 +1350,9 @@ class _CreateActivityScreenState extends State<CreateActivityScreen> {
   Widget _buildWhoCanJoinCard() {
     return Container(
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: context.toliiSurface,
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: const Color(0xFFE2E8F0), width: 1.0),
+        border: Border.all(color: context.toliiBorder, width: 1.0),
         boxShadow: [
           BoxShadow(
             color: Colors.black.withValues(alpha: 0.025),
@@ -1005,13 +1365,13 @@ class _CreateActivityScreenState extends State<CreateActivityScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text(
+          Text(
             'WHO CAN JOIN?',
             style: TextStyle(
               fontSize: 13.5,
               fontWeight: FontWeight.w600,
               letterSpacing: 0.5,
-              color: Color(0xFF64748B),
+              color: context.toliiTextSecondary,
             ),
           ),
           const SizedBox(height: 10),
@@ -1019,7 +1379,7 @@ class _CreateActivityScreenState extends State<CreateActivityScreen> {
           // Segmented selector container
           Container(
             decoration: BoxDecoration(
-              color: const Color(0xFFF1F5F9),
+              color: context.toliiElevated,
               borderRadius: BorderRadius.circular(10),
             ),
             padding: const EdgeInsets.all(3),
@@ -1102,21 +1462,21 @@ class _CreateActivityScreenState extends State<CreateActivityScreen> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const Text(
+        Text(
           'ADD A NOTE (OPTIONAL)',
           style: TextStyle(
             fontSize: 13.5,
             fontWeight: FontWeight.w600,
             letterSpacing: 0.5,
-            color: Color(0xFF64748B),
+            color: context.toliiTextSecondary,
           ),
         ),
         const SizedBox(height: 8),
         Container(
           decoration: BoxDecoration(
-            color: Colors.white,
+            color: context.toliiSurface,
             borderRadius: BorderRadius.circular(14),
-            border: Border.all(color: const Color(0xFFE2E8F0), width: 1.0),
+            border: Border.all(color: context.toliiBorder, width: 1.0),
           ),
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
           child: TextField(
@@ -1124,9 +1484,9 @@ class _CreateActivityScreenState extends State<CreateActivityScreen> {
             maxLines: 3,
             minLines: 2,
             maxLength: 500,
-            style: const TextStyle(
+            style: TextStyle(
               fontSize: 14.5,
-              color: AppColors.textDark,
+              color: context.toliiTextPrimary,
               height: 1.35,
             ),
             decoration: const InputDecoration(
@@ -1166,7 +1526,7 @@ class _CreateActivityScreenState extends State<CreateActivityScreen> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      const Text('Hours', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Color(0xFF64748B))),
+                      Text('Hours', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: context.toliiTextSecondary)),
                       const SizedBox(height: 4),
                       TextField(
                         controller: hoursCtrl,
@@ -1185,7 +1545,7 @@ class _CreateActivityScreenState extends State<CreateActivityScreen> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      const Text('Minutes', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Color(0xFF64748B))),
+                      Text('Minutes', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: context.toliiTextSecondary)),
                       const SizedBox(height: 4),
                       TextField(
                         controller: minsCtrl,
@@ -1256,13 +1616,13 @@ class _CreateActivityScreenState extends State<CreateActivityScreen> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const Text(
+        Text(
           'DURATION',
           style: TextStyle(
             fontSize: 13.5,
             fontWeight: FontWeight.w600,
             letterSpacing: 0.5,
-            color: Color(0xFF64748B),
+            color: context.toliiTextSecondary,
           ),
         ),
         const SizedBox(height: 8),
@@ -1333,29 +1693,29 @@ class _CreateActivityScreenState extends State<CreateActivityScreen> {
           ),
         ),
         const SizedBox(height: 14),
-        const Text(
+        Text(
           'EQUIPMENT NEEDED',
           style: TextStyle(
             fontSize: 13.5,
             fontWeight: FontWeight.w600,
             letterSpacing: 0.5,
-            color: Color(0xFF64748B),
+            color: context.toliiTextSecondary,
           ),
         ),
         const SizedBox(height: 8),
         Container(
           decoration: BoxDecoration(
-            color: Colors.white,
+            color: context.toliiSurface,
             borderRadius: BorderRadius.circular(14),
-            border: Border.all(color: const Color(0xFFE2E8F0), width: 1.0),
+            border: Border.all(color: context.toliiBorder, width: 1.0),
           ),
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
           child: TextField(
             controller: _equipmentController,
             maxLength: 100,
-            style: const TextStyle(
+            style: TextStyle(
               fontSize: 14.5,
-              color: AppColors.textDark,
+              color: context.toliiTextPrimary,
             ),
             decoration: const InputDecoration(
               hintText: 'e.g. None, Bring your own racket, Football...',

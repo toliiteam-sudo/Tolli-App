@@ -15,6 +15,7 @@ import '../widgets/toli_empty_state.dart';
 import '../widgets/toli_refresh_indicator.dart';
 import 'activity_detail_screen.dart';
 import 'community_chat_screen.dart';
+import '../core/theme/tolii_colors.dart';
 
 enum NotificationFilter { all, unread, activities, chats }
 
@@ -420,13 +421,13 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
         final hasUnread = controller.hasUnread;
 
         return Scaffold(
-          backgroundColor: const Color(0xFFF8FAFC),
+          backgroundColor: context.toliiBg,
           body: SafeArea(
             child: Column(
               children: [
                 // 1. Sleek Top Navigation Header
                 Container(
-                  color: Colors.white,
+                  color: context.toliiSurface,
                   padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
                   child: Row(
                     children: [
@@ -436,14 +437,14 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                           width: 38,
                           height: 38,
                           decoration: BoxDecoration(
-                            color: const Color(0xFFF8FAFC),
+                            color: context.toliiBg,
                             shape: BoxShape.circle,
-                            border: Border.all(color: const Color(0xFFE2E8F0)),
+                            border: Border.all(color: context.toliiBorder),
                           ),
-                          child: const Icon(
+                          child: Icon(
                             Icons.arrow_back_ios_new_rounded,
                             size: 16,
-                            color: Color(0xFF0F172A),
+                            color: context.toliiTextPrimary,
                           ),
                         ),
                       ),
@@ -459,7 +460,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                                   style: AppTypography.headline.copyWith(
                                     fontSize: 19,
                                     fontWeight: FontWeight.w800,
-                                    color: const Color(0xFF0F172A),
+                                    color: context.toliiTextPrimary,
                                     letterSpacing: -0.3,
                                   ),
                                 ),
@@ -506,7 +507,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                               vertical: 7,
                             ),
                             decoration: BoxDecoration(
-                              color: const Color(0xFFEEF4FF),
+                              color: context.toliiElevated,
                               borderRadius: BorderRadius.circular(10),
                             ),
                             child: Text(
@@ -563,7 +564,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                 // 2. Category Filter Bar
                 if (allNotifications.isNotEmpty)
                   Container(
-                    color: Colors.white,
+                    color: context.toliiSurface,
                     padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
                     child: SingleChildScrollView(
                       scrollDirection: Axis.horizontal,
@@ -597,7 +598,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                     ),
                   ),
 
-                const Divider(color: Color(0xFFE2E8F0), height: 1),
+                Divider(color: context.toliiDivider, height: 1),
 
                 // 3. Body (Loading / Error / Empty / List)
                 Expanded(
@@ -676,7 +677,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
     List<NotificationModel> filtered,
   ) {
     if (controller.isLoading && allNotifications.isEmpty) {
-      return const Center(
+      return Center(
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -687,7 +688,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
               style: TextStyle(
                 fontSize: 13.5,
                 fontWeight: FontWeight.w600,
-                color: Color(0xFF64748B),
+                color: context.toliiTextSecondary,
               ),
             ),
           ],
@@ -702,9 +703,9 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
           child: Container(
             padding: const EdgeInsets.all(24),
             decoration: BoxDecoration(
-              color: Colors.white,
+              color: context.toliiSurface,
               borderRadius: BorderRadius.circular(20),
-              border: Border.all(color: const Color(0xFFE2E8F0)),
+              border: Border.all(color: context.toliiBorder),
             ),
             child: Column(
               mainAxisSize: MainAxisSize.min,
@@ -728,7 +729,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                   textAlign: TextAlign.center,
                   style: AppTypography.bodySubtitle.copyWith(
                     fontSize: 14,
-                    color: const Color(0xFF334155),
+                    color: context.toliiTextPrimary,
                     fontWeight: FontWeight.w600,
                   ),
                 ),
@@ -935,7 +936,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                             style: AppTypography.titleMedium.copyWith(
                               fontSize: 14.5,
                               fontWeight: isUnread ? FontWeight.w800 : FontWeight.w600,
-                              color: const Color(0xFF0F172A),
+                              color: context.toliiTextPrimary,
                               height: 1.25,
                             ),
                           ),
@@ -1033,7 +1034,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                                         vertical: 9,
                                       ),
                                       decoration: BoxDecoration(
-                                        color: Colors.white,
+                                        color: context.toliiSurface,
                                         borderRadius: BorderRadius.circular(11),
                                         border: Border.all(
                                           color: const Color(0xFFCBD5E1),
@@ -1045,7 +1046,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                                         style: AppTypography.buttonText.copyWith(
                                           fontSize: 12.8,
                                           fontWeight: FontWeight.w700,
-                                          color: const Color(0xFF475569),
+                                          color: context.toliiTextSecondary,
                                         ),
                                       ),
                                     ),

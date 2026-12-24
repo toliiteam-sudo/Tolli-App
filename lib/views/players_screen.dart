@@ -10,6 +10,7 @@ import '../models/activity_request_model.dart';
 import '../repositories/activity_repository.dart';
 import '../widgets/toli_confirmation_dialog.dart';
 import '../widgets/invite_players_sheet.dart';
+import '../core/theme/tolii_colors.dart';
 
 class PlayersScreen extends StatefulWidget {
   final ActivityModel activity;
@@ -240,7 +241,7 @@ class _PlayersScreenState extends State<PlayersScreen> {
     final spotsLeft = (widget.activity.totalPlayers - _playersList.length).clamp(0, widget.activity.totalPlayers);
 
     return Scaffold(
-      backgroundColor: const Color(0xFFF8FAFC),
+      backgroundColor: context.toliiBg,
       body: SafeArea(
         child: Column(
           children: [
@@ -255,9 +256,9 @@ class _PlayersScreenState extends State<PlayersScreen> {
                       width: 38,
                       height: 38,
                       decoration: BoxDecoration(
-                        color: Colors.white,
+                        color: context.toliiSurface,
                         shape: BoxShape.circle,
-                        border: Border.all(color: const Color(0xFFE2E8F0)),
+                        border: Border.all(color: context.toliiBorder),
                         boxShadow: [
                           BoxShadow(
                             color: Colors.black.withValues(alpha: 0.03),
@@ -266,10 +267,10 @@ class _PlayersScreenState extends State<PlayersScreen> {
                           ),
                         ],
                       ),
-                      child: const Icon(
+                      child: Icon(
                         Icons.arrow_back_ios_new_rounded,
                         size: 16,
-                        color: Color(0xFF0F172A),
+                        color: context.toliiTextPrimary,
                       ),
                     ),
                   ),
@@ -279,7 +280,7 @@ class _PlayersScreenState extends State<PlayersScreen> {
                       style: AppTypography.headline.copyWith(
                         fontSize: 18,
                         fontWeight: FontWeight.w800,
-                        color: const Color(0xFF0F172A),
+                        color: context.toliiTextPrimary,
                       ),
                       textAlign: TextAlign.center,
                     ),
@@ -288,7 +289,7 @@ class _PlayersScreenState extends State<PlayersScreen> {
                 ],
               ),
             ),
-            const Divider(color: Color(0xFFF1F5F9), height: 1),
+            Divider(color: context.toliiDivider, height: 1),
 
             // ── Roster List Content ──
             Expanded(
@@ -316,7 +317,7 @@ class _PlayersScreenState extends State<PlayersScreen> {
                         Container(
                           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                           decoration: BoxDecoration(
-                            color: const Color(0xFFEFF6FF),
+                            color: context.toliiElevated,
                             borderRadius: BorderRadius.circular(8),
                             border: Border.all(color: const Color(0xFFDBEAFE)),
                           ),
@@ -379,7 +380,7 @@ class _PlayersScreenState extends State<PlayersScreen> {
                                         style: AppTypography.titleMedium.copyWith(
                                           fontSize: 15,
                                           fontWeight: FontWeight.w700,
-                                          color: const Color(0xFF0F172A),
+                                          color: context.toliiTextPrimary,
                                         ),
                                       ),
                                       const SizedBox(height: 2),
@@ -389,7 +390,7 @@ class _PlayersScreenState extends State<PlayersScreen> {
                                             : 'Wants to join',
                                         style: AppTypography.caption.copyWith(
                                           fontSize: 12,
-                                          color: const Color(0xFF64748B),
+                                          color: context.toliiTextSecondary,
                                         ),
                                       ),
                                     ],
@@ -417,7 +418,7 @@ class _PlayersScreenState extends State<PlayersScreen> {
                                       style: AppTypography.caption.copyWith(
                                         fontSize: 13,
                                         fontWeight: FontWeight.w700,
-                                        color: const Color(0xFF475569),
+                                        color: context.toliiTextSecondary,
                                       ),
                                     ),
                                   ),
@@ -453,7 +454,7 @@ class _PlayersScreenState extends State<PlayersScreen> {
                       );
                     }),
                     const SizedBox(height: 14),
-                    const Divider(color: Color(0xFFE2E8F0), height: 1),
+                    Divider(color: context.toliiDivider, height: 1),
                     const SizedBox(height: 16),
                   ],
 
@@ -469,14 +470,14 @@ class _PlayersScreenState extends State<PlayersScreen> {
                               style: AppTypography.titleMedium.copyWith(
                                 fontSize: 15,
                                 fontWeight: FontWeight.w800,
-                                color: const Color(0xFF0F172A),
+                                color: context.toliiTextPrimary,
                               ),
                             ),
                             TextSpan(
                               text: '  ·  $spotsLeft Open Spots',
                               style: AppTypography.caption.copyWith(
                                 fontSize: 13,
-                                color: const Color(0xFF64748B),
+                                color: context.toliiTextSecondary,
                                 fontWeight: FontWeight.w500,
                               ),
                             ),
@@ -516,7 +517,7 @@ class _PlayersScreenState extends State<PlayersScreen> {
                         margin: const EdgeInsets.only(bottom: 12),
                         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
                         decoration: BoxDecoration(
-                          color: Colors.white,
+                          color: context.toliiSurface,
                           borderRadius: BorderRadius.circular(16),
                           border: Border.all(
                             color: isHost ? AppColors.primary : const Color(0xFFE2E8F0),
@@ -581,7 +582,7 @@ class _PlayersScreenState extends State<PlayersScreen> {
                                     style: AppTypography.titleMedium.copyWith(
                                       fontSize: 15,
                                       fontWeight: FontWeight.w700,
-                                      color: const Color(0xFF0F172A),
+                                      color: context.toliiTextPrimary,
                                     ),
                                   ),
                                   const SizedBox(height: 3),
@@ -589,7 +590,7 @@ class _PlayersScreenState extends State<PlayersScreen> {
                                     player.skill,
                                     style: AppTypography.caption.copyWith(
                                       fontSize: 12.5,
-                                      color: const Color(0xFF64748B),
+                                      color: context.toliiTextSecondary,
                                     ),
                                   ),
                                 ],
@@ -636,7 +637,7 @@ class _PlayersScreenState extends State<PlayersScreen> {
               Container(
                 padding: EdgeInsets.fromLTRB(20, 12, 20, MediaQuery.of(context).padding.bottom + 12),
                 decoration: BoxDecoration(
-                  color: Colors.white,
+                  color: context.toliiSurface,
                   boxShadow: [
                     BoxShadow(
                       color: Colors.black.withValues(alpha: 0.04),
@@ -654,7 +655,7 @@ class _PlayersScreenState extends State<PlayersScreen> {
                         child: Container(
                           height: 48,
                           decoration: BoxDecoration(
-                            color: Colors.white,
+                            color: context.toliiSurface,
                             borderRadius: BorderRadius.circular(12),
                             border: Border.all(
                               color: AppColors.primary,

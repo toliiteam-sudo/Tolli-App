@@ -10,10 +10,14 @@ import '../modules/catalog/controllers/catalog_controller.dart';
 import '../modules/profile/controllers/profile_controller.dart';
 import '../modules/profile/models/activity_summary_model.dart';
 import '../services/google_fit_service.dart';
+import '../core/theme/tolii_colors.dart';
+import '../core/theme/tolii_theme.dart';
 import '../widgets/toli_confirmation_dialog.dart';
 import '../widgets/toli_header.dart';
 import '../widgets/toli_refresh_indicator.dart';
 import '../utils/app_transitions.dart';
+import '../modules/cafes/views/cafe_owner_dashboard_screen.dart';
+import '../modules/cafes/views/my_cafe_coupons_screen.dart';
 import 'activity_detail_screen.dart';
 import 'edit_profile_screen.dart';
 import 'my_bookings_screen.dart';
@@ -142,13 +146,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
     final controller = ActivitiesController();
 
     return AnnotatedRegion<SystemUiOverlayStyle>(
-      value: const SystemUiOverlayStyle(
-        statusBarColor: Colors.transparent,
-        statusBarIconBrightness: Brightness.dark,
-        statusBarBrightness: Brightness.light,
-      ),
+      value: ToliiTheme.overlayStyle(context.isDarkMode),
       child: Scaffold(
-        backgroundColor: const Color(0xFFF8FAFC),
+        backgroundColor: context.toliiBg,
         body: SafeArea(
         bottom: false,
         child: ListenableBuilder(
@@ -230,10 +230,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
                               width: 44,
                               height: 44,
                               decoration: BoxDecoration(
-                                color: Colors.white,
+                                color: context.toliiSurface,
                                 shape: BoxShape.circle,
-                                border: Border.all(
-                                  color: const Color(0xFFE2E8F0),
+                                border: Border.all(color: context.toliiBorder,
                                   width: 1.2,
                                 ),
                                 boxShadow: const [
@@ -245,10 +244,10 @@ class _ProfileScreenState extends State<ProfileScreen> {
                                 ],
                               ),
                               alignment: Alignment.center,
-                              child: const Icon(
+                              child: Icon(
                                 Icons.settings_outlined,
                                 size: 22,
-                                color: Color(0xFF0F172A),
+                                color: context.toliiTextPrimary,
                               ),
                             ),
                           ),
@@ -260,7 +259,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                           width: double.infinity,
                           padding: const EdgeInsets.all(16),
                           decoration: BoxDecoration(
-                            color: const Color(0xFFEEF4FF),
+                            color: context.toliiElevated,
                             borderRadius: BorderRadius.circular(20),
                           ),
                           child: Row(
@@ -296,7 +295,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                                       style: AppTypography.titleLarge.copyWith(
                                         fontSize: 17.5,
                                         fontWeight: FontWeight.w800,
-                                        color: const Color(0xFF0F172A),
+                                        color: context.toliiTextPrimary,
                                       ),
                                     ),
                                     const SizedBox(height: 2),
@@ -304,7 +303,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                                       '@$username',
                                       style: AppTypography.caption.copyWith(
                                         fontSize: 13,
-                                        color: const Color(0xFF64748B),
+                                        color: context.toliiTextSecondary,
                                         fontWeight: FontWeight.w500,
                                       ),
                                     ),
@@ -321,7 +320,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                                           location,
                                           style: AppTypography.caption.copyWith(
                                             fontSize: 12,
-                                            color: const Color(0xFF64748B),
+                                            color: context.toliiTextSecondary,
                                           ),
                                         ),
                                       ],
@@ -341,7 +340,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                             fontSize: 11.5,
                             fontWeight: FontWeight.w800,
                             letterSpacing: 0.6,
-                            color: const Color(0xFF64748B),
+                            color: context.toliiTextSecondary,
                           ),
                         ),
                         const SizedBox(height: 12),
@@ -354,7 +353,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                                 margin: const EdgeInsets.only(right: 8),
                                 padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
                                 decoration: BoxDecoration(
-                                  color: const Color(0xFFEFF6FF),
+                                  color: context.toliiElevated,
                                   borderRadius: BorderRadius.circular(20),
                                   border: Border.all(color: const Color(0xFFDBEAFE), width: 1.0),
                                 ),
@@ -376,9 +375,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
                   Container(
                     padding: const EdgeInsets.all(16),
                     decoration: BoxDecoration(
-                      color: Colors.white,
+                      color: context.toliiSurface,
                       borderRadius: BorderRadius.circular(18),
-                      border: Border.all(color: const Color(0xFFE2E8F0)),
+                      border: Border.all(color: context.toliiBorder),
                       boxShadow: [
                         BoxShadow(
                           color: Colors.black.withValues(alpha: 0.02),
@@ -398,7 +397,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                               style: AppTypography.titleMedium.copyWith(
                                 fontSize: 15,
                                 fontWeight: FontWeight.w800,
-                                color: const Color(0xFF0F172A),
+                                color: context.toliiTextPrimary,
                               ),
                             ),
                             Text(
@@ -406,7 +405,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                               style: AppTypography.caption.copyWith(
                                 fontSize: 11,
                                 fontWeight: FontWeight.w600,
-                                color: const Color(0xFF64748B),
+                                color: context.toliiTextSecondary,
                               ),
                             ),
                           ],
@@ -482,9 +481,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
                       width: double.infinity,
                       padding: const EdgeInsets.all(16),
                       decoration: BoxDecoration(
-                        color: Colors.white,
+                        color: context.toliiSurface,
                         borderRadius: BorderRadius.circular(18),
-                        border: Border.all(color: const Color(0xFFE2E8F0)),
+                        border: Border.all(color: context.toliiBorder),
                         boxShadow: [
                           BoxShadow(
                             color: Colors.black.withValues(alpha: 0.02),
@@ -499,7 +498,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                             width: 44,
                             height: 44,
                             decoration: BoxDecoration(
-                              color: const Color(0xFFEEF4FF),
+                              color: context.toliiElevated,
                               borderRadius: BorderRadius.circular(12),
                             ),
                             alignment: Alignment.center,
@@ -519,7 +518,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                                   style: AppTypography.titleMedium.copyWith(
                                     fontSize: 15.5,
                                     fontWeight: FontWeight.w700,
-                                    color: const Color(0xFF0F172A),
+                                    color: context.toliiTextPrimary,
                                   ),
                                 ),
                                 const SizedBox(height: 2),
@@ -527,7 +526,155 @@ class _ProfileScreenState extends State<ProfileScreen> {
                                   'View reservations, slot status & refunds',
                                   style: AppTypography.caption.copyWith(
                                     fontSize: 12,
-                                    color: const Color(0xFF64748B),
+                                    color: context.toliiTextSecondary,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const Icon(
+                            Icons.arrow_forward_ios_rounded,
+                            size: 16,
+                            color: Color(0xFF94A3B8),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+
+                  // 5b. My Café Coupons Card
+                  GestureDetector(
+                    onTap: () {
+                      HapticFeedback.lightImpact();
+                      Navigator.of(context).push(
+                        AppTransitions.slidePageRoute(const MyCafeCouponsScreen()),
+                      );
+                    },
+                    child: Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(16),
+                      decoration: BoxDecoration(
+                        color: context.toliiSurface,
+                        borderRadius: BorderRadius.circular(18),
+                        border: Border.all(color: context.toliiBorder),
+                        boxShadow: [
+                          BoxShadow(
+                            color: Colors.black.withValues(alpha: 0.02),
+                            blurRadius: 8,
+                            offset: const Offset(0, 2),
+                          ),
+                        ],
+                      ),
+                      child: Row(
+                        children: [
+                          Container(
+                            width: 44,
+                            height: 44,
+                            decoration: BoxDecoration(
+                              color: AppColors.categoryCafeBg,
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                            alignment: Alignment.center,
+                            child: const Icon(
+                              Icons.qr_code_2_rounded,
+                              color: AppColors.primary,
+                              size: 22,
+                            ),
+                          ),
+                          const SizedBox(width: 14),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  'My Café Coupons',
+                                  style: AppTypography.titleMedium.copyWith(
+                                    fontSize: 15.5,
+                                    fontWeight: FontWeight.w700,
+                                    color: context.toliiTextPrimary,
+                                  ),
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  'Active QR passes, redeemed & expired offers',
+                                  style: AppTypography.caption.copyWith(
+                                    fontSize: 12,
+                                    color: context.toliiTextSecondary,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const Icon(
+                            Icons.arrow_forward_ios_rounded,
+                            size: 16,
+                            color: Color(0xFF94A3B8),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+
+                  // 5c. Café Owner Portal Card (Backend-authorized access only)
+                  GestureDetector(
+                    onTap: () {
+                      HapticFeedback.lightImpact();
+                      Navigator.of(context).push(
+                        AppTransitions.slidePageRoute(const CafeOwnerDashboardScreen()),
+                      );
+                    },
+                    child: Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(16),
+                      decoration: BoxDecoration(
+                        color: context.toliiSurface,
+                        borderRadius: BorderRadius.circular(18),
+                        border: Border.all(color: context.toliiBorder),
+                        boxShadow: [
+                          BoxShadow(
+                            color: Colors.black.withValues(alpha: 0.02),
+                            blurRadius: 8,
+                            offset: const Offset(0, 2),
+                          ),
+                        ],
+                      ),
+                      child: Row(
+                        children: [
+                          Container(
+                            width: 44,
+                            height: 44,
+                            decoration: BoxDecoration(
+                              color: AppColors.primarySoft,
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                            alignment: Alignment.center,
+                            child: const Icon(
+                              Icons.storefront_outlined,
+                              color: AppColors.primary,
+                              size: 22,
+                            ),
+                          ),
+                          const SizedBox(width: 14),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  'Café Owner Portal',
+                                  style: AppTypography.titleMedium.copyWith(
+                                    fontSize: 15.5,
+                                    fontWeight: FontWeight.w700,
+                                    color: context.toliiTextPrimary,
+                                  ),
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  'Manage cafés, menus, offers & redeem coupons',
+                                  style: AppTypography.caption.copyWith(
+                                    fontSize: 12,
+                                    color: context.toliiTextSecondary,
                                   ),
                                 ),
                               ],
@@ -553,7 +700,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                         style: AppTypography.headline.copyWith(
                           fontSize: 17.5,
                           fontWeight: FontWeight.w800,
-                          color: const Color(0xFF0F172A),
+                          color: context.toliiTextPrimary,
                         ),
                       ),
                       GestureDetector(
@@ -589,9 +736,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
                         margin: const EdgeInsets.only(bottom: 12),
                         padding: const EdgeInsets.all(16),
                         decoration: BoxDecoration(
-                          color: Colors.white,
+                          color: context.toliiSurface,
                           borderRadius: BorderRadius.circular(18),
-                          border: Border.all(color: const Color(0xFFE2E8F0)),
+                          border: Border.all(color: context.toliiBorder),
                           boxShadow: [
                             BoxShadow(
                               color: Colors.black.withValues(alpha: 0.02),
@@ -610,7 +757,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                                   width: 44,
                                   height: 44,
                                   decoration: BoxDecoration(
-                                    color: const Color(0xFFEEF4FF),
+                                    color: context.toliiElevated,
                                     borderRadius: BorderRadius.circular(12),
                                   ),
                                   padding: const EdgeInsets.all(8),
@@ -636,7 +783,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                                         style: AppTypography.titleMedium.copyWith(
                                           fontSize: 15,
                                           fontWeight: FontWeight.w700,
-                                          color: const Color(0xFF0F172A),
+                                          color: context.toliiTextPrimary,
                                         ),
                                       ),
                                       const SizedBox(height: 2),
@@ -644,7 +791,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                                         timeText,
                                         style: AppTypography.caption.copyWith(
                                           fontSize: 12,
-                                          color: const Color(0xFF64748B),
+                                          color: context.toliiTextSecondary,
                                         ),
                                       ),
                                     ],
@@ -667,13 +814,13 @@ class _ProfileScreenState extends State<ProfileScreen> {
                                   venueText,
                                   style: AppTypography.caption.copyWith(
                                     fontSize: 12,
-                                    color: const Color(0xFF64748B),
+                                    color: context.toliiTextSecondary,
                                   ),
                                 ),
                               ],
                             ),
                             const SizedBox(height: 12),
-                            const Divider(color: Color(0xFFF1F5F9), height: 1),
+                            Divider(color: context.toliiDivider, height: 1),
                             const SizedBox(height: 10),
 
                             // Players & Progress
@@ -713,7 +860,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                                   style: AppTypography.caption.copyWith(
                                     fontSize: 12,
                                     fontWeight: FontWeight.w600,
-                                    color: const Color(0xFF0F172A),
+                                    color: context.toliiTextPrimary,
                                   ),
                                 ),
                                 const Spacer(),
@@ -751,7 +898,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     style: AppTypography.headline.copyWith(
                       fontSize: 17.5,
                       fontWeight: FontWeight.w800,
-                      color: const Color(0xFF0F172A),
+                      color: context.toliiTextPrimary,
                     ),
                   ),
                   const SizedBox(height: 12),
@@ -893,9 +1040,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
     return Container(
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: context.toliiSurface,
         borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: const Color(0xFFE2E8F0)),
+        border: Border.all(color: context.toliiBorder),
         boxShadow: [
           BoxShadow(
             color: Colors.black.withValues(alpha: 0.02),
@@ -930,7 +1077,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                   style: AppTypography.titleMedium.copyWith(
                     fontSize: 14.5,
                     fontWeight: FontWeight.w700,
-                    color: const Color(0xFF0F172A),
+                    color: context.toliiTextPrimary,
                   ),
                 ),
                 const SizedBox(height: 2),
@@ -938,7 +1085,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                   subtitle,
                   style: AppTypography.caption.copyWith(
                     fontSize: 12,
-                    color: const Color(0xFF64748B),
+                    color: context.toliiTextSecondary,
                   ),
                 ),
               ],

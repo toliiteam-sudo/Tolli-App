@@ -11,6 +11,7 @@ import '../widgets/custom_button.dart';
 import 'home_screen.dart';
 import 'interests_screen.dart';
 import 'location_screen.dart';
+import '../core/theme/tolii_colors.dart';
 
 class CreateProfileScreen extends StatefulWidget {
   final AuthController authController;
@@ -192,8 +193,8 @@ class _CreateProfileScreenState extends State<CreateProfileScreen> {
       backgroundColor: Colors.transparent,
       builder: (ctx) => Container(
         height: MediaQuery.of(context).size.height * 0.75,
-        decoration: const BoxDecoration(
-          color: Colors.white,
+        decoration: BoxDecoration(
+          color: context.toliiSurface,
           borderRadius: BorderRadius.only(
             topLeft: Radius.circular(24),
             topRight: Radius.circular(24),
@@ -289,7 +290,7 @@ class _CreateProfileScreenState extends State<CreateProfileScreen> {
       child: Scaffold(
         backgroundColor: Colors.white,
         appBar: AppBar(
-          backgroundColor: Colors.white,
+          backgroundColor: context.toliiBgSecondary,
           elevation: 0,
           leading: IconButton(
             icon: const Icon(
@@ -304,7 +305,7 @@ class _CreateProfileScreenState extends State<CreateProfileScreen> {
             style: AppTypography.headline.copyWith(
               fontSize: 18,
               fontWeight: FontWeight.w700,
-              color: AppColors.textDark,
+              color: context.toliiTextPrimary,
             ),
           ),
           centerTitle: true,
@@ -479,10 +480,9 @@ class _CreateProfileScreenState extends State<CreateProfileScreen> {
                   Container(
                     height: 48,
                     decoration: BoxDecoration(
-                      color: const Color(0xFFF8FAFC),
+                      color: context.toliiBg,
                       borderRadius: BorderRadius.circular(10),
-                      border: Border.all(
-                        color: const Color(0xFFE2E8F0),
+                      border: Border.all(color: context.toliiBorder,
                         width: 1.0,
                       ),
                     ),
@@ -503,7 +503,7 @@ class _CreateProfileScreenState extends State<CreateProfileScreen> {
                   Text(
                     'Automatically generated from your name',
                     style: AppTypography.caption.copyWith(
-                      color: AppColors.textSecondary,
+                      color: context.toliiTextSecondary,
                       fontSize: 11,
                     ),
                   ),
@@ -629,10 +629,10 @@ class _CreateProfileScreenState extends State<CreateProfileScreen> {
                             ),
                           ),
                           const SizedBox(width: 8),
-                          const Icon(
+                          Icon(
                             Icons.edit_outlined,
                             size: 18,
-                            color: AppColors.textSecondary,
+                            color: context.toliiTextSecondary,
                           ),
                         ],
                       ),
@@ -654,7 +654,7 @@ class _CreateProfileScreenState extends State<CreateProfileScreen> {
                             vertical: 6,
                           ),
                           decoration: BoxDecoration(
-                            color: const Color(0xFFEFF6FF),
+                            color: context.toliiElevated,
                             borderRadius: BorderRadius.circular(16),
                           ),
                           child: Text(
@@ -675,7 +675,7 @@ class _CreateProfileScreenState extends State<CreateProfileScreen> {
                             vertical: 6,
                           ),
                           decoration: BoxDecoration(
-                            color: Colors.white,
+                            color: context.toliiSurface,
                             borderRadius: BorderRadius.circular(16),
                             border: Border.all(
                               color: AppColors.borderLight,
@@ -734,7 +734,7 @@ class _CreateProfileScreenState extends State<CreateProfileScreen> {
           child: Container(
             height: 48,
             decoration: BoxDecoration(
-              color: Colors.white,
+              color: context.toliiSurface,
               borderRadius: BorderRadius.circular(12),
               border: Border.all(
                 color: _isGenderDropdownOpen ? AppColors.primary : AppColors.borderLight,
@@ -777,9 +777,9 @@ class _CreateProfileScreenState extends State<CreateProfileScreen> {
           const SizedBox(height: 6),
           Container(
             decoration: BoxDecoration(
-              color: Colors.white,
+              color: context.toliiSurface,
               borderRadius: BorderRadius.circular(14),
-              border: Border.all(color: const Color(0xFFE2E8F0), width: 1.2),
+              border: Border.all(color: context.toliiBorder, width: 1.2),
               boxShadow: const [
                 BoxShadow(
                   color: Color(0x12000000),

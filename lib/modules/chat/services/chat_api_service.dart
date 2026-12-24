@@ -133,6 +133,8 @@ class ChatApiService {
     String? mediaName,
     ChatLocationData? location,
     Map<String, dynamic>? poll,
+    String? replyToMessageId,
+    ChatReplyPreview? replyTo,
     String currentUid = '',
   }) async {
     final body = <String, dynamic>{
@@ -148,6 +150,9 @@ class ChatApiService {
       if (mediaName != null && mediaName.isNotEmpty) 'mediaName': mediaName,
       if (location != null) 'location': location.toMap(),
       'poll': ?poll,
+      if (replyToMessageId != null && replyToMessageId.isNotEmpty)
+        'replyToMessageId': replyToMessageId,
+      if (replyTo != null) 'replyTo': replyTo.toMap(),
     };
 
     final data = await _client.post(

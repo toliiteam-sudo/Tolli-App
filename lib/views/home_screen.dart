@@ -4,6 +4,8 @@ import 'package:flutter/services.dart';
 import '../constants/app_assets.dart';
 import '../constants/app_colors.dart';
 import '../constants/app_typography.dart';
+import '../core/theme/tolii_colors.dart';
+import '../core/theme/tolii_theme.dart';
 import '../controllers/activities_controller.dart';
 import '../controllers/auth_controller.dart';
 import '../models/activity_model.dart';
@@ -12,10 +14,12 @@ import '../modules/catalog/models/catalog_models.dart';
 import '../services/deep_link_service.dart';
 import '../utils/app_transitions.dart';
 import '../widgets/custom_bottom_nav_bar.dart';
+import '../widgets/home_discovery_sections.dart';
 import '../widgets/home_google_fit_card.dart';
 import '../widgets/toli_footer.dart';
 import '../widgets/toli_header.dart';
 import '../widgets/toli_refresh_indicator.dart';
+import '../modules/cafes/views/cafes_discovery_screen.dart';
 import 'activity_detail_screen.dart';
 import 'community_screen.dart';
 import 'create_activity_screen.dart';
@@ -23,6 +27,22 @@ import 'nearby_activities_screen.dart';
 import 'profile_screen.dart';
 import 'search_screen.dart';
 import 'venues_landing_screen.dart';
+
+String? _formatTimeRemaining(DateTime? target) {
+  if (target == null) return null;
+  final diff = target.difference(DateTime.now());
+  if (diff.isNegative) return null;
+  if (diff.inMinutes < 1) return 'Starting now';
+  if (diff.inMinutes < 60) return 'Starts in ${diff.inMinutes}m';
+  if (diff.inHours < 24) {
+    final mins = diff.inMinutes % 60;
+    return mins > 0
+        ? 'Starts in ${diff.inHours}h ${mins}m'
+        : 'Starts in ${diff.inHours}h';
+  }
+  if (diff.inDays == 1) return 'Starts tomorrow';
+  return 'Starts in ${diff.inDays}d';
+}
 
 class _SearchBarSliverDelegate extends SliverPersistentHeaderDelegate {
   final Widget child;
@@ -36,7 +56,7 @@ class _SearchBarSliverDelegate extends SliverPersistentHeaderDelegate {
   @override
   Widget build(BuildContext context, double shrinkOffset, bool overlapsContent) {
     return Container(
-      color: const Color(0xFFF9FAFC),
+      color: context.toliiBg,
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
       child: child,
     );
@@ -63,6 +83,14 @@ class HomeScreen extends StatefulWidget {
 
 class _HomeScreenState extends State<HomeScreen> {
   int _currentIndex = 0;
+  DateTime? _lastBackPressed;
+  final ValueNotifier<int> _discoverSectionNotifier = ValueNotifier<int>(0);
+
+  @override
+  void dispose() {
+    _discoverSectionNotifier.dispose();
+    super.dispose();
+  }
 
   @override
   void initState() {
@@ -104,40 +132,82 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
+  void _openDiscoverSection(int sectionIndex) {
+    _discoverSectionNotifier.value = sectionIndex;
+    setState(() {
+      _currentIndex = 3;
+    });
+  }
+
+  void _handleRootBack(bool didPop, Object? result) {
+    if (didPop) return;
+
+    // 1. If user is on Explore / Discover / Community tab, return to Home tab (keep IndexedStack alive!)
+    if (_currentIndex != 0) {
+      setState(() {
+        _currentIndex = 0;
+      });
+      return;
+    }
+
+    // 2. If already on Home root tab, require double-back within 2s to exit app
+    final now = DateTime.now();
+    if (_lastBackPressed == null ||
+        now.difference(_lastBackPressed!) > const Duration(seconds: 2)) {
+      _lastBackPressed = now;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            content: const Text('Press back again to exit'),
+            backgroundColor: AppColors.primary,
+            behavior: SnackBarBehavior.floating,
+            duration: const Duration(seconds: 2),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(12),
+            ),
+          ),
+        );
+      return;
+    }
+
+    SystemNavigator.pop();
+  }
+
   @override
   Widget build(BuildContext context) {
-    return AnnotatedRegion<SystemUiOverlayStyle>(
-      value: const SystemUiOverlayStyle(
-        statusBarColor: Colors.transparent,
-        statusBarIconBrightness: Brightness.dark,
-        statusBarBrightness: Brightness.light,
-      ),
-      child: Scaffold(
-        backgroundColor: const Color(0xFFF9FAFC),
-        extendBody: true,
-        body: IndexedStack(
-          index: _currentIndex,
-          children: [
-            // Index 0: Home Tab
-            _buildHomeContent(),
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: _handleRootBack,
+      child: AnnotatedRegion<SystemUiOverlayStyle>(
+        value: ToliiTheme.overlayStyle(context.isDarkMode),
+        child: Scaffold(
+          backgroundColor: context.toliiBg,
+          extendBody: true,
+          body: IndexedStack(
+            index: _currentIndex,
+            children: [
+              // Index 0: Home Tab
+              _buildHomeContent(),
 
-            // Index 1: Explore Tab
-            const NearbyActivitiesScreen(),
+              // Index 1: Explore Tab
+              const NearbyActivitiesScreen(),
 
-            // Index 2: Create Action placeholder (modal pushed from "+" button)
-            const SizedBox.shrink(),
+              // Index 2: Create Action placeholder (modal pushed from "+" button)
+              const SizedBox.shrink(),
 
-            // Index 3: Venues Tab
-            const VenuesLandingScreen(),
+              // Index 3: Discover Tab (Sports / Cafés / Outings)
+              VenuesLandingScreen(sectionNotifier: _discoverSectionNotifier),
 
-            // Index 4: Messages Tab
-            const CommunityScreen(),
-          ],
-        ),
-        bottomNavigationBar: CustomBottomNavBar(
-          currentIndex: _currentIndex,
-          onTap: _onTabTapped,
-          onPlusPressed: _openCreateActivity,
+              // Index 4: Messages Tab
+              const CommunityScreen(),
+            ],
+          ),
+          bottomNavigationBar: CustomBottomNavBar(
+            currentIndex: _currentIndex,
+            onTap: _onTabTapped,
+            onPlusPressed: _openCreateActivity,
+          ),
         ),
       ),
     );
@@ -151,7 +221,7 @@ class _HomeScreenState extends State<HomeScreen> {
         children: [
           // 1. FIXED TOP HEADER BAR (Always visible at the top of Home)
           Container(
-            color: const Color(0xFFF9FAFC),
+            color: context.toliiBg,
             padding: const EdgeInsets.fromLTRB(16, 14, 16, 8),
             child: _buildHeader(),
           ),
@@ -209,29 +279,21 @@ class _HomeScreenState extends State<HomeScreen> {
                     ),
                   ),
 
-                  // E. REMAINING HOME FEED CONTENT
+                  // E. REMAINING HOME FEED CONTENT (Redesigned editorial lower HomeScreen)
                   SliverToBoxAdapter(
                     child: Padding(
                       padding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          // 5. Explore What You Love
-                          _buildExploreCategories(),
-                          const SizedBox(height: 24),
+                          HomeDiscoverySections(
+                            onExploreTap: () => _onTabTapped(1),
+                            onDiscoverTap: () => _onTabTapped(3),
+                            onDiscoverSectionTap: _openDiscoverSection,
+                          ),
+                          const SizedBox(height: 16),
 
-                          // 6. Discover Activities
-                          _buildDiscoverActivities(),
-                          const SizedBox(height: 24),
-
-                          // 7. Google Fit Integration Card
-                          _buildGoogleFitCard(),
-                          const SizedBox(height: 24),
-
-                          // 8. Popular Near You
-                          _buildPopularNearYou(),
-
-                          // 9. Home Bottom Footer
+                          // Home Bottom Footer (preserved unchanged)
                           const ToliFooter(),
                         ],
                       ),
@@ -287,7 +349,7 @@ class _HomeScreenState extends State<HomeScreen> {
           style: AppTypography.headline.copyWith(
             fontSize: 26,
             fontWeight: FontWeight.w800,
-            color: AppColors.textDark,
+            color: context.toliiTextPrimary,
             letterSpacing: -0.6,
           ),
         ),
@@ -295,7 +357,7 @@ class _HomeScreenState extends State<HomeScreen> {
         Text(
           'Find something fun. Find your people.',
           style: AppTypography.bodySubtitle.copyWith(
-            color: AppColors.textSecondary,
+            color: context.toliiTextSecondary,
             fontSize: 14,
             fontWeight: FontWeight.w400,
           ),
@@ -309,7 +371,7 @@ class _HomeScreenState extends State<HomeScreen> {
       onTap: () {
         HapticFeedback.lightImpact();
         Navigator.of(context).push(
-          AppTransitions.slidePageRoute(
+          AppTransitions.searchExpandRoute(
             const SearchScreen(),
           ),
         );
@@ -318,9 +380,9 @@ class _HomeScreenState extends State<HomeScreen> {
         height: 48,
         width: double.infinity,
         decoration: BoxDecoration(
-          color: Colors.white,
+          color: context.toliiSurface,
           borderRadius: BorderRadius.circular(24),
-          border: Border.all(color: const Color(0xFFE2E8F0)),
+          border: Border.all(color: context.toliiBorder),
           boxShadow: const [
             BoxShadow(
               color: Color(0x06000000),
@@ -340,7 +402,7 @@ class _HomeScreenState extends State<HomeScreen> {
             const SizedBox(width: 10),
             Expanded(
               child: Text(
-                'Search activities, sports or venues',
+                'Search sports, cafés, places or activities',
                 style: AppTypography.bodySubtitle.copyWith(
                   color: const Color(0xFF94A3B8),
                   fontSize: 14,
@@ -588,6 +650,93 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Widget _buildGoogleFitCard() {
     return const HomeGoogleFitCard();
+  }
+
+  Widget _buildCafesPromoCard() {
+    return InkWell(
+      borderRadius: BorderRadius.circular(20),
+      onTap: () {
+        HapticFeedback.lightImpact();
+        Navigator.of(context).push(
+          AppTransitions.slidePageRoute(const CafesDiscoveryScreen()),
+        );
+      },
+      child: Container(
+        width: double.infinity,
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(
+          color: AppColors.categoryCafeBg,
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(
+            color: const Color(0xFFFED7AA),
+            width: 1.0,
+          ),
+        ),
+        child: Row(
+          children: [
+            Container(
+              width: 50,
+              height: 50,
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(14),
+                boxShadow: const [
+                  BoxShadow(
+                    color: Color(0x0A000000),
+                    blurRadius: 8,
+                    offset: Offset(0, 2),
+                  ),
+                ],
+              ),
+              alignment: Alignment.center,
+              child: const Icon(
+                Icons.local_cafe_rounded,
+                color: AppColors.primary,
+                size: 26,
+              ),
+            ),
+            const SizedBox(width: 14),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Cafés & Exclusive Offers',
+                    style: AppTypography.titleMedium.copyWith(
+                      fontSize: 15.5,
+                      fontWeight: FontWeight.w800,
+                      color: AppColors.textDark,
+                    ),
+                  ),
+                  const SizedBox(height: 3),
+                  Text(
+                    'Discover nearby cafés, explore menus & claim QR coupons',
+                    style: AppTypography.caption.copyWith(
+                      fontSize: 12,
+                      color: const Color(0xFF475569),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 8),
+            Container(
+              width: 34,
+              height: 34,
+              decoration: const BoxDecoration(
+                color: AppColors.primary,
+                shape: BoxShape.circle,
+              ),
+              child: const Icon(
+                Icons.arrow_forward_rounded,
+                color: Colors.white,
+                size: 18,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   Widget _buildPopularNearYou() {
@@ -892,9 +1041,16 @@ class _UpcomingActivityCarouselState extends State<UpcomingActivityCarousel> {
         width: double.infinity,
         height: 185,
         decoration: BoxDecoration(
-          color: AppColors.heroBannerBg,
+          color: context.isDarkMode
+              ? context.toliiSurface
+              : AppColors.heroBannerBg,
           borderRadius: BorderRadius.circular(18),
-          border: Border.all(color: const Color(0xFFDBEAFE), width: 1.0),
+          border: Border.all(
+            color: context.isDarkMode
+                ? context.toliiBorder
+                : const Color(0xFFDBEAFE),
+            width: 1.0,
+          ),
         ),
         padding: const EdgeInsets.all(16),
         child: Column(
@@ -909,29 +1065,73 @@ class _UpcomingActivityCarouselState extends State<UpcomingActivityCarousel> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      // Badge
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 8, vertical: 3),
-                        decoration: BoxDecoration(
-                          color: item.isHost
-                              ? const Color(0xFFFEF3C7)
-                              : (isUserJoined ? AppColors.badgePeachBg : const Color(0xFFDCFCE7)),
-                          borderRadius: BorderRadius.circular(6),
-                        ),
-                        child: Text(
-                          item.isHost
-                              ? 'HOSTING'
-                              : (isUserJoined ? 'JOINED' : 'OPEN TO JOIN'),
-                          style: AppTypography.caption.copyWith(
-                            color: item.isHost
-                                ? const Color(0xFFD97706)
-                                : (isUserJoined ? AppColors.badgePeachText : const Color(0xFF16A34A)),
-                            fontSize: 9.5,
-                            fontWeight: FontWeight.w700,
-                            letterSpacing: 0.4,
-                          ),
-                        ),
+                      // Badge + Time remaining pill
+                      Builder(
+                        builder: (_) {
+                          final timeLeft = _formatTimeRemaining(item.date);
+                          return Wrap(
+                            spacing: 6,
+                            runSpacing: 4,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            children: [
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 8, vertical: 3),
+                                decoration: BoxDecoration(
+                                  color: item.isHost
+                                      ? const Color(0xFFFEF3C7)
+                                      : (isUserJoined
+                                          ? AppColors.badgePeachBg
+                                          : const Color(0xFFDCFCE7)),
+                                  borderRadius: BorderRadius.circular(6),
+                                ),
+                                child: Text(
+                                  item.isHost
+                                      ? 'HOSTING'
+                                      : (isUserJoined ? 'JOINED' : 'OPEN TO JOIN'),
+                                  style: AppTypography.caption.copyWith(
+                                    color: item.isHost
+                                        ? const Color(0xFFD97706)
+                                        : (isUserJoined
+                                            ? AppColors.badgePeachText
+                                            : const Color(0xFF16A34A)),
+                                    fontSize: 9.5,
+                                    fontWeight: FontWeight.w700,
+                                    letterSpacing: 0.4,
+                                  ),
+                                ),
+                              ),
+                              if (timeLeft != null)
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 7, vertical: 3),
+                                  decoration: BoxDecoration(
+                                    color: const Color(0xFFEFF6FF),
+                                    borderRadius: BorderRadius.circular(6),
+                                  ),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      const Icon(
+                                        Icons.schedule_rounded,
+                                        size: 10.5,
+                                        color: AppColors.primary,
+                                      ),
+                                      const SizedBox(width: 3),
+                                      Text(
+                                        timeLeft,
+                                        style: AppTypography.caption.copyWith(
+                                          color: AppColors.primary,
+                                          fontSize: 9.5,
+                                          fontWeight: FontWeight.w600,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                            ],
+                          );
+                        },
                       ),
                       const SizedBox(height: 8),
 
@@ -940,8 +1140,7 @@ class _UpcomingActivityCarouselState extends State<UpcomingActivityCarousel> {
                         item.title,
                         style: AppTypography.titleLarge.copyWith(
                           fontSize: 17,
-                          fontWeight: FontWeight.w800,
-                          color: AppColors.textDark,
+                          color: context.toliiTextPrimary,
                         ),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
@@ -951,10 +1150,10 @@ class _UpcomingActivityCarouselState extends State<UpcomingActivityCarousel> {
                       // Date & Time
                       Row(
                         children: [
-                          const Icon(
+                          Icon(
                             Icons.calendar_today_rounded,
                             size: 13,
-                            color: AppColors.primary,
+                            color: context.toliiPrimary,
                           ),
                           const SizedBox(width: 6),
                           Expanded(
@@ -962,8 +1161,8 @@ class _UpcomingActivityCarouselState extends State<UpcomingActivityCarousel> {
                               item.displaySubtitle,
                               style: AppTypography.caption.copyWith(
                                 fontSize: 12.5,
-                                fontWeight: FontWeight.w600,
-                                color: const Color(0xFF334155),
+                                fontWeight: FontWeight.w500,
+                                color: context.toliiTextSecondary,
                               ),
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
@@ -976,10 +1175,10 @@ class _UpcomingActivityCarouselState extends State<UpcomingActivityCarousel> {
                       // Venue
                       Row(
                         children: [
-                          const Icon(
+                          Icon(
                             Icons.location_on_rounded,
                             size: 13,
-                            color: AppColors.primary,
+                            color: context.toliiPrimary,
                           ),
                           const SizedBox(width: 6),
                           Expanded(
@@ -987,8 +1186,7 @@ class _UpcomingActivityCarouselState extends State<UpcomingActivityCarousel> {
                               item.venueName ?? 'Bhavnagar',
                               style: AppTypography.caption.copyWith(
                                 fontSize: 12,
-                                fontWeight: FontWeight.w500,
-                                color: const Color(0xFF475569),
+                                color: context.toliiTextSecondary,
                               ),
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
@@ -1005,9 +1203,15 @@ class _UpcomingActivityCarouselState extends State<UpcomingActivityCarousel> {
                   width: 52,
                   height: 52,
                   decoration: BoxDecoration(
-                    color: const Color(0xFFEFF6FF),
+                    color: context.isDarkMode
+                        ? context.toliiElevated
+                        : const Color(0xFFEFF6FF),
                     borderRadius: BorderRadius.circular(14),
-                    border: Border.all(color: const Color(0xFFDBEAFE)),
+                    border: Border.all(
+                      color: context.isDarkMode
+                          ? context.toliiBorder
+                          : const Color(0xFFDBEAFE),
+                    ),
                   ),
                   alignment: Alignment.center,
                   child: Image.asset(
@@ -1042,7 +1246,7 @@ class _UpcomingActivityCarouselState extends State<UpcomingActivityCarousel> {
                       style: AppTypography.caption.copyWith(
                         fontSize: 12,
                         fontWeight: FontWeight.w600,
-                        color: AppColors.textPrimary,
+                        color: context.toliiTextPrimary,
                       ),
                     ),
                   ],

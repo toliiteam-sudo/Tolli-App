@@ -6,6 +6,7 @@ import '../models/activity_model.dart';
 import '../services/toli_share_service.dart';
 import '../utils/app_transitions.dart';
 import 'activity_detail_screen.dart';
+import '../core/theme/tolii_colors.dart';
 
 class JoinedScreen extends StatefulWidget {
   final ActivityModel activity;
@@ -101,14 +102,14 @@ class _JoinedScreenState extends State<JoinedScreen>
                     width: 38,
                     height: 38,
                     decoration: BoxDecoration(
-                      color: const Color(0xFFF8FAFC),
+                      color: context.toliiBg,
                       shape: BoxShape.circle,
-                      border: Border.all(color: const Color(0xFFE2E8F0)),
+                      border: Border.all(color: context.toliiBorder),
                     ),
-                    child: const Icon(
+                    child: Icon(
                       Icons.arrow_back_ios_new_rounded,
                       size: 16,
-                      color: AppColors.textDark,
+                      color: context.toliiTextPrimary,
                     ),
                   ),
                 ),
@@ -152,7 +153,7 @@ class _JoinedScreenState extends State<JoinedScreen>
                       style: AppTypography.headline.copyWith(
                         fontSize: 24,
                         fontWeight: FontWeight.w800,
-                        color: const Color(0xFF0F172A),
+                        color: context.toliiTextPrimary,
                         letterSpacing: -0.4,
                       ),
                       textAlign: TextAlign.center,
@@ -163,7 +164,7 @@ class _JoinedScreenState extends State<JoinedScreen>
                       style: AppTypography.bodySubtitle.copyWith(
                         fontSize: 13.5,
                         height: 1.5,
-                        color: const Color(0xFF64748B),
+                        color: context.toliiTextSecondary,
                       ),
                       textAlign: TextAlign.center,
                     ),
@@ -180,9 +181,9 @@ class _JoinedScreenState extends State<JoinedScreen>
                   child: Container(
                     padding: const EdgeInsets.all(16),
                     decoration: BoxDecoration(
-                      color: Colors.white,
+                      color: context.toliiSurface,
                       borderRadius: BorderRadius.circular(18),
-                      border: Border.all(color: const Color(0xFFE2E8F0), width: 1.2),
+                      border: Border.all(color: context.toliiBorder, width: 1.2),
                       boxShadow: [
                         BoxShadow(
                           color: Colors.black.withValues(alpha: 0.03),
@@ -201,7 +202,7 @@ class _JoinedScreenState extends State<JoinedScreen>
                               width: 44,
                               height: 44,
                               decoration: BoxDecoration(
-                                color: const Color(0xFFEEF4FF),
+                                color: context.toliiElevated,
                                 borderRadius: BorderRadius.circular(12),
                               ),
                               padding: const EdgeInsets.all(8),
@@ -220,7 +221,7 @@ class _JoinedScreenState extends State<JoinedScreen>
                                     style: AppTypography.titleMedium.copyWith(
                                       fontSize: 15.5,
                                       fontWeight: FontWeight.w700,
-                                      color: AppColors.textDark,
+                                      color: context.toliiTextPrimary,
                                     ),
                                   ),
                                   const SizedBox(height: 2),
@@ -230,7 +231,7 @@ class _JoinedScreenState extends State<JoinedScreen>
                                         : 'Today · 8:00 PM · Bhavnagar',
                                     style: AppTypography.caption.copyWith(
                                       fontSize: 12,
-                                      color: AppColors.textSecondary,
+                                      color: context.toliiTextSecondary,
                                     ),
                                   ),
                                 ],
@@ -242,7 +243,7 @@ class _JoinedScreenState extends State<JoinedScreen>
                                 vertical: 4,
                               ),
                               decoration: BoxDecoration(
-                                color: const Color(0xFFEFF6FF),
+                                color: context.toliiElevated,
                                 borderRadius: BorderRadius.circular(8),
                               ),
                               child: Text(
@@ -257,7 +258,7 @@ class _JoinedScreenState extends State<JoinedScreen>
                           ],
                         ),
                         const SizedBox(height: 14),
-                        const Divider(color: Color(0xFFF1F5F9), height: 1),
+                        Divider(color: context.toliiDivider, height: 1),
                         const SizedBox(height: 14),
 
                         // Row 2: Players needed + Price
@@ -269,7 +270,7 @@ class _JoinedScreenState extends State<JoinedScreen>
                               style: AppTypography.caption.copyWith(
                                 fontSize: 13.5,
                                 fontWeight: FontWeight.w700,
-                                color: AppColors.textDark,
+                                color: context.toliiTextPrimary,
                               ),
                             ),
                             Text(
@@ -345,7 +346,7 @@ class _JoinedScreenState extends State<JoinedScreen>
                           width: double.infinity,
                           height: 50,
                           decoration: BoxDecoration(
-                            color: Colors.white,
+                            color: context.toliiSurface,
                             borderRadius: BorderRadius.circular(14),
                             border: Border.all(
                               color: const Color(0xFFBDD0F8),
@@ -383,7 +384,7 @@ class _JoinedScreenState extends State<JoinedScreen>
                           width: double.infinity,
                           height: 50,
                           decoration: BoxDecoration(
-                            color: Colors.white,
+                            color: context.toliiSurface,
                             borderRadius: BorderRadius.circular(14),
                             border: Border.all(
                               color: const Color(0xFFBDD0F8),

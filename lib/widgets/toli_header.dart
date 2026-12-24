@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../constants/app_colors.dart';
 import '../constants/app_typography.dart';
+import '../core/theme/tolii_colors.dart';
 import '../controllers/auth_controller.dart';
 import '../controllers/notification_controller.dart';
 import '../views/notifications_screen.dart';
@@ -102,22 +103,18 @@ class ToliHeader extends StatelessWidget {
                   Text(
                     effectiveTitle,
                     style: AppTypography.headline.copyWith(
-                      fontSize: 20,
-                      fontWeight: FontWeight.w800,
-                      color: const Color(0xFF0F172A),
-                      letterSpacing: -0.3,
+                      color: context.toliiTextPrimary,
                     ),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                   ),
                   if (subtitle != null && subtitle!.isNotEmpty) ...[
-                    const SizedBox(height: 3),
+                    const SizedBox(height: 2),
                     Text(
                       subtitle!,
-                      style: AppTypography.bodySubtitle.copyWith(
-                        color: const Color(0xFF64748B),
-                        fontSize: 13,
-                        fontWeight: FontWeight.w500,
+                      style: AppTypography.caption.copyWith(
+                        fontSize: 12.5,
+                        color: context.toliiTextSecondary,
                       ),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
@@ -166,10 +163,10 @@ class ToliHeader extends StatelessWidget {
                             clipBehavior: Clip.none,
                             alignment: Alignment.center,
                             children: [
-                              const Icon(
+                              Icon(
                                 Icons.notifications_none_rounded,
                                 size: 26,
-                                color: AppColors.primary,
+                                color: context.toliiPrimary,
                               ),
                               if (effectiveHasUnread)
                                 Positioned(

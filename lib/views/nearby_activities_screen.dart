@@ -1,7 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import '../constants/app_colors.dart';
 import '../constants/app_typography.dart';
+import '../core/theme/tolii_colors.dart';
+import '../core/theme/tolii_theme.dart';
 import '../controllers/activities_controller.dart';
 import '../controllers/auth_controller.dart';
 import '../widgets/activity_card.dart';
@@ -65,43 +66,45 @@ class _NearbyActivitiesScreenState extends State<NearbyActivitiesScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: const Color(0xFFF8FAFC),
-      body: SafeArea(
-        bottom: false,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            // 1. Fixed Top Header Bar
-            Container(
-              color: const Color(0xFFF8FAFC),
-              padding: const EdgeInsets.fromLTRB(16, 14, 16, 6),
-              child: _buildHeader(),
-            ),
-
-            // 2. Fixed Date Selector Bar (directly beneath Header)
-            Container(
-              color: const Color(0xFFF8FAFC),
-              padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
-              child: DateSelectorStrip(
-                dates: _controller.dates,
-                selectedIndex: _controller.selectedDateIndex,
-                onDateSelected: _controller.selectDate,
-                onMonthTap: _openDatePicker,
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: ToliiTheme.overlayStyle(context.isDarkMode),
+      child: Scaffold(
+        backgroundColor: context.toliiBg,
+        body: SafeArea(
+          bottom: false,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              // 1. Fixed Top Header Bar
+              Container(
+                color: context.toliiBg,
+                padding: const EdgeInsets.fromLTRB(16, 14, 16, 6),
+                child: _buildHeader(),
               ),
-            ),
 
-            // 3. Fixed Filter Chips Bar (directly beneath Date Selector Bar)
-            Container(
-              decoration: const BoxDecoration(
-                color: Color(0xFFF8FAFC),
-                border: Border(
-                  bottom: BorderSide(
-                    color: Color(0xFFE2E8F0),
-                    width: 0.8,
-                  ),
+              // 2. Fixed Date Selector Bar (directly beneath Header)
+              Container(
+                color: context.toliiBg,
+                padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+                child: DateSelectorStrip(
+                  dates: _controller.dates,
+                  selectedIndex: _controller.selectedDateIndex,
+                  onDateSelected: _controller.selectDate,
+                  onMonthTap: _openDatePicker,
                 ),
               ),
+
+              // 3. Fixed Filter Chips Bar (directly beneath Date Selector Bar)
+              Container(
+                decoration: BoxDecoration(
+                  color: context.toliiBg,
+                  border: Border(
+                    bottom: BorderSide(
+                      color: context.toliiDivider,
+                      width: 0.8,
+                    ),
+                  ),
+                ),
               padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
               child: FilterChipsBar(
                 filters: _controller.filters,
@@ -171,6 +174,7 @@ class _NearbyActivitiesScreenState extends State<NearbyActivitiesScreen> {
           ],
         ),
       ),
+    ),
     );
   }
 
@@ -178,17 +182,8 @@ class _NearbyActivitiesScreenState extends State<NearbyActivitiesScreen> {
     return ListenableBuilder(
       listenable: AuthController.instance,
       builder: (context, _) {
-        final authState = AuthController.instance.state;
-        final firstName = authState.firstName.trim();
-        final dispName = authState.displayName.trim();
-        final name = firstName.isNotEmpty
-            ? firstName
-            : (dispName.isNotEmpty
-                ? dispName.split(' ').first
-                : 'User');
-
         return ToliHeader(
-          title: 'Hey $name!',
+          title: 'Explore',
           subtitle: _controller.selectedLocation,
           onAvatarTap: () {
             HapticFeedback.lightImpact();
@@ -206,11 +201,8 @@ class _NearbyActivitiesScreenState extends State<NearbyActivitiesScreen> {
   Widget _buildSectionHeader() {
     return Text(
       'Nearby activities',
-      style: AppTypography.headline.copyWith(
-        fontWeight: FontWeight.w800,
-        fontSize: 19,
-        color: AppColors.textDark,
-        letterSpacing: -0.3,
+      style: AppTypography.titleLarge.copyWith(
+        color: context.toliiTextPrimary,
       ),
     );
   }

@@ -15,12 +15,22 @@ class ChatMediaBubble extends StatelessWidget {
     required this.message,
   });
 
+  static final Map<String, Uint8List> _dataUriCache = {};
+  static const int _maxDataUriCacheEntries = 32;
+
   Uint8List? _tryDecodeDataUri(String url) {
     if (!url.startsWith('data:')) return null;
+    final cached = _dataUriCache[url];
+    if (cached != null) return cached;
     final commaIdx = url.indexOf(',');
     if (commaIdx < 0 || commaIdx + 1 >= url.length) return null;
     try {
-      return base64Decode(url.substring(commaIdx + 1));
+      final decoded = base64Decode(url.substring(commaIdx + 1));
+      if (_dataUriCache.length >= _maxDataUriCacheEntries) {
+        _dataUriCache.remove(_dataUriCache.keys.first);
+      }
+      _dataUriCache[url] = decoded;
+      return decoded;
     } catch (_) {
       return null;
     }
@@ -35,18 +45,22 @@ class ChatMediaBubble extends StatelessWidget {
     return _buildImageCard(context, url);
   }
 
-  Widget _buildImageWidget(String url, {required BoxFit fit}) {
+  Widget _buildImageWidget(String url, {required BoxFit fit, int? cacheWidth}) {
     final memoryBytes = _tryDecodeDataUri(url);
     if (memoryBytes != null) {
       return Image.memory(
         memoryBytes,
         fit: fit,
+        cacheWidth: cacheWidth,
+        gaplessPlayback: true,
         errorBuilder: (context, error, stackTrace) => _brokenImagePlaceholder(),
       );
     }
     return Image.network(
       url,
       fit: fit,
+      cacheWidth: cacheWidth,
+      gaplessPlayback: true,
       loadingBuilder: (context, child, loadingProgress) {
         if (loadingProgress == null) return child;
         return Container(
@@ -110,7 +124,7 @@ class ChatMediaBubble extends StatelessWidget {
         ),
         child: ClipRRect(
           borderRadius: BorderRadius.circular(15),
-          child: _buildImageWidget(url, fit: BoxFit.cover),
+          child: _buildImageWidget(url, fit: BoxFit.cover, cacheWidth: 720),
         ),
       ),
     );

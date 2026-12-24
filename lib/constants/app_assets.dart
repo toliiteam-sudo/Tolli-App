@@ -12,6 +12,9 @@ class AppAssets {
   static const String playersPng = 'assets/images/players.png';
 
   // Home Screen - Explore Categories
+  static const String categorySportsJpg = 'assets/images/category_sports.jpg';
+  static const String categoryCafesJpg = 'assets/images/category_cafes.jpg';
+  static const String categoryOutingsJpg = 'assets/images/category_outings.jpg';
   static const String cricketPng = 'assets/images/box_cricket_hm.png';
   static const String pickelballPng = 'assets/images/pickleball_hm.png';
   static const String cafePng = 'assets/images/Cafe.png';

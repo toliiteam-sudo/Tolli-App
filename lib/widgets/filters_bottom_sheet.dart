@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../constants/app_colors.dart';
 import '../constants/app_typography.dart';
+import '../core/theme/tolii_colors.dart';
 
 class FiltersBottomSheet extends StatefulWidget {
   const FiltersBottomSheet({super.key});
@@ -92,9 +93,9 @@ class _FiltersBottomSheetState extends State<FiltersBottomSheet> {
 
     return Container(
       constraints: BoxConstraints(maxHeight: maxHeight),
-      decoration: const BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.only(
+      decoration: BoxDecoration(
+        color: context.toliiModal,
+        borderRadius: const BorderRadius.only(
           topLeft: Radius.circular(28),
           topRight: Radius.circular(28),
         ),
@@ -120,30 +121,28 @@ class _FiltersBottomSheetState extends State<FiltersBottomSheet> {
                         decoration: BoxDecoration(
                           shape: BoxShape.circle,
                           border: Border.all(
-                            color: const Color(0xFFE5E7EB),
+                            color: context.toliiBorder,
                             width: 1.2,
                           ),
                         ),
-                        child: const Icon(
+                        child: Icon(
                           Icons.arrow_back_ios_new_rounded,
                           size: 16,
-                          color: AppColors.textDark,
+                          color: context.toliiTextPrimary,
                         ),
                       ),
                     ),
                   ),
                   Text(
                     'Filters',
-                    style: AppTypography.headline.copyWith(
-                      fontSize: 18,
-                      fontWeight: FontWeight.w700,
-                      color: AppColors.textDark,
+                    style: AppTypography.titleLarge.copyWith(
+                      color: context.toliiTextPrimary,
                     ),
                   ),
                 ],
               ),
             ),
-            const Divider(height: 1, color: Color(0xFFF1F5F9)),
+            Divider(height: 1, color: context.toliiDivider),
 
             // Scrollable Filters Body
             Expanded(
@@ -286,11 +285,11 @@ class _FiltersBottomSheetState extends State<FiltersBottomSheet> {
             // Bottom Buttons Bar
             Container(
               padding: const EdgeInsets.fromLTRB(20, 14, 20, 16),
-              decoration: const BoxDecoration(
-                color: Colors.white,
+              decoration: BoxDecoration(
+                color: context.toliiModal,
                 border: Border(
                   top: BorderSide(
-                    color: Color(0xFFF1F5F9),
+                    color: context.toliiDivider,
                     width: 1.0,
                   ),
                 ),
@@ -301,7 +300,7 @@ class _FiltersBottomSheetState extends State<FiltersBottomSheet> {
                   TextButton(
                     onPressed: _clearAll,
                     style: TextButton.styleFrom(
-                      foregroundColor: AppColors.primary,
+                      foregroundColor: context.toliiPrimary,
                       padding: const EdgeInsets.symmetric(
                         horizontal: 16,
                         vertical: 12,
@@ -309,10 +308,8 @@ class _FiltersBottomSheetState extends State<FiltersBottomSheet> {
                     ),
                     child: Text(
                       'Clear all',
-                      style: AppTypography.buttonText.copyWith(
-                        color: AppColors.primary,
-                        fontSize: 15,
-                        fontWeight: FontWeight.w700,
+                      style: AppTypography.linkText.copyWith(
+                        color: context.toliiPrimary,
                       ),
                     ),
                   ),
@@ -321,25 +318,22 @@ class _FiltersBottomSheetState extends State<FiltersBottomSheet> {
                   // Apply Button
                   Expanded(
                     child: SizedBox(
-                      height: 50,
+                      height: 48,
                       child: ElevatedButton(
                         onPressed: () {
                           Navigator.of(context).pop();
                         },
                         style: ElevatedButton.styleFrom(
-                          backgroundColor: AppColors.primary,
+                          backgroundColor: context.toliiPrimary,
                           foregroundColor: Colors.white,
                           elevation: 0,
                           shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(16),
+                            borderRadius: BorderRadius.circular(14),
                           ),
                         ),
                         child: Text(
                           'Apply',
-                          style: AppTypography.buttonText.copyWith(
-                            fontSize: 15,
-                            fontWeight: FontWeight.w700,
-                          ),
+                          style: AppTypography.buttonText,
                         ),
                       ),
                     ),
@@ -357,9 +351,8 @@ class _FiltersBottomSheetState extends State<FiltersBottomSheet> {
     return Text(
       title,
       style: AppTypography.titleMedium.copyWith(
-        fontSize: 15.5,
-        fontWeight: FontWeight.w700,
-        color: AppColors.textDark,
+        fontSize: 15,
+        color: context.toliiTextPrimary,
       ),
     );
   }
@@ -383,12 +376,10 @@ class _FiltersBottomSheetState extends State<FiltersBottomSheet> {
             duration: const Duration(milliseconds: 150),
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 9),
             decoration: BoxDecoration(
-              color: isSelected ? AppColors.primary : Colors.white,
+              color: isSelected ? context.toliiPrimary : context.toliiSurface,
               borderRadius: BorderRadius.circular(20),
               border: Border.all(
-                color: isSelected
-                    ? AppColors.primary
-                    : const Color(0xFFE2E8F0),
+                color: isSelected ? context.toliiPrimary : context.toliiBorder,
                 width: 1.2,
               ),
               boxShadow: isSelected
@@ -408,7 +399,7 @@ class _FiltersBottomSheetState extends State<FiltersBottomSheet> {
                   Icon(
                     Icons.calendar_today_rounded,
                     size: 14,
-                    color: isSelected ? Colors.white : AppColors.primary,
+                    color: isSelected ? Colors.white : context.toliiPrimary,
                   ),
                   const SizedBox(width: 6),
                 ],
@@ -416,8 +407,9 @@ class _FiltersBottomSheetState extends State<FiltersBottomSheet> {
                   option,
                   style: AppTypography.caption.copyWith(
                     fontSize: 13,
-                    fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
-                    color: isSelected ? Colors.white : AppColors.textDark,
+                    fontWeight: isSelected ? FontWeight.w600 : FontWeight.w500,
+                    color:
+                        isSelected ? Colors.white : context.toliiTextPrimary,
                   ),
                 ),
               ],
