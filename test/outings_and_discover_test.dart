@@ -143,4 +143,86 @@ void main() {
     expect(find.text('3 Upcoming'), findsOneWidget);
     expect(find.text('Join'), findsOneWidget);
   });
+
+  test('OutingsController keeps empty live result instead of falling back to OutingDummyData', () async {
+    final client = ApiClient(
+      baseUrl: 'https://api.test',
+      tokenStorage: _FakeTokenStorage(),
+      httpClient: MockClient((req) async {
+        return http.Response(jsonEncode({'success': true, 'outings': []}), 200);
+      }),
+    );
+
+    final ctrl = OutingsController();
+    ctrl.configureForTest(apiService: OutingsApiService(client: client));
+    await ctrl.loadOutings(category: 'Beaches', filter: 'popular');
+
+    expect(ctrl.outings, isEmpty);
+    expect(ctrl.hasLoadedOnce, isTrue);
+    expect(ctrl.errorMessage, isNull);
+  });
+
+  test('OutingsApiService fetches outing detail with reviews and submits review', () async {
+    final client = ApiClient(
+      baseUrl: 'https://api.test',
+      tokenStorage: _FakeTokenStorage(),
+      httpClient: MockClient((req) async {
+        if (req.method == 'GET' && req.url.path == '/api/outings/out-9') {
+          return http.Response(
+            jsonEncode({
+              'success': true,
+              'outing': {
+                'id': 'out-9',
+                'name': 'Bortalav Lake',
+                'category': 'Lakes',
+                'city': 'Bhavnagar',
+                'address': 'Gaurishankar Rd',
+                'latitude': 21.75,
+                'longitude': 72.11,
+                'reviews': [
+                  {
+                    'id': 'rev-1',
+                    'userName': 'Kavya',
+                    'rating': 5,
+                    'comment': 'Great sunset!',
+                  },
+                ],
+              },
+            }),
+            200,
+          );
+        }
+        if (req.method == 'POST' && req.url.path == '/api/outings/out-9/reviews') {
+          final body = jsonDecode(req.body) as Map<String, dynamic>;
+          return http.Response(
+            jsonEncode({
+              'success': true,
+              'review': {
+                'id': 'rev-2',
+                'userName': 'Vatsal',
+                'rating': body['rating'],
+                'comment': body['comment'],
+              },
+            }),
+            201,
+          );
+        }
+        return http.Response('{}', 404);
+      }),
+    );
+
+    final api = OutingsApiService(client: client);
+    final detail = await api.fetchOutingDetails('out-9');
+    expect(detail, isNotNull);
+    expect(detail!.reviews.single.userName, 'Kavya');
+
+    final posted = await api.submitReview(
+      outingId: 'out-9',
+      rating: 4,
+      comment: 'Breezy evening walk',
+    );
+    expect(posted, isNotNull);
+    expect(posted!.rating, 4);
+    expect(posted.comment, 'Breezy evening walk');
+  });
 }

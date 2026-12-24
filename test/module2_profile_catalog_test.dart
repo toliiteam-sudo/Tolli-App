@@ -614,7 +614,7 @@ void main() {
       await tester.pump();
       expect(find.text('Play With Your Squad'), findsWidgets);
       expect(find.text('LIVE CATALOG'), findsWidgets);
-      expect(find.text('Explore what you love'), findsOneWidget);
+      expect(find.text('Backed by MySQL catalog API'), findsWidgets);
     });
   });
 }

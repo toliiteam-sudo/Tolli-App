@@ -291,9 +291,13 @@ void main() {
 
       await tester.pumpAndSettle();
 
-      expect(find.text('Venues'), findsOneWidget);
-      expect(find.text('Book courts & turf slots'), findsOneWidget);
-      expect(find.byType(TextField), findsOneWidget);
+      expect(find.text('Discover'), findsOneWidget);
+      expect(find.text('Find places, experiences and people.'), findsOneWidget);
+      expect(
+        find.text('Search sports, cafés, places or activities'),
+        findsOneWidget,
+      );
+      expect(find.text('Sports Arena Sidsar'), findsOneWidget);
     });
 
     testWidgets('VenuesLandingScreen search filter displays empty state when no venues match', (tester) async {
@@ -305,15 +309,17 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
 
-      final textField = find.byType(TextField);
-      await tester.enterText(textField, 'NonExistentVenue999');
+      await VenuesController.instance.setSearchQuery('NonExistentVenue999');
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
 
       expect(find.text('No Venues Found'), findsOneWidget);
-      expect(find.text('Reset Filters'), findsOneWidget);
+      final resetBtn = find.text('Reset Filter');
+      expect(resetBtn, findsOneWidget);
 
-      await tester.tap(find.text('Reset Filters'));
+      await tester.ensureVisible(resetBtn);
+      await tester.pump();
+      await tester.tap(resetBtn);
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
 

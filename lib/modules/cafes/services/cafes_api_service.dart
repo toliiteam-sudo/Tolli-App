@@ -59,7 +59,15 @@ class CafesApiService {
     );
     final raw = data['cafe'];
     if (raw is! Map) return null;
-    return CafeModel.fromJson(Map<String, dynamic>.from(raw));
+    final merged = Map<String, dynamic>.from(raw);
+    for (final key in const ['menuItems', 'offers', 'reviews']) {
+      final existing = merged[key];
+      final hasExisting = existing is List && existing.isNotEmpty;
+      if (!hasExisting && data[key] is List) {
+        merged[key] = data[key];
+      }
+    }
+    return CafeModel.fromJson(merged);
   }
 
   Future<CafeReviewModel?> submitReview({

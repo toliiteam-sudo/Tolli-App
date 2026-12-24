@@ -72,23 +72,23 @@ class OutingsController extends ChangeNotifier {
         lat: _lat,
         lng: _lng,
       );
-      _outings = remote.isNotEmpty
-          ? remote
-          : OutingDummyData.filter(
-              category: _selectedCategory,
-              filter: _selectedFilter,
-              search: _searchQuery,
-            );
+      _outings = remote;
       _hasLoadedOnce = true;
     } catch (e) {
-      debugPrint('[OutingsController] loadOutings fallback to demo data: $e');
-      _outings = OutingDummyData.filter(
-        category: _selectedCategory,
-        filter: _selectedFilter,
-        search: _searchQuery,
-      );
-      _hasLoadedOnce = true;
-      _errorMessage = null;
+      debugPrint('[OutingsController] loadOutings error: $e');
+      if (kDebugMode) {
+        _outings = OutingDummyData.filter(
+          category: _selectedCategory,
+          filter: _selectedFilter,
+          search: _searchQuery,
+        );
+        _hasLoadedOnce = true;
+        _errorMessage = null;
+      } else {
+        _outings = const [];
+        _hasLoadedOnce = true;
+        _errorMessage = 'Unable to load outings. Please try again.';
+      }
     } finally {
       _isLoading = false;
       notifyListeners();

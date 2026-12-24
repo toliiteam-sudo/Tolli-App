@@ -601,6 +601,15 @@ class _VenuesLandingScreenState extends State<VenuesLandingScreen> {
         child: CircularProgressIndicator(color: AppColors.primary),
       );
     }
+    if (_outingsController.errorMessage != null && outings.isEmpty) {
+      return ToliEmptyState(
+        title: 'Unable to Load Outings',
+        subtitle: _outingsController.errorMessage!,
+        mainIcon: Icons.wifi_off_rounded,
+        primaryCtaText: 'Retry',
+        onPrimaryCtaPressed: () => _outingsController.loadOutings(),
+      );
+    }
     if (outings.isEmpty) {
       return ToliEmptyState(
         title: 'No Outings Found',

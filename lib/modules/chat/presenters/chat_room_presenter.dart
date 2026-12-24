@@ -73,13 +73,41 @@ class ChatRoomPresenter extends ChangeNotifier {
   /// Resolves a quoted reply preview in O(1) from message metadata or cached history map.
   ChatReplyPreview? resolveReplyPreview(ChatMessageModel msg) {
     final targetId = msg.replyToMessageId ?? msg.replyTo?.messageId;
+    final cached = (targetId != null && targetId.isNotEmpty)
+        ? _messagesById[targetId]
+        : null;
+
     if (msg.replyTo != null) {
-      return msg.replyTo;
+      final p = msg.replyTo!;
+      if (currentUid.isNotEmpty && p.senderId == currentUid && p.senderName != 'You') {
+        return ChatReplyPreview(
+          messageId: p.messageId,
+          senderId: p.senderId,
+          senderName: 'You',
+          text: p.text,
+          type: p.type,
+          mediaUrl: p.mediaUrl,
+        );
+      }
+      if (p.senderName == 'You' &&
+          p.senderId.isNotEmpty &&
+          p.senderId != currentUid &&
+          cached != null &&
+          cached.sender.trim().isNotEmpty) {
+        return ChatReplyPreview(
+          messageId: p.messageId,
+          senderId: p.senderId,
+          senderName: cached.sender,
+          text: p.text,
+          type: p.type,
+          mediaUrl: p.mediaUrl,
+        );
+      }
+      return p;
     }
     if (targetId == null || targetId.isEmpty) return null;
-    final candidate = _messagesById[targetId];
-    if (candidate != null) {
-      return ChatReplyPreview.fromMessage(candidate);
+    if (cached != null) {
+      return ChatReplyPreview.fromMessage(cached);
     }
     return ChatReplyPreview(
       messageId: targetId,

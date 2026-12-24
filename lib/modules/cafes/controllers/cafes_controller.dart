@@ -87,10 +87,15 @@ class CafesController extends ChangeNotifier {
       if (_selectedFilter == 'nearby') {
         filterParam = 'nearby';
         sortParam = 'nearby';
+      } else if (_selectedFilter == 'popular') {
+        filterParam = 'popular';
+        sortParam = 'popular';
       } else if (_selectedFilter == 'top_rated') {
         sortParam = 'top_rated';
       } else if (_selectedFilter == 'has_offers') {
         filterParam = 'has_offers';
+      } else if (_selectedFilter == 'budget_friendly') {
+        filterParam = 'budget_friendly';
       } else if (_selectedFilter == 'open_now') {
         filterParam = 'open_now';
       }
@@ -104,23 +109,23 @@ class CafesController extends ChangeNotifier {
         lat: _lat,
         lng: _lng,
       );
-      _cafes = remote.isNotEmpty
-          ? remote
-          : CafeDummyData.filter(
-              category: _selectedCategory,
-              filter: _selectedFilter,
-              search: _searchQuery,
-            );
+      _cafes = remote;
       _hasLoadedOnce = true;
     } catch (e) {
-      debugPrint('[CafesController] loadCafes fallback to demo data: $e');
-      _cafes = CafeDummyData.filter(
-        category: _selectedCategory,
-        filter: _selectedFilter,
-        search: _searchQuery,
-      );
-      _hasLoadedOnce = true;
-      _errorMessage = null;
+      debugPrint('[CafesController] loadCafes error: $e');
+      if (kDebugMode) {
+        _cafes = CafeDummyData.filter(
+          category: _selectedCategory,
+          filter: _selectedFilter,
+          search: _searchQuery,
+        );
+        _hasLoadedOnce = true;
+        _errorMessage = null;
+      } else {
+        _cafes = const [];
+        _hasLoadedOnce = true;
+        _errorMessage = 'Unable to load cafés. Please try again.';
+      }
     } finally {
       _isLoading = false;
       notifyListeners();

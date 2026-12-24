@@ -503,6 +503,10 @@ class CafeMenuItemModel {
         'description': description,
         'category': category.apiValue,
         'pricePaise': pricePaise,
+        if (discountedPricePaise != null)
+          'discountedPricePaise': discountedPricePaise,
+        if (offerLabel != null && offerLabel!.trim().isNotEmpty)
+          'offerLabel': offerLabel!.trim(),
         if (imageUrl != null && imageUrl!.trim().isNotEmpty)
           'imageUrl': imageUrl!.trim(),
         'isVeg': isVeg,

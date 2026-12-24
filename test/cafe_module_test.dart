@@ -154,6 +154,97 @@ void main() {
       expect(ctrl.cafes.single.name, 'Brew Lab');
     });
 
+    test('loadCafes maps popular and budget_friendly filters and keeps empty server response', () async {
+      final capturedUris = <Uri>[];
+      final client = ApiClient(
+        baseUrl: 'https://api.test',
+        tokenStorage: _InMemoryTokenStorage(),
+        httpClient: MockClient((req) async {
+          capturedUris.add(req.url);
+          return http.Response(jsonEncode({'success': true, 'cafes': []}), 200);
+        }),
+      );
+
+      final ctrl = CafesController();
+      ctrl.configureForTest(apiService: CafesApiService(client: client));
+
+      await ctrl.loadCafes(filter: 'popular');
+      expect(capturedUris.last.queryParameters['filter'], 'popular');
+      expect(capturedUris.last.queryParameters['sort'], 'popular');
+      expect(ctrl.cafes, isEmpty);
+
+      await ctrl.loadCafes(filter: 'budget_friendly');
+      expect(capturedUris.last.queryParameters['filter'], 'budget_friendly');
+      expect(ctrl.cafes, isEmpty);
+    });
+
+    test('fetchCafeDetails merges top-level menuItems, offers, and reviews', () async {
+      final client = ApiClient(
+        baseUrl: 'https://api.test',
+        tokenStorage: _InMemoryTokenStorage(),
+        httpClient: MockClient((req) async {
+          return http.Response(
+            jsonEncode({
+              'success': true,
+              'cafe': {
+                'id': 'cafe-9',
+                'name': 'Kettle House',
+                'category': 'Coffeehouse',
+                'city': 'Bhavnagar',
+                'address': 'Vidyanagar',
+                'latitude': 21.76,
+                'longitude': 72.14,
+              },
+              'menuItems': [
+                {
+                  'id': 'm-9',
+                  'cafeId': 'cafe-9',
+                  'name': 'Hazelnut Frappe',
+                  'pricePaise': 22000,
+                  'discountedPricePaise': 17600,
+                  'offerLabel': '20% OFF',
+                  'category': 'coffee',
+                },
+              ],
+              'offers': [
+                {
+                  'id': 'o-9',
+                  'cafeId': 'cafe-9',
+                  'title': 'Flat 20% Off',
+                  'offerType': 'percent_off',
+                  'discountPercent': 20,
+                  'pricePaise': 0,
+                },
+              ],
+              'reviews': [
+                {
+                  'id': 'r-9',
+                  'cafeId': 'cafe-9',
+                  'userId': 'u-9',
+                  'userName': 'Riya',
+                  'rating': 5,
+                  'comment': 'Best cold brew!',
+                },
+              ],
+            }),
+            200,
+          );
+        }),
+      );
+
+      final api = CafesApiService(client: client);
+      final cafe = await api.fetchCafeDetails('cafe-9');
+      expect(cafe, isNotNull);
+      expect(cafe!.menuItems.length, 1);
+      expect(cafe.menuItems.single.name, 'Hazelnut Frappe');
+      expect(cafe.offers.length, 1);
+      expect(cafe.reviews.length, 1);
+
+      final payload = cafe.menuItems.single.toPayload();
+      expect(payload['discountedPricePaise'], 17600);
+      expect(payload['offerLabel'], '20% OFF');
+    });
+
     test('verifyOfferPayment rejects invalid signature without confirming', () async {
       final client = ApiClient(
         baseUrl: 'https://api.test',

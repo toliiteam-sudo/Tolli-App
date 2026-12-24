@@ -594,8 +594,8 @@ void main() {
       await tester.pump(const Duration(milliseconds: 100));
 
       expect(find.text('Live MySQL Turf'), findsOneWidget);
-      expect(find.text('1.2 km'), findsOneWidget);
-      expect(find.text('₹700 / hr'), findsOneWidget);
+      expect(find.text('★ 4.9'), findsOneWidget);
+      expect(find.text('₹700/hr'), findsOneWidget);
     });
 
     testWidgets('5. BookingReviewScreen shows 3-tier refund policy & server-calculated breakdown', (tester) async {

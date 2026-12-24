@@ -48,4 +48,22 @@ class OutingsApiService {
     if (raw is! Map) return null;
     return OutingPlaceModel.fromJson(Map<String, dynamic>.from(raw));
   }
+
+  Future<OutingReviewModel?> submitReview({
+    required String outingId,
+    required int rating,
+    required String comment,
+  }) async {
+    final data = await _client.post(
+      '/api/outings/${Uri.encodeComponent(outingId)}/reviews',
+      requiresAuth: true,
+      body: {
+        'rating': rating.clamp(1, 5),
+        'comment': comment.trim(),
+      },
+    );
+    final raw = data['review'];
+    if (raw is! Map) return null;
+    return OutingReviewModel.fromJson(Map<String, dynamic>.from(raw));
+  }
 }
